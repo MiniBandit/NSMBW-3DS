@@ -29,7 +29,7 @@ CFLAGS  += -DARM11 -D_3DS
 CFLAGS  += -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS  += $(INCLUDES)
 
-LDFLAGS := -L$(DEVKITPRO)/libctru/lib
+LDFLAGS := -specs=3dsx.specs -L$(DEVKITPRO)/libctru/lib
 LDLIBS  := -lctru -lm
 
 ELF := $(BUILD)/$(TARGET).elf
