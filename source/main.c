@@ -205,7 +205,8 @@ int main(void)
 	Player pl;
 	Sprites spr;
 	Items its;
-	int lives = 5, total_coins = 0;
+	int lives = 5, total_coins = 0, score = 0;
+	int time_left = 300, time_tick = 0;   // course time limit (course1.bin block 1)
 	int dead_timer = 0, clear_timer = 0;
 
 	// (re)start the course: fresh map, sprites and player
@@ -215,6 +216,7 @@ int main(void)
 		sprites_init(&spr, bg_sprites, COLL_SPRITES); \
 		items_init(&its); \
 		player_init(&pl, sx, sy); \
+		time_left = 300; time_tick = 0; \
 		audio_play_music(); \
 	} while (0)
 	audio_init();
@@ -269,6 +271,17 @@ int main(void)
 			ev = player_update(&pl, &cm, held, down);
 			ev |= sprites_update(&spr, &cm, &pl, camX);
 			total_coins += pl.coins - before;
+			score += (pl.coins - before) * 50;
+			if (ev & PLAYER_EV_STOMP)
+				score += 100;
+			if (ev & PLAYER_EV_POWERUP)
+				score += 1000;
+			// the in-game clock runs a little faster than real seconds
+			if (++time_tick >= 40) {
+				time_tick = 0;
+				if (time_left > 0 && --time_left == 0)
+					ev |= PLAYER_EV_FELL;   // time up
+			}
 			ev |= items_update(&its, &cm, &pl);
 			if (ev & PLAYER_EV_POWERUP)
 				player_set_big(&pl, true);
@@ -284,6 +297,7 @@ int main(void)
 			}
 			if (spr.goal_x >= 0 && pl.x >= spr.goal_x + 12.0f && !pl.dead) {
 				clear_timer = 240;
+				score += time_left * 50;   // time bonus
 				audio_stop_music();
 			}
 		}
@@ -308,6 +322,7 @@ int main(void)
 				} else {
 					pl.coins++;
 					total_coins++;
+					score += 200;
 				}
 				cells[i] = C_SOLID;   // then it's a used, solid block
 #ifdef BG_USED_BLOCK_CELL
@@ -349,7 +364,8 @@ int main(void)
 
 		// HUD
 		C2D_TextBufClear(tbuf);
-		snprintf(line, sizeof line, "x%d     coins %d", lives, total_coins);
+		snprintf(line, sizeof line, "x%d   coins %02d   score %07d   time %03d",
+		         lives, total_coins, score, time_left);
 		C2D_TextParse(&txt, tbuf, line);
 		C2D_TextOptimize(&txt);
 		C2D_DrawText(&txt, C2D_WithColor, 9, 7, 0, 0.6f, 0.6f, C2D_Color32(0, 0, 0, 0xA0));
