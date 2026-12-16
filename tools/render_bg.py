@@ -15,7 +15,8 @@ Object format (from Reggie, ObjectDef.load / RenderObject / RenderStandardRow):
                  rows = before / repeat / after, middle cycled to fill height.
     Col repeat : a tile whose ctrl has bit 0x01 set repeats horizontally the
                  same way to fill width.
-    Slope objects (first tile ctrl bit 0x80) are drawn as a placeholder for now.
+    Slope objects (first tile ctrl bit 0x80) follow Reggies RenderDiagonalObject:
+    one section block repeated diagonally to fill the placement.
 
 Usage:
     python3 tools/render_bg.py [--course 01-01] [--layer 1] [--outdir DIR]
@@ -98,6 +99,94 @@ def load_objects(tex_arc, tex_blob, name):
 def is_slope(obj):
     rows = obj[2]
     return bool(rows) and bool(rows[0]) and (rows[0][0][0] & 0x80) != 0
+
+
+# --- diagonal (slope) objects, per Reggie's RenderDiagonalObject rules ---
+
+def _count_tiles(row):
+    return sum(1 for t in row if (t[0] & 0x80) == 0)
+
+
+def _create_section(rows):
+    """Slope section: drop 0x80 markers, pad rows to the widest count."""
+    width = max(_count_tiles(r) for r in rows)
+    section = []
+    for row in rows:
+        drow = [0] * width
+        x = 0
+        for tile in row:
+            if (tile[0] & 0x80) == 0:
+                drow[x] = tile
+                x += 1
+        section.append(drow)
+    return section
+
+
+def get_slope_sections(obj):
+    """Split rows at every row that starts with a 0x80 marker."""
+    sections, current = [], None
+    for row in obj[2]:
+        if row and (row[0][0] & 0x80) != 0:
+            if current is not None:
+                sections.append(_create_section(current))
+            current = []
+        current.append(row)
+    if current is not None:
+        sections.append(_create_section(current))
+    if len(sections) == 1:
+        return sections[0], None
+    return sections[0], sections[1]
+
+
+def _put_object_array(dest, xo, yo, block, width, height):
+    for y in range(yo, yo + len(block)):
+        if y < 0 or y >= height:
+            continue
+        drow = dest[y]
+        srow = block[y - yo]
+        for x in range(xo, xo + len(srow)):
+            if x < 0 or x >= width:
+                continue
+            tile = srow[x - xo]
+            drow[x] = tile[1] if isinstance(tile, tuple) else -1
+
+
+def expand_slope(obj, width, height):
+    """Diagonal object: one section block repeated to fill the placement."""
+    rows = obj[2]
+    dest = [[-1] * width for _ in range(height)]
+    main, sub = get_slope_sections(obj)
+    cbyte = rows[0][0][0]
+    go_left = (cbyte & 1) != 0
+    go_down = (cbyte & 2) != 0
+
+    # how many section repeats fit in each direction
+    draw_amount = min(height // len(main), width // len(main[0]))
+
+    if not go_left and not go_down:      # SW => NE, start bottom-left
+        x, y = 0, height - len(main) - (0 if sub is None else len(sub))
+        xi, yi = len(main[0]), -len(main)
+    elif go_left and not go_down:        # SE => NW, start top-left
+        x, y = 0, 0
+        xi, yi = len(main[0]), len(main)
+    elif not go_left and go_down:        # NW => SE, start top-left
+        x, y = 0, (0 if sub is None else len(sub))
+        xi, yi = len(main[0]), len(main)
+    else:                                # SW => NE, start bottom-left
+        x, y = 0, height - len(main)
+        xi, yi = len(main[0]), -len(main)
+
+    for _ in range(draw_amount):
+        _put_object_array(dest, x, y, main, width, height)
+        if sub is not None:
+            xb = x + (len(main[0]) - len(sub[0]) if go_left else 0)
+            if go_down:
+                _put_object_array(dest, xb, y - len(main), sub, width, height)
+            else:
+                _put_object_array(dest, xb, y + len(main), sub, width, height)
+        x += xi
+        y += yi
+    return [[None if v == -1 else v for v in row] for row in dest]
 
 
 def expand(obj, width, height):
@@ -234,12 +323,9 @@ def main():
         obj = objs[objnum]
         if is_slope(obj):
             n_slope += 1
-            box = (x * TILE, y * TILE, (x + w) * TILE, (y + h) * TILE)
-            canvas.paste(Image.new("RGBA", (box[2] - box[0],
-                                             box[3] - box[1]),
-                                   (255, 0, 255, 255)), box[:2])
-            continue
-        grid = expand(obj, w, h)
+            grid = expand_slope(obj, w, h)
+        else:
+            grid = expand(obj, w, h)
         placed = False
         for gy, row in enumerate(grid):
             for gx, idx in enumerate(row):
@@ -263,7 +349,7 @@ def main():
 
     out = os.path.join(outdir, f"{args.course}_L{args.layer}_obj.png")
     canvas.save(out)
-    print(f"slopes(placeholder)={n_slope} missing={n_missing} "
+    print(f"slopes={n_slope} missing={n_missing} "
           f"empty={n_empty} tile idx range={tile_min:#06x}..{tile_max:#06x}")
     print(f"wrote {out} ({canvas.width}x{canvas.height})")
     return 0
