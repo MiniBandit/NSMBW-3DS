@@ -8,3 +8,5 @@ NSMBW/*
 # NKit copy of the disc — never in git
 *.nkit/
 *.nkit.iso
+__pycache__/
+*.pyc
