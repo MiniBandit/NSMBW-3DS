@@ -19,8 +19,8 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/enemies.c
-OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/assets.o $(GEN)/coll.o
+SOURCES := source/main.c source/player.c source/enemies.c source/audio.c
+OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/assets.o $(GEN)/coll.o $(GEN)/music.o
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
 DSXTOOL := $(TOOLS)/3dsxtool
@@ -58,8 +58,17 @@ $(GEN)/coll.S: tools/mkcoll.py $(wildcard tools/*.py) | $(BUILD)
 $(GEN)/coll.o: $(GEN)/coll.S | $(BUILD)
 	$(CC) $(CFLAGS) -c $(GEN)/coll.S -o $@
 
+# Course music: the BRSTM's DSP-ADPCM, played natively by the 3DS DSP.
+$(GEN)/music.S: tools/mkmusic.py tools/brstm.py | $(BUILD)
+	$(PY) tools/mkmusic.py --stream STRM_BGM_CHIJOU --outdir $(GEN)
+
+$(GEN)/music.o: $(GEN)/music.S | $(BUILD)
+	$(CC) $(CFLAGS) -c $(GEN)/music.S -o $@
+
+$(BUILD)/audio.o: $(GEN)/music.S source/audio.h
+
 # main.c includes the generated headers, so generate them first.
-$(BUILD)/main.o: $(GEN)/bg.t3x $(GEN)/coll.S source/player.h source/enemies.h
+$(BUILD)/main.o: $(GEN)/bg.t3x $(GEN)/coll.S source/player.h source/enemies.h source/audio.h
 $(BUILD)/player.o: source/player.h
 $(BUILD)/enemies.o: source/enemies.h source/player.h
 

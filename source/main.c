@@ -18,6 +18,7 @@
 #include "coll_meta.h"
 #include "player.h"
 #include "enemies.h"
+#include "audio.h"
 
 extern const unsigned char  bg_t3x[];
 extern const unsigned char  bg_t3x_end[];
@@ -191,7 +192,9 @@ int main(void)
 		memcpy(cells, bg_coll, sizeof(u16) * MW * MH); \
 		sprites_init(&spr, bg_sprites, COLL_SPRITES); \
 		player_init(&pl, sx, sy); \
+		audio_play_music(); \
 	} while (0)
+	audio_init();
 	RESTART();
 	if (spr.goal_x >= 0) {
 		float g = coll_ground(&cm, spr.goal_x + 12.0f, 0.0f, (float)(MH * BG_TILE_PX));
@@ -211,6 +214,8 @@ int main(void)
 	printf("\x1b[1;1HNSMBW-3DS  World 1-1\n\n");
 	printf("D-pad / circle pad: move\nA: jump   B: run\n");
 	printf("SELECT: restart   START: quit\n");
+	if (!audio_ok())
+		printf("\n(no sound: dump the DSP firmware\n with DSP1 to hear music)\n");
 
 	while (aptMainLoop()) {
 		hidScanInput();
@@ -244,9 +249,12 @@ int main(void)
 			if (ev & (PLAYER_EV_HURT | PLAYER_EV_FELL)) {
 				pl.dead = true;
 				dead_timer = 90;
+				audio_stop_music();
 			}
-			if (spr.goal_x >= 0 && pl.x >= spr.goal_x + 12.0f && !pl.dead)
+			if (spr.goal_x >= 0 && pl.x >= spr.goal_x + 12.0f && !pl.dead) {
 				clear_timer = 240;
+				audio_stop_music();
+			}
 		}
 		if (ev & PLAYER_EV_COIN) {
 			// hide every coin tile that was just collected
@@ -316,13 +324,14 @@ int main(void)
 		C3D_FrameEnd(0);
 
 		if ((frame++ % 15) == 0) {
-			printf("\x1b[8;1Hlives %d   coins %3d   \n", lives, total_coins);
+			printf("\x1b[12;1Hlives %d   coins %3d   \n", lives, total_coins);
 			printf("pos %5.0f,%4.0f %s\n", pl.x, pl.y, pl.on_ground ? "ground" : "air   ");
 			printf("cpu %4.1f%%  gpu %4.1f%%   \n",
 			       C3D_GetProcessingTime() * 6.0f, C3D_GetDrawingTime() * 6.0f);
 		}
 	}
 
+	audio_exit();
 	C2D_TextBufDelete(tbuf);
 	free(render);
 	free(cells);
