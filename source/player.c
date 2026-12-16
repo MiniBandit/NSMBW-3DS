@@ -87,7 +87,14 @@ void player_init(Player *p, float x, float y)
 	*p = (Player){0};
 	p->x = x;
 	p->y = y;
+	p->height = PLAYER_HEIGHT;
 	p->bumped_tx = p->bumped_ty = -1;
+}
+
+void player_set_big(Player *p, bool big)
+{
+	p->big = big;
+	p->height = big ? PLAYER_HEIGHT_BIG : PLAYER_HEIGHT;
 }
 
 void coll_find_spawn(const CollMap *m, float *x, float *y)
@@ -163,13 +170,13 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	// --- move X, stop at walls ---
 	float nx = p->x + p->vx;
 	if (nx < PLAYER_HALF_W) { nx = PLAYER_HALF_W; p->vx = 0; }
-	if (coll_box_wall(m, nx, p->y, PLAYER_HALF_W, PLAYER_HEIGHT)) {
+	if (coll_box_wall(m, nx, p->y, PLAYER_HALF_W, p->height)) {
 		// slide up to the wall edge
 		if (p->vx > 0)
 			nx = (float)(fdiv24(nx + PLAYER_HALF_W) * TILE_PX) - PLAYER_HALF_W - 0.01f;
 		else if (p->vx < 0)
 			nx = (float)((fdiv24(nx - PLAYER_HALF_W) + 1) * TILE_PX) + PLAYER_HALF_W + 0.01f;
-		if (coll_box_wall(m, nx, p->y, PLAYER_HALF_W, PLAYER_HEIGHT))
+		if (coll_box_wall(m, nx, p->y, PLAYER_HALF_W, p->height))
 			nx = p->x;
 		p->vx = 0;
 	}
@@ -197,7 +204,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	} else {
 		// rising: check the head
 		p->on_ground = false;
-		float head = ny - PLAYER_HEIGHT;
+		float head = ny - p->height;
 		int ty = fdiv24(head);
 		int hit_tx = -1;
 		for (int i = -1; i <= 1; i++) {
@@ -210,7 +217,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 			}
 		}
 		if (hit_tx >= 0) {
-			p->y = (float)((ty + 1) * TILE_PX) + PLAYER_HEIGHT;
+			p->y = (float)((ty + 1) * TILE_PX) + p->height;
 			p->vy = 0;
 			int t = coll_type(m, hit_tx, ty);
 			if (t == C_QBLOCK || t == C_BRICK) {
@@ -228,7 +235,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	{
 		int tx0 = fdiv24(p->x - PLAYER_HALF_W);
 		int tx1 = fdiv24(p->x + PLAYER_HALF_W - 0.01f);
-		int ty0 = fdiv24(p->y - PLAYER_HEIGHT);
+		int ty0 = fdiv24(p->y - p->height);
 		int ty1 = fdiv24(p->y - 0.01f);
 		for (int ty = ty0; ty <= ty1; ty++)
 			for (int tx = tx0; tx <= tx1; tx++)
@@ -241,6 +248,8 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 
 	if (p->bump_timer > 0)
 		p->bump_timer--;
+	if (p->invuln > 0)
+		p->invuln--;
 
 	if (p->on_ground && fabsf(p->vx) > 0.1f)
 		p->anim++;

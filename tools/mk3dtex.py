@@ -225,14 +225,47 @@ def main():
         if nd is not None:
             extra[L] = build_canvas(parse_bgdat(nd.read(blob))[0])
 
+    # Pa0 cells 0x03-0x0D are ? blocks that hold items; in-game they show the
+    # same animated ? block as 0x31 (their atlas cells are blank)
+    for cv in [canvas] + list(extra.values()):
+        for row in cv:
+            for i, idx in enumerate(row):
+                if idx is not None and 0x003 <= idx <= 0x00D:
+                    row[i] = 0x031
+
     used = sorted({idx for cv in [canvas] + list(extra.values())
                    for row in cv for idx in row if idx is not None})
     if not used:
         print("no tiles used — nothing to pack")
         return 1
+    # the empty "used" block (Pa0 0x32) replaces a ? block once it is hit
+    if names and 0x031 in used and 0x032 not in used:
+        used = sorted(set(used) | {0x032})
+
+    # --- animated Pa0 tiles: in-game these cells are redrawn each frame from
+    # strips of 32x32 frames (RGB5A3, 4x4 blocks), 24x24 tile at +4,+4 ---
+    anim_defs = [("HATENA", 0x031, "hatena_anime.bin", 4),   # ? block
+                 ("BLOCK", 0x030, "block_anime.bin", 8),      # brick shine
+                 ("TUKA", 0x03D, "tuka_coin_anime.bin", 6)]   # coin outline
+    anims = []   # (name, base idx, [frame pixel lists], game frames per step)
+    if names and any(idx in used for _, idx, _, _ in anim_defs):
+        parc, pblob = read_archive(os.path.join(TEX_DIR, names[0] + ".arc"))
+        for name, base, fname, speed in anim_defs:
+            node = parc.get(fname)
+            if base not in used or node is None:
+                continue
+            px = decode_rgb5a3(node.read(pblob))
+            h = len(px) // 32
+            img = untile_row(px, 32, h)
+            frames = []
+            for f in range(h // 32):
+                frames.append([list(img[(f * 32 + BORDER + y) * 32 + BORDER + x])
+                               for y in range(TILE) for x in range(TILE)])
+            anims.append((name, base, frames, speed))
 
     # --- pack into a power-of-two sheet of 32x32 cells ---
-    n = len(used)
+    n_used = len(used)
+    n = n_used + sum(len(a[2]) for a in anims)
     cols = math.ceil(math.sqrt(n))
     rows = math.ceil(n / cols)
     sheet_w = pow2_ceil(cols * CELL)
@@ -262,9 +295,24 @@ def main():
                 sheet[(dst_row + px) * 4:
                       (dst_row + px) * 4 + 4] = bytes(tile[py * TILE + px])
 
+    # animation frames go after the static tiles
+    anim_first = {}
+    i = n_used
+    for name, base, frames, speed in anims:
+        anim_first[name] = i
+        for tile in frames:
+            dx = (i % cols) * CELL
+            dy = (i // cols) * CELL
+            for py in range(TILE):
+                dst_row = (dy + py) * sheet_w + dx
+                for px in range(TILE):
+                    sheet[(dst_row + px) * 4:
+                          (dst_row + px) * 4 + 4] = bytes(tile[py * TILE + px])
+            i += 1
+
     # verify: per cell, opaque pixel count must match the source crop
     bad = 0
-    for i in range(n):
+    for i in range(n_used):
         if i in keyed:
             continue
         dx = (i % cols) * CELL
@@ -328,6 +376,14 @@ def main():
                 f"#define BG_TILE_PX {TILE}\n"
                 f"#define BG_MAP_W {max_x}\n"
                 f"#define BG_MAP_H {max_y}\n")
+        if 0x032 in cell_of:
+            f.write(f"#define BG_USED_BLOCK_CELL {cell_of[0x032]}\n")
+        # animated cells: when the map shows BASE, draw FIRST + step
+        for name, base, frames, speed in anims:
+            f.write(f"#define ANIM_{name}_BASE {cell_of[base]}\n"
+                    f"#define ANIM_{name}_FIRST {anim_first[name]}\n"
+                    f"#define ANIM_{name}_FRAMES {len(frames)}\n"
+                    f"#define ANIM_{name}_SPEED {speed}\n")
 
     assets = os.path.join(outdir, "assets.S")
     # .incbin resolves against the assembler's cwd (the repo root under

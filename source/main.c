@@ -19,6 +19,7 @@
 #include "player.h"
 #include "enemies.h"
 #include "audio.h"
+#include "items.h"
 
 extern const unsigned char  bg_t3x[];
 extern const unsigned char  bg_t3x_end[];
@@ -67,7 +68,8 @@ static void draw_player(const Player *p, float camX, float camY)
 	float y = p->y - camY;
 	float w = PLAYER_HALF_W * 2;
 	float l = x - PLAYER_HALF_W;
-	float top = y - PLAYER_HEIGHT;
+	float H = p->height;
+	float top = y - H;
 	u32 body  = C2D_Color32(0x18, 0xA8, 0x98, 0xFF);
 	u32 dark  = C2D_Color32(0x10, 0x50, 0x48, 0xFF);
 	u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
@@ -76,8 +78,8 @@ static void draw_player(const Player *p, float camX, float camY)
 	int step = (p->on_ground && fabsf(p->vx) > 0.1f) ? (p->anim / 6) & 1 : 0;
 	bool right = !p->facing_left;
 
-	C2D_DrawRectSolid(l, top + 1, 0, w, PLAYER_HEIGHT - 4, dark);
-	C2D_DrawRectSolid(l + 1, top, 0, w - 2, PLAYER_HEIGHT - 4, body);
+	C2D_DrawRectSolid(l, top + 1, 0, w, H - 4, dark);
+	C2D_DrawRectSolid(l + 1, top, 0, w - 2, H - 4, body);
 	// eyes look the way it is facing
 	float ex = right ? l + w - 8 : l + 2;
 	C2D_DrawRectSolid(ex, top + 5, 0, 3, 4, white);
@@ -98,6 +100,25 @@ static void draw_player(const Player *p, float camX, float camY)
 
 // Draw the visible part of one tile layer. With a player, the block it last
 // bumped is drawn raised for a few frames.
+static u32 g_anim_frame;   // advances once per frame, drives tile animations
+
+static inline u16 animate_cell(u16 cell)
+{
+#ifdef ANIM_HATENA_BASE
+	if (cell == ANIM_HATENA_BASE)
+		return ANIM_HATENA_FIRST + (g_anim_frame / ANIM_HATENA_SPEED) % ANIM_HATENA_FRAMES;
+#endif
+#ifdef ANIM_BLOCK_BASE
+	if (cell == ANIM_BLOCK_BASE)
+		return ANIM_BLOCK_FIRST + (g_anim_frame / ANIM_BLOCK_SPEED) % ANIM_BLOCK_FRAMES;
+#endif
+#ifdef ANIM_TUKA_BASE
+	if (cell == ANIM_TUKA_BASE)
+		return ANIM_TUKA_FIRST + (g_anim_frame / ANIM_TUKA_SPEED) % ANIM_TUKA_FRAMES;
+#endif
+	return cell;
+}
+
 static void draw_layer(const u16 *map, const C2D_Image *atlas, int icx, int icy,
                        const Player *pl)
 {
@@ -117,7 +138,7 @@ static void draw_layer(const u16 *map, const C2D_Image *atlas, int icx, int icy,
 				int t = pl->bump_timer;
 				py -= (float)(t > 4 ? 8 - t : t) * 2.0f;
 			}
-			C2D_Image img = { atlas->tex, &g_subs[cell] };
+			C2D_Image img = { atlas->tex, &g_subs[animate_cell(cell)] };
 			C2D_DrawImageAt(img, px, py, 0.0f, NULL, 1.0f, 1.0f);
 		}
 	}
@@ -183,6 +204,7 @@ int main(void)
 
 	Player pl;
 	Sprites spr;
+	Items its;
 	int lives = 5, total_coins = 0;
 	int dead_timer = 0, clear_timer = 0;
 
@@ -191,6 +213,7 @@ int main(void)
 		memcpy(render, bg_map, sizeof(u16) * MW * MH); \
 		memcpy(cells, bg_coll, sizeof(u16) * MW * MH); \
 		sprites_init(&spr, bg_sprites, COLL_SPRITES); \
+		items_init(&its); \
 		player_init(&pl, sx, sy); \
 		audio_play_music(); \
 	} while (0)
@@ -246,6 +269,14 @@ int main(void)
 			ev = player_update(&pl, &cm, held, down);
 			ev |= sprites_update(&spr, &cm, &pl, camX);
 			total_coins += pl.coins - before;
+			ev |= items_update(&its, &cm, &pl);
+			if (ev & PLAYER_EV_POWERUP)
+				player_set_big(&pl, true);
+			if ((ev & PLAYER_EV_HURT) && pl.big && !(ev & PLAYER_EV_FELL)) {
+				player_set_big(&pl, false);   // shrink instead of dying
+				pl.invuln = 120;
+				ev &= ~PLAYER_EV_HURT;
+			}
 			if (ev & (PLAYER_EV_HURT | PLAYER_EV_FELL)) {
 				pl.dead = true;
 				dead_timer = 90;
@@ -258,7 +289,7 @@ int main(void)
 		}
 		if (ev & PLAYER_EV_COIN) {
 			// hide every coin tile that was just collected
-			for (int ty = (int)floorf((pl.y - PLAYER_HEIGHT) / BG_TILE_PX);
+			for (int ty = (int)floorf((pl.y - pl.height) / BG_TILE_PX);
 			     ty <= (int)floorf(pl.y / BG_TILE_PX); ty++)
 				for (int tx = (int)floorf((pl.x - PLAYER_HALF_W) / BG_TILE_PX);
 				     tx <= (int)floorf((pl.x + PLAYER_HALF_W) / BG_TILE_PX); tx++) {
@@ -272,9 +303,16 @@ int main(void)
 		if (ev & PLAYER_EV_BUMP) {
 			int i = pl.bumped_ty * MW + pl.bumped_tx;
 			if ((cells[i] & 0xFF) == C_QBLOCK) {
-				cells[i] = C_SOLID;   // gives one coin, then it's a solid block
-				pl.coins++;
-				total_coins++;
+				if (cells[i] >> 8) {   // holds an item: out comes a power-up
+					items_spawn(&its, pl.bumped_tx, pl.bumped_ty, !pl.facing_left);
+				} else {
+					pl.coins++;
+					total_coins++;
+				}
+				cells[i] = C_SOLID;   // then it's a used, solid block
+#ifdef BG_USED_BLOCK_CELL
+				render[i] = BG_USED_BLOCK_CELL;
+#endif
 			}
 		}
 
@@ -287,11 +325,13 @@ int main(void)
 		camY = clampf(camY, 0, max_cam_y);
 		int icx = (int)camX, icy = (int)camY;
 
+		g_anim_frame++;
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 		C2D_TargetClear(top, C2D_Color32(0x5C, 0x94, 0xFC, 0xFF));
 		C2D_SceneBegin(top);
 
 		draw_layer(bg_map_l2, &atlas, icx, icy, NULL);
+		items_draw(&its, (float)icx, (float)icy);   // behind blocks while rising
 		draw_layer(render, &atlas, icx, icy, &pl);
 
 		// goal pole
@@ -302,7 +342,7 @@ int main(void)
 			C2D_DrawRectSolid(gx - 12, gy - 6, 0, 24, 6, C2D_Color32(0x80, 0x60, 0x30, 0xFF));
 		}
 		sprites_draw(&spr, (float)icx, (float)icy);
-		if (!pl.dead || (dead_timer / 6) & 1)
+		if ((!pl.dead || (dead_timer / 6) & 1) && !(pl.invuln > 0 && (pl.invuln / 3) & 1))
 			draw_player(&pl, (float)icx, (float)icy);
 
 		draw_layer(bg_map_l0, &atlas, icx, icy, NULL);

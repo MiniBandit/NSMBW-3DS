@@ -22,6 +22,7 @@ player stands on what is drawn.
 Writes under --outdir (default build/gen, gitignored - contains data derived
 from the game):
     bg_coll.bin   u16 LE per map cell: low byte = type, high byte = height id
+                  (for ? blocks: 0 = coin, else 1 + item id)
     bg_heights.bin  24 bytes per height id (surface y inside the tile, 0..23,
                     24 = no surface in that column)
     bg_sprites.bin  u16 LE (type, x, y) per course sprite, in pixels
@@ -145,6 +146,8 @@ def main():
                 tileset(idx >> 8)
                 entry = chk[idx >> 8][(idx & 0xFF) * 8:(idx & 0xFF) * 8 + 8]
                 typ = classify(entry)
+                if typ == C_QBLOCK and entry[2] & 0x20:
+                    hid = entry[7] + 1     # ? block holding an item (1 + item id)
                 if typ in (C_SLOPE, C_ONEWAY):
                     if idx not in height_id:
                         height_id[idx] = len(heights)

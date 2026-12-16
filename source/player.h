@@ -33,9 +33,13 @@ typedef struct {
 	int anim;            // frame counter for the walk animation
 	int bumped_tx, bumped_ty, bump_timer;  // last block hit from below
 	bool dead;
+	bool big;            // after a mushroom: taller, survives one hit
+	float height;        // current hitbox height
+	int invuln;          // frames of flashing invulnerability after a hit
 } Player;
 
 void player_init(Player *p, float x, float y);
+void player_set_big(Player *p, bool big);
 // Runs one 60 Hz step. Returns a bitmask of PLAYER_EV_* events.
 u32 player_update(Player *p, CollMap *m, u32 held, u32 down);
 
@@ -46,7 +50,8 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down);
 
 // Hitbox (pixels): half width and height above the feet point.
 #define PLAYER_HALF_W 8.0f
-#define PLAYER_HEIGHT 22.0f
+#define PLAYER_HEIGHT 22.0f       // small
+#define PLAYER_HEIGHT_BIG 40.0f
 
 int  coll_type(const CollMap *m, int tx, int ty);
 // Highest floor surface under column px between from_y and to_y, or -1.

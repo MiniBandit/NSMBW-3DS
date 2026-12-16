@@ -19,7 +19,7 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/enemies.c source/audio.c
+SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/assets.o $(GEN)/coll.o $(GEN)/music.o
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
@@ -68,7 +68,8 @@ $(GEN)/music.o: $(GEN)/music.S | $(BUILD)
 $(BUILD)/audio.o: $(GEN)/music.S source/audio.h
 
 # main.c includes the generated headers, so generate them first.
-$(BUILD)/main.o: $(GEN)/bg.t3x $(GEN)/coll.S source/player.h source/enemies.h source/audio.h
+$(BUILD)/main.o: $(GEN)/bg.t3x $(GEN)/coll.S source/player.h source/enemies.h source/audio.h source/items.h
+$(BUILD)/items.o: source/items.h source/player.h
 $(BUILD)/player.o: source/player.h
 $(BUILD)/enemies.o: source/enemies.h source/player.h
 

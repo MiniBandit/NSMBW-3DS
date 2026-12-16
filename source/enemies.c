@@ -82,7 +82,7 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 		if (p->dead)
 			continue;
 		bool overlap_x = fabsf(p->x - e->x) < PLAYER_HALF_W + E_HALF_W - 2.0f;
-		bool overlap_y = p->y > e->y - E_HEIGHT && p->y - PLAYER_HEIGHT < e->y;
+		bool overlap_y = p->y > e->y - E_HEIGHT && p->y - p->height < e->y;
 		if (overlap_x && overlap_y) {
 			if (p->vy > 0.5f && p->y < e->y - E_HEIGHT * 0.4f) {
 				e->alive = false;
@@ -90,7 +90,7 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 				p->vy = (p->jump_held ? -6.8f : -4.2f);  // bounce
 				p->on_ground = false;
 				ev |= PLAYER_EV_STOMP;
-			} else {
+			} else if (p->invuln == 0) {
 				ev |= PLAYER_EV_HURT;
 			}
 		}
