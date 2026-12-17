@@ -89,6 +89,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--course", default="01-01")
     ap.add_argument("--layer", type=int, default=1)
+    ap.add_argument("--area", type=int, default=1)
     ap.add_argument("--outdir", default=None)
     args = ap.parse_args()
 
@@ -97,9 +98,9 @@ def main():
     os.makedirs(outdir, exist_ok=True)
 
     arc, blob = read_archive(os.path.join(STAGE_DIR, args.course + ".arc"))
-    names = tileset_names(arc.get("course1.bin").read(blob))
+    names = tileset_names(arc.get(f"course{args.area}.bin").read(blob))
     recs, _ = parse_bgdat(
-        arc.get(f"course1_bgdatL{args.layer}.bin").read(blob))
+        arc.get(f"course{args.area}_bgdatL{args.layer}.bin").read(blob))
 
     max_x = max(x + w for _, x, _, w, _ in recs)
     max_y = max(y + h for _, _, y, _, h in recs)
@@ -162,7 +163,7 @@ def main():
 
     # --- sprites (block 7: 16-byte records, type/x/y in 16-unit tiles) and
     # the first entrance (block 6) as the spawn point; scaled to 24 px tiles.
-    cdata = arc.get("course1.bin").read(blob)
+    cdata = arc.get(f"course{args.area}.bin").read(blob)
     soff, ssize = struct.unpack_from(">II", cdata, 7 * 8)
     sprites = []
     for i in range(soff, soff + ssize - 1, 16):

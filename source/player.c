@@ -21,6 +21,11 @@
 #define JUMP_RUN_BONUS 0.35f
 #define FALL_MAX     6.5f
 
+#define SWIM_MAX      1.6f
+#define SWIM_GRAVITY  0.07f
+#define SWIM_FALL_MAX 1.4f
+#define SWIM_STROKE   2.6f
+
 #define STEP_UP   6.0f      // edges this small are walked over
 #define SNAP_DOWN 8.0f      // stick to the ground when walking down slopes
 
@@ -93,6 +98,8 @@ void player_init(Player *p, float x, float y)
 
 void player_set_big(Player *p, bool big)
 {
+	if (!big)
+		p->fire = false;
 	p->big = big;
 	p->height = big ? PLAYER_HEIGHT_BIG : PLAYER_HEIGHT;
 }
@@ -134,7 +141,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 
 	// --- horizontal input ---
 	bool run = (held & (KEY_B | KEY_Y)) != 0;
-	float maxv = run ? RUN_MAX : WALK_MAX;
+	float maxv = p->in_water ? SWIM_MAX : (run ? RUN_MAX : WALK_MAX);
 	float acc = (run ? ACCEL_RUN : ACCEL_WALK) * (p->on_ground ? 1.0f : AIR_CTRL);
 	int dir = 0;
 	if (held & (KEY_LEFT | KEY_CPAD_LEFT)) dir -= 1;
@@ -153,8 +160,26 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		else if (p->vx < 0) p->vx = fminf(0, p->vx + FRICTION);
 	}
 
+	// --- swim: every press of A is a stroke upwards; at the surface it
+	// jumps out of the water ---
+	if (p->at_surface && !p->on_ground && (down & (KEY_A | KEY_X))) {
+		p->vy = -JUMP_VY;
+		p->jump_held = true;
+	} else if (p->in_water && (down & (KEY_A | KEY_X))) {
+		p->vy = p->on_ground ? -SWIM_STROKE * 1.3f : -SWIM_STROKE;
+		p->on_ground = false;
+		p->jump_held = false;
+	}
+	// --- wall jump: pressing into a wall while falling, then A ---
+	else if ((down & (KEY_A | KEY_X)) && !p->on_ground && p->wall_dir != 0 && !p->in_water) {
+		p->vy = -JUMP_VY * 0.95f;
+		p->vx = -p->wall_dir * 3.0f;
+		p->facing_left = p->wall_dir > 0;
+		p->jump_held = true;
+		p->wall_dir = 0;
+	}
 	// --- jump ---
-	if ((down & (KEY_A | KEY_X)) && p->on_ground) {
+	else if ((down & (KEY_A | KEY_X)) && p->on_ground) {
 		p->vy = -(JUMP_VY + fabsf(p->vx) * JUMP_RUN_BONUS);
 		p->on_ground = false;
 		p->jump_held = true;
@@ -164,12 +189,20 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 
 	// --- gravity ---
 	float g = (p->vy < 0 && p->jump_held) ? GRAVITY_HOLD : GRAVITY;
-	p->vy += g;
-	if (p->vy > FALL_MAX) p->vy = FALL_MAX;
+	if (p->in_water) {
+		p->vy += SWIM_GRAVITY;
+		if (p->vy > SWIM_FALL_MAX) p->vy = SWIM_FALL_MAX;
+		if (p->vy < -SWIM_STROKE * 1.3f) p->vy = -SWIM_STROKE * 1.3f;
+	} else {
+		p->vy += g;
+		if (p->vy > FALL_MAX) p->vy = FALL_MAX;
+	}
 
 	// --- move X, stop at walls ---
 	float nx = p->x + p->vx;
+	int pushing = dir;
 	if (nx < PLAYER_HALF_W) { nx = PLAYER_HALF_W; p->vx = 0; }
+	if (nx > m->w * TILE_PX - PLAYER_HALF_W) { nx = m->w * TILE_PX - PLAYER_HALF_W; p->vx = 0; }
 	if (coll_box_wall(m, nx, p->y, PLAYER_HALF_W, p->height)) {
 		// slide up to the wall edge
 		if (p->vx > 0)
@@ -181,6 +214,15 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		p->vx = 0;
 	}
 	p->x = nx;
+
+	// against a wall in the air, pushing into it: slide down it slowly
+	p->wall_dir = 0;
+	if (!p->on_ground && pushing != 0 && !p->in_water &&
+	    coll_box_wall(m, p->x + pushing * 1.5f, p->y - 2.0f, PLAYER_HALF_W, p->height - 4.0f)) {
+		p->wall_dir = pushing;
+		if (p->vy > 2.0f)
+			p->vy = 2.0f;
+	}
 
 	// --- move Y ---
 	float ny = p->y + p->vy;
@@ -250,6 +292,8 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		p->bump_timer--;
 	if (p->invuln > 0)
 		p->invuln--;
+	if (p->star > 0)
+		p->star--;
 
 	if (p->on_ground && fabsf(p->vx) > 0.1f)
 		p->anim++;

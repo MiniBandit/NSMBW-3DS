@@ -1,0 +1,83 @@
+// NSMBW-3DS - character sprite sheet.
+#include "spr.h"
+
+extern const unsigned char spr_t3x[];
+extern const unsigned char spr_t3x_end[];
+
+#define SPR_ROWS (SPR_SHEET_H / SPR_CELL)
+#include "spr_offs.h"   // per-cell horizontal centre (tools/mkoffs.py)
+#define FEET_PAD 1   // empty pixels under the feet in each cell
+
+static C2D_SpriteSheet g_sheet;
+static C3D_Tex *g_tex;
+static Tex3DS_SubTexture g_sub[SPR_COLS * SPR_ROWS];
+
+bool spr_init(void)
+{
+	g_sheet = C2D_SpriteSheetLoadFromMem(spr_t3x, (size_t)(spr_t3x_end - spr_t3x));
+	if (!g_sheet)
+		return false;
+	C2D_Image img = C2D_SpriteSheetGetImage(g_sheet, 0);
+	g_tex = img.tex;
+	C3D_TexSetFilter(g_tex, GPU_LINEAR, GPU_NEAREST);
+	for (int i = 0; i < SPR_COLS * SPR_ROWS; i++) {
+		int cx = i % SPR_COLS, cy = i / SPR_COLS;
+		Tex3DS_SubTexture *s = &g_sub[i];
+		s->width = SPR_CELL;
+		s->height = SPR_CELL;
+		s->left = (float)(cx * SPR_CELL) / SPR_SHEET_W;
+		s->right = (float)(cx * SPR_CELL + SPR_CELL) / SPR_SHEET_W;
+		s->top = 1.0f - (float)(cy * SPR_CELL) / SPR_SHEET_H;
+		s->bottom = 1.0f - (float)(cy * SPR_CELL + SPR_CELL) / SPR_SHEET_H;
+	}
+	return true;
+}
+
+void spr_exit(void)
+{
+	if (g_sheet)
+		C2D_SpriteSheetFree(g_sheet);
+	g_sheet = NULL;
+}
+
+void spr_draw(int cell, float x, float y, bool flip)
+{
+	if (!g_sheet || cell < 0 || cell >= SPR_COLS * SPR_ROWS)
+		return;
+	C2D_Image img = { g_tex, &g_sub[cell] };
+	// stand on the floor: drop by the empty rows under this frame's feet
+	int feet = (cell < (int)sizeof SPR_FEET) ? SPR_FEET[cell] : FEET_PAD;
+	float top = y - SPR_CELL + feet;
+	// keep the character itself centred on x whichever way it faces
+	float off = (cell < (int)(sizeof SPR_OFFS / sizeof *SPR_OFFS)) ? SPR_OFFS[cell] : 0.0f;
+	if (flip)
+		C2D_DrawImageAt(img, x + SPR_CELL / 2 + off, top, 0.0f, NULL, -1.0f, 1.0f);
+	else
+		C2D_DrawImageAt(img, x - SPR_CELL / 2 - off, top, 0.0f, NULL, 1.0f, 1.0f);
+}
+
+void spr_draw_rot(int cell, float cx, float cy, float angle)
+{
+	if (!g_sheet || cell < 0 || cell >= SPR_COLS * SPR_ROWS)
+		return;
+	C2D_Image img = { g_tex, &g_sub[cell] };
+	C2D_DrawImageAtRotated(img, cx, cy, 0.0f, angle, NULL, 1.0f, 1.0f);
+}
+
+void spr_draw_tint(int cell, float x, float y, bool flip, u32 color, float blend)
+{
+	if (!g_sheet || cell < 0 || cell >= SPR_COLS * SPR_ROWS)
+		return;
+	C2D_Image img = { g_tex, &g_sub[cell] };
+	C2D_ImageTint tint;
+	C2D_PlainImageTint(&tint, color, blend);
+	// stand on the floor: drop by the empty rows under this frame's feet
+	int feet = (cell < (int)sizeof SPR_FEET) ? SPR_FEET[cell] : FEET_PAD;
+	float top = y - SPR_CELL + feet;
+	// keep the character itself centred on x whichever way it faces
+	float off = (cell < (int)(sizeof SPR_OFFS / sizeof *SPR_OFFS)) ? SPR_OFFS[cell] : 0.0f;
+	if (flip)
+		C2D_DrawImageAt(img, x + SPR_CELL / 2 + off, top, 0.0f, &tint, -1.0f, 1.0f);
+	else
+		C2D_DrawImageAt(img, x - SPR_CELL / 2 - off, top, 0.0f, &tint, 1.0f, 1.0f);
+}

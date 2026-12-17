@@ -19,8 +19,8 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c
-OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/assets.o $(GEN)/coll.o $(GEN)/music.o
+SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/u8arc.c source/gxtex.c source/layout.c
+OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/sprites.o
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
 DSXTOOL := $(TOOLS)/3dsxtool
@@ -28,7 +28,7 @@ DSXTOOL := $(TOOLS)/3dsxtool
 INCLUDES := -Iinclude -I$(GEN) -I$(DEVKITPRO)/libctru/include
 
 CFLAGS  := -Wall -O2 -g
-CFLAGS  += -DARM11 -D_3DS
+CFLAGS  += -D__3DS__
 CFLAGS  += -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS  += $(INCLUDES)
 
@@ -65,10 +65,35 @@ $(GEN)/music.S: tools/mkmusic.py tools/brstm.py | $(BUILD)
 $(GEN)/music.o: $(GEN)/music.S | $(BUILD)
 	$(CC) $(CFLAGS) -c $(GEN)/music.S -o $@
 
-$(BUILD)/audio.o: $(GEN)/music.S source/audio.h
+$(BUILD)/audio.o: source/audio.h
+
+# Course music: every stream the courses use, as DSP-ADPCM (the 3DS DSP
+# plays the Wii's codec natively) -> romfs/music/<zone music id>.mus
+MUSSTAMP := $(BUILD)/music.stamp
+$(MUSSTAMP): tools/mkmusic.py tools/brstm.py | $(BUILD)
+	$(PY) tools/mkmusic.py --romfs $(ROMFS)/music
+	touch $@
+
+# Character sprites rendered from the game's own 3D models (gitignored).
+# (needs numpy + Pillow: pip3 install numpy pillow)
+$(GEN)/spr_sheet.png: tools/mksprites.py tools/brres.py tools/render.py | $(BUILD)
+	$(PY) tools/mksprites.py --outdir $(GEN)
+
+$(GEN)/spr_offs.h: $(GEN)/spr_sheet.png tools/mkoffs.py
+	$(PY) tools/mkoffs.py $(GEN)/spr_sheet.png 64 16 $@
+
+$(BUILD)/spr.o: $(GEN)/spr_offs.h
+
+$(GEN)/spr.t3x: $(GEN)/spr_sheet.png
+	$(TEX3DS) -o $(GEN)/spr.t3x $(GEN)/spr_sheet.png
+
+$(GEN)/sprites.o: $(GEN)/spr.t3x | $(BUILD)
+	$(CC) $(CFLAGS) -c $(GEN)/sprites.S -o $@
+
+$(BUILD)/spr.o $(BUILD)/enemies.o $(BUILD)/items.o: $(GEN)/spr.t3x source/spr.h
 
 # main.c includes the generated headers, so generate them first.
-$(BUILD)/main.o: $(GEN)/bg.t3x $(GEN)/coll.S source/player.h source/enemies.h source/audio.h source/items.h
+$(BUILD)/main.o: source/level.h source/objects.h $(GEN)/spr.t3x source/spr.h source/player.h source/enemies.h source/audio.h source/items.h
 $(BUILD)/items.o: source/items.h source/player.h
 $(BUILD)/player.o: source/player.h
 $(BUILD)/enemies.o: source/enemies.h source/player.h
@@ -82,8 +107,40 @@ $(BUILD)/%.o: source/%.c | $(BUILD)
 $(ELF): $(OBJECTS) | $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJECTS) $(LDLIBS)
 
-$(DSX): $(ELF)
-	$(DSXTOOL) $(ELF) $(DSX)
+# Every course area on the disc -> romfs/lv (gitignored, derived from the
+# game): .lvl packages from mklevels.py, tile sheets converted by tex3ds.
+ROMFS   := $(BUILD)/romfs
+LVSTAMP := $(BUILD)/levels.stamp
+
+# (mklevels.py needs numpy + Pillow: pip3 install numpy pillow)
+$(GEN)/lv.stamp: tools/mklevels.py tools/render_bg.py tools/brres.py tools/render.py | $(BUILD)
+	$(PY) tools/mklevels.py --outdir $(ROMFS)/lv --pngdir $(GEN)/lv
+	touch $@
+
+$(LVSTAMP): $(GEN)/lv.stamp
+	for p in $(GEN)/lv/*.png; do \
+		t=$(ROMFS)/lv/$$(basename $$p .png).t3x; \
+		if [ ! -f $$t ] || [ $$p -nt $$t ]; then \
+			$(TEX3DS) -f rgba8 -z auto -o $$t $$p || exit 1; \
+		fi; \
+	done
+	touch $@
+
+$(BUILD)/level.o: source/level.h
+$(BUILD)/objects.o: source/objects.h source/level.h source/spr.h $(GEN)/spr.t3x
+
+# Sound effects with a real sample on their first note (tools/mksfx.py).
+SFXSTAMP := $(BUILD)/sfx.stamp
+$(SFXSTAMP): tools/mksfx.py tools/brsar.py tools/brstm.py | $(BUILD)
+	$(PY) tools/mksfx.py --outdir $(ROMFS)/sfx
+	touch $@
+
+SMDH := $(BUILD)/$(TARGET).smdh
+$(SMDH): assets/icon.png | $(BUILD)
+	$(TOOLS)/smdhtool --create "NSMBW 3DS" "Homebrew port (own disc data)" "Jake" assets/icon.png $@
+
+$(DSX): $(ELF) $(SMDH) $(LVSTAMP) $(MUSSTAMP) $(SFXSTAMP)
+	$(DSXTOOL) $(ELF) $(DSX) --smdh=$(SMDH) --romfs=$(ROMFS)
 
 clean:
 	rm -rf $(BUILD)

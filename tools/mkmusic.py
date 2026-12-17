@@ -62,12 +62,82 @@ def raw_channels(path):
     return info, coefs, streams
 
 
+# zone music id (course script block 9, byte 22) -> stream on the disc.
+# Worked out from which courses use each id; sequenced tracks (Toad houses
+# and a few jingles) are not streams and stay silent.
+MUSIC_IDS = {
+    1: "STRM_BGM_CHIJOU",            # overworld
+    2: "STRM_BGM_CHIKA",             # underground
+    3: "BGM_SUICHU.32",              # underwater
+    4: "athletic_lr.n.32",           # athletic / sky
+    5: "BGM_OBAKE.32",               # ghost house
+    6: "STRM_BGM_SABAKU",            # desert
+    7: "STRM_BGM_YUKI",              # snow
+    8: "kazan_lr.n.32",              # volcano
+    9: "toride_lr.n.32",             # tower
+    10: "BGM_SIRO.32",               # castle
+    11: "BGM_HIKOUSEN.32",           # airship
+    12: "STRM_BGM_BONUS",            # bonus room
+    13: "BGM_LAST_CASTLE_ROUKA_lr.ry.32",
+    14: "BGM_TORIDE_BOSS.32",
+    15: "shiro_boss_lr.n.32",
+    17: "BGM_HIKOUSEN_BOSS.32",
+    18: "mori_lr.ry.32",             # forest
+    19: "STRM_BGM_MINIGAME",
+    20: "STRM_BGM_SANBASHI",         # beach / pier
+    21: "kazan_tika_lr.ry.32",       # volcano underground
+    22: "peach_castle_lr.n.32",
+    23: "staffcredit_lr.ry.32",
+    # jingles the game plays itself (not zone music)
+    90: "down_lr.n.32",              # lost a life
+    91: "couse_clear_lr.n.32",       # course clear
+    92: "BGM_TORIDE_CLEAR.32",       # tower boss beaten
+    93: "BGM_SIRO_CLEAR.32",         # castle boss beaten
+}
+
+
+def pack_stream(name, out_path):
+    """One stream -> a .mus file the game loads from romfs (see audio.c)."""
+    info, coefs, streams = raw_channels(os.path.join(STREAM_DIR, name + ".brstm"))
+    ls = info["loop_start"] if info["loop"] else 0
+    ls -= ls % 14
+    chans = [0, 1] if info["channels"] >= 2 else [0, 0]
+    nbytes = min(len(streams[c]) for c in chans)
+    head = struct.pack("<4sIIIII", b"MUS1", info["rate"], info["samples"], ls,
+                       ls // 14 * 8, nbytes)
+    for c in chans:
+        data = bytes(streams[c][:nbytes])
+        pcm = brstm.decode_dsp(data, coefs[c], ls) if ls else []
+        h1 = pcm[-1] if len(pcm) >= 1 else 0
+        h2 = pcm[-2] if len(pcm) >= 2 else 0
+        head += struct.pack("<16hHHhh", *coefs[c], data[0], data[ls // 14 * 8], h1, h2)
+    with open(out_path, "wb") as f:
+        f.write(head)
+        for c in chans:
+            f.write(bytes(streams[c][:nbytes]))
+    return info
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--stream", default="STRM_BGM_CHIJOU")
     ap.add_argument("--outdir", default=None)
+    ap.add_argument("--romfs", default=None,
+                    help="write every course track to DIR/<id>.mus instead")
     args = ap.parse_args()
     os.chdir(ROOT)
+    if args.romfs:
+        os.makedirs(args.romfs, exist_ok=True)
+        for mid, name in sorted(MUSIC_IDS.items()):
+            out = os.path.join(args.romfs, f"{mid}.mus")
+            if os.path.exists(out) and os.path.getmtime(out) > os.path.getmtime(__file__):
+                continue
+            try:
+                info = pack_stream(name, out)
+                print(f"music {mid}: {name} {info['samples'] / info['rate']:.0f}s")
+            except Exception as e:
+                print(f"music {mid}: {name}: {e}")
+        return 0
     outdir = args.outdir or os.path.join(ROOT, "build", "gen")
     os.makedirs(outdir, exist_ok=True)
 

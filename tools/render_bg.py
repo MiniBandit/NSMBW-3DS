@@ -260,6 +260,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--course", default="01-01")
     ap.add_argument("--layer", type=int, default=1)
+    ap.add_argument("--area", type=int, default=1)
     ap.add_argument("--outdir", default=None)
     args = ap.parse_args()
 
@@ -270,10 +271,10 @@ def main():
 
     course_path = os.path.join(STAGE_DIR, args.course + ".arc")
     arc, blob = read_archive(course_path)
-    names = tileset_names(arc.get("course1.bin").read(blob))
+    names = tileset_names(arc.get(f"course{args.area}.bin").read(blob))
     print("tileset names:", names)
 
-    fname = f"course1_bgdatL{args.layer}.bin"
+    fname = f"course{args.area}_bgdatL{args.layer}.bin"
     node = arc.get(fname)
     if node is None:
         print(f"no {fname}")

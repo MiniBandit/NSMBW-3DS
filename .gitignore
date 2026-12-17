@@ -2,11 +2,11 @@ build/
 assets/
 extracted/
 .DS_Store
-# The disc dump lives in NSMBW/ — never in git (only its markdown docs)
-NSMBW/*
-!NSMBW/*.md
+# The disc dump lives in NSMBW/ — never in git
+NSMBW/
 # NKit copy of the disc — never in git
 *.nkit/
 *.nkit.iso
 __pycache__/
 *.pyc
+*.nkit

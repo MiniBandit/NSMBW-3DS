@@ -7,6 +7,7 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include "items.h"
+#include "spr.h"
 
 #define I_HALF_W  9.0f
 #define I_HEIGHT 18.0f
@@ -21,7 +22,7 @@ void items_init(Items *s)
 		s->it[i].alive = false;
 }
 
-void items_spawn(Items *s, int tx, int ty, bool moving_right)
+void items_spawn(Items *s, int tx, int ty, bool moving_right, int kind)
 {
 	for (int i = 0; i < MAX_ITEMS; i++) {
 		Item *it = &s->it[i];
@@ -33,6 +34,11 @@ void items_spawn(Items *s, int tx, int ty, bool moving_right)
 		it->vx = moving_right ? I_SPEED : -I_SPEED;
 		it->vy = 0;
 		it->rise = RISE_FRAMES;
+		it->kind = kind;
+		if (kind == ITEM_FIRE)   // flowers stay where they come out
+			it->vx = 0;
+		if (kind == ITEM_STAR)
+			it->vx *= 1.5f;
 		return;
 	}
 }
@@ -60,7 +66,7 @@ u32 items_update(Items *s, CollMap *m, Player *p)
 			float g = coll_ground(m, it->x, it->y, ny + 2.0f);
 			if (g >= 0) {
 				it->y = g;
-				it->vy = 0;
+				it->vy = it->kind == ITEM_STAR ? -6.5f : 0;   // stars bounce
 			} else {
 				it->y = ny;
 			}
@@ -73,29 +79,25 @@ u32 items_update(Items *s, CollMap *m, Player *p)
 		    fabsf(p->x - it->x) < PLAYER_HALF_W + I_HALF_W &&
 		    p->y > it->y - I_HEIGHT && p->y - p->height < it->y) {
 			it->alive = false;
-			ev |= PLAYER_EV_POWERUP;
+			ev |= it->kind == ITEM_FIRE ? PLAYER_EV_FIRE :
+			      it->kind == ITEM_1UP ? PLAYER_EV_1UP :
+			      it->kind == ITEM_STAR ? PLAYER_EV_STAR : PLAYER_EV_POWERUP;
 		}
 	}
 	return ev;
 }
 
-// Placeholder power-up: a glowing green orb with a plus sign.
+// Power-up, rendered offline from the game's own item model.
 void items_draw(const Items *s, float cam_x, float cam_y)
 {
-	u32 orb = C2D_Color32(0x30, 0xC0, 0x60, 0xFF);
-	u32 rim = C2D_Color32(0x18, 0x70, 0x38, 0xFF);
-	u32 plus = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
 	for (int i = 0; i < MAX_ITEMS; i++) {
 		const Item *it = &s->it[i];
 		if (!it->alive)
 			continue;
 		float x = it->x - cam_x, y = it->y - cam_y;
-		if (x < -32 || x > 432 || y < -32 || y > 272)
+		if (x < -40 || x > 440 || y < -8 || y > 300)
 			continue;
-		float cy = y - I_HEIGHT / 2;
-		C2D_DrawCircleSolid(x, cy, 0, I_HALF_W, rim);
-		C2D_DrawCircleSolid(x, cy, 0, I_HALF_W - 2, orb);
-		C2D_DrawRectSolid(x - 5, cy - 1.5f, 0, 10, 3, plus);
-		C2D_DrawRectSolid(x - 1.5f, cy - 5, 0, 3, 10, plus);
+		spr_draw(it->kind == ITEM_FIRE ? SPR_ITEM_FIRE : it->kind == ITEM_1UP ? SPR_ITEM_1UP :
+		         it->kind == ITEM_STAR ? SPR_ITEM_STAR : SPR_ITEM_GROW, x, y, false);
 	}
 }

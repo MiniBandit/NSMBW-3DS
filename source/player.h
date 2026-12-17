@@ -34,8 +34,13 @@ typedef struct {
 	int bumped_tx, bumped_ty, bump_timer;  // last block hit from below
 	bool dead;
 	bool big;            // after a mushroom: taller, survives one hit
+	bool fire;           // after a fire flower (implies big): throws fireballs
 	float height;        // current hitbox height
 	int invuln;          // frames of flashing invulnerability after a hit
+	bool in_water;       // set by the caller each frame: swim physics
+	bool at_surface;
+	int wall_dir;
+	int star;            // frames of star invincibility left        // in the air against a wall: -1 left, 1 right, 0 none     // set by the caller: head out of the water (A jumps out)
 } Player;
 
 void player_init(Player *p, float x, float y);

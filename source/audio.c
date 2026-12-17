@@ -1,54 +1,160 @@
 // NSMBW-3DS - background music: the course's DSP-ADPCM stream played by the
-// 3DS DSP (same codec as the Wii). Left and right are two mono ADPCM
-// channels started together. Each plays the intro once, then a looping
-// buffer from the loop point.
+// 3DS DSP (same codec as the Wii). Tracks are loaded from romfs
+// (tools/mkmusic.py --romfs). Left and right are two mono ADPCM channels
+// started together; each plays the intro once, then loops from the loop point.
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <3ds.h>
 #include "audio.h"
-#include "music_meta.h"
 
-extern const u8 music_l[];
-extern const u8 music_r[];
+typedef struct {
+	char magic[4];
+	u32 rate, samples, loop_start, loop_byte, bytes;   // bytes per channel
+} MusHeader;
+
+typedef struct {
+	s16 coefs[16];
+	u16 start_ps, loop_ps;
+	s16 h1, h2;
+} MusChannel;
 
 static bool g_ok;
+static int g_id = -1;            // track in memory
+static bool g_playing;
+static MusHeader g_hd;
 static u8 *g_data[2];
 static ndspWaveBuf g_buf[2][2];
 static ndspAdpcmData g_start[2], g_loop[2];
 
-static void setup_channel(int ch, const u8 *src, u32 bytes, const short *coefs,
-                          u16 start_ps, u16 loop_ps, s16 h1, s16 h2, float pan)
+static void free_track(void)
 {
-	g_data[ch] = linearAlloc(bytes);
-	memcpy(g_data[ch], src, bytes);
-	DSP_FlushDataCache(g_data[ch], bytes);
-
-	ndspChnReset(ch);
-	ndspChnSetInterp(ch, NDSP_INTERP_LINEAR);
-	ndspChnSetRate(ch, (float)MUSIC_RATE);
-	ndspChnSetFormat(ch, NDSP_FORMAT_ADPCM);
-	ndspChnSetAdpcmCoefs(ch, (u16 *)coefs);
-	float mix[12] = {0};
-	mix[0] = pan <= 0 ? 1.0f : 1.0f - pan;   // left
-	mix[1] = pan >= 0 ? 1.0f : 1.0f + pan;   // right
-	ndspChnSetMix(ch, mix);
-
-	g_start[ch] = (ndspAdpcmData){ .index = start_ps, .history0 = 0, .history1 = 0 };
-	g_loop[ch] = (ndspAdpcmData){ .index = loop_ps, .history0 = h1, .history1 = h2 };
-
-	memset(g_buf[ch], 0, sizeof g_buf[ch]);
-	int n = 0;
-	if (MUSIC_LOOP_START > 0) {
-		g_buf[ch][n].data_adpcm = g_data[ch];
-		g_buf[ch][n].nsamples = MUSIC_LOOP_START;
-		g_buf[ch][n].adpcm_data = &g_start[ch];
-		g_buf[ch][n].looping = false;
-		n++;
+	for (int ch = 0; ch < 2; ch++) {
+		ndspChnWaveBufClear(ch);
+		if (g_data[ch])
+			linearFree(g_data[ch]);
+		g_data[ch] = NULL;
 	}
-	g_buf[ch][n].data_adpcm = g_data[ch] + MUSIC_LOOP_BYTE;
-	g_buf[ch][n].nsamples = MUSIC_SAMPLES - MUSIC_LOOP_START;
-	g_buf[ch][n].adpcm_data = MUSIC_LOOP_START > 0 ? &g_loop[ch] : &g_start[ch];
-	g_buf[ch][n].looping = true;
+	g_id = -1;
+	g_playing = false;
+}
+
+static bool load_track(int id)
+{
+	char path[48];
+	snprintf(path, sizeof path, "romfs:/music/%d.mus", id);
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return false;
+	MusChannel mc[2];
+	bool ok = fread(&g_hd, sizeof g_hd, 1, f) == 1 && memcmp(g_hd.magic, "MUS1", 4) == 0 &&
+	          fread(mc, sizeof mc, 1, f) == 1 && g_hd.bytes > 0;
+	for (int ch = 0; ok && ch < 2; ch++) {
+		g_data[ch] = linearAlloc(g_hd.bytes);
+		ok = g_data[ch] && fread(g_data[ch], 1, g_hd.bytes, f) == g_hd.bytes;
+		if (ok)
+			DSP_FlushDataCache(g_data[ch], g_hd.bytes);
+	}
+	fclose(f);
+	if (!ok) {
+		free_track();
+		return false;
+	}
+	for (int ch = 0; ch < 2; ch++) {
+		ndspChnReset(ch);
+		ndspChnSetInterp(ch, NDSP_INTERP_LINEAR);
+		ndspChnSetRate(ch, (float)g_hd.rate);
+		ndspChnSetFormat(ch, NDSP_FORMAT_ADPCM);
+		ndspChnSetAdpcmCoefs(ch, (u16 *)mc[ch].coefs);
+		float mix[12] = {0};
+		mix[ch] = 1.0f;   // channel 0 left, 1 right
+		ndspChnSetMix(ch, mix);
+		g_start[ch] = (ndspAdpcmData){ .index = mc[ch].start_ps };
+		g_loop[ch] = (ndspAdpcmData){ .index = mc[ch].loop_ps,
+		                              .history0 = mc[ch].h1, .history1 = mc[ch].h2 };
+		memset(g_buf[ch], 0, sizeof g_buf[ch]);
+		int n = 0;
+		if (g_hd.loop_start > 0) {
+			g_buf[ch][n].data_adpcm = g_data[ch];
+			g_buf[ch][n].nsamples = g_hd.loop_start;
+			g_buf[ch][n].adpcm_data = &g_start[ch];
+			n++;
+		}
+		g_buf[ch][n].data_adpcm = g_data[ch] + g_hd.loop_byte;
+		g_buf[ch][n].nsamples = g_hd.samples - g_hd.loop_start;
+		g_buf[ch][n].adpcm_data = g_hd.loop_start > 0 ? &g_loop[ch] : &g_start[ch];
+		g_buf[ch][n].looping = true;
+	}
+	g_id = id;
+	return true;
+}
+
+// ---------------------------------------------------------------- effects
+
+#define SFX_CH0 2          // channels 0-1 are the music
+#define SFX_CHANNELS 6
+
+static const char *const sfx_files[SFX_COUNT] = {
+	"coin", "grow", "break", "fire", "pipe", "oneup", "pow", "pound",
+};
+static s16 *g_sfx[SFX_COUNT];
+static u32 g_sfx_len[SFX_COUNT];
+static float g_sfx_rate[SFX_COUNT];
+static ndspWaveBuf g_sfx_buf[SFX_CHANNELS];
+static int g_sfx_next;
+
+static void load_sfx(void)
+{
+	for (int i = 0; i < SFX_COUNT; i++) {
+		char path[48];
+		snprintf(path, sizeof path, "romfs:/sfx/%s.pcm", sfx_files[i]);
+		FILE *f = fopen(path, "rb");
+		if (!f)
+			continue;
+		char magic[4];
+		float rate;
+		u32 n;
+		if (fread(magic, 4, 1, f) == 1 && memcmp(magic, "PCM1", 4) == 0 &&
+		    fread(&rate, 4, 1, f) == 1 && fread(&n, 4, 1, f) == 1 && n > 0 && n < 400000) {
+			g_sfx[i] = linearAlloc(n * 2);
+			if (g_sfx[i] && fread(g_sfx[i], 2, n, f) == n) {
+				DSP_FlushDataCache(g_sfx[i], n * 2);
+				g_sfx_len[i] = n;
+				g_sfx_rate[i] = rate;
+			} else if (g_sfx[i]) {
+				linearFree(g_sfx[i]);
+				g_sfx[i] = NULL;
+			}
+		}
+		fclose(f);
+	}
+	for (int c = 0; c < SFX_CHANNELS; c++) {
+		int ch = SFX_CH0 + c;
+		ndspChnReset(ch);
+		ndspChnSetInterp(ch, NDSP_INTERP_LINEAR);
+		ndspChnSetFormat(ch, NDSP_FORMAT_MONO_PCM16);
+		float mix[12] = {0};
+		mix[0] = mix[1] = 0.9f;
+		ndspChnSetMix(ch, mix);
+	}
+}
+
+void audio_sfx(int id)
+{
+	if (!g_ok || id < 0 || id >= SFX_COUNT || !g_sfx[id])
+		return;
+	int c = g_sfx_next;
+	g_sfx_next = (g_sfx_next + 1) % SFX_CHANNELS;
+	int ch = SFX_CH0 + c;
+	ndspChnWaveBufClear(ch);
+	ndspChnSetRate(ch, g_sfx_rate[id]);
+	ndspWaveBuf *b = &g_sfx_buf[c];
+	memset(b, 0, sizeof *b);
+	b->data_pcm16 = g_sfx[id];
+	b->nsamples = g_sfx_len[id];
+	b->looping = false;
+	ndspChnWaveBufAdd(ch, b);
 }
 
 void audio_init(void)
@@ -58,28 +164,30 @@ void audio_init(void)
 		return;   // no DSP firmware dumped: run silently
 	ndspSetOutputMode(NDSP_OUTPUT_STEREO);
 	ndspSetMasterVol(0.8f);
-	setup_channel(0, music_l, MUSIC_L_BYTES, music_coefs_l, MUSIC_L_START_PS,
-	              MUSIC_L_LOOP_PS, MUSIC_L_LOOP_H1, MUSIC_L_LOOP_H2, -1.0f);
-	setup_channel(1, music_r, MUSIC_R_BYTES, music_coefs_r, MUSIC_R_START_PS,
-	              MUSIC_R_LOOP_PS, MUSIC_R_LOOP_H1, MUSIC_R_LOOP_H2, 1.0f);
+	load_sfx();
 }
 
-void audio_play_music(void)
+void audio_play_music(int id, bool restart)
 {
 	if (!g_ok)
 		return;
-	for (int ch = 0; ch < 2; ch++) {
-		ndspChnWaveBufClear(ch);
-		// restart from the intro
-		g_start[ch].history0 = g_start[ch].history1 = 0;
+	if (id == g_id && g_playing && !restart)
+		return;
+	if (id != g_id) {
+		free_track();
+		if (id <= 0 || !load_track(id))
+			return;
 	}
 	for (int ch = 0; ch < 2; ch++) {
-		int n = MUSIC_LOOP_START > 0 ? 2 : 1;
+		ndspChnWaveBufClear(ch);
+		g_start[ch].history0 = g_start[ch].history1 = 0;
+		int n = g_hd.loop_start > 0 ? 2 : 1;
 		for (int i = 0; i < n; i++) {
 			g_buf[ch][i].status = NDSP_WBUF_FREE;
 			ndspChnWaveBufAdd(ch, &g_buf[ch][i]);
 		}
 	}
+	g_playing = true;
 }
 
 void audio_stop_music(void)
@@ -88,6 +196,7 @@ void audio_stop_music(void)
 		return;
 	ndspChnWaveBufClear(0);
 	ndspChnWaveBufClear(1);
+	g_playing = false;
 }
 
 bool audio_ok(void)
@@ -99,9 +208,9 @@ void audio_exit(void)
 {
 	if (!g_ok)
 		return;
-	audio_stop_music();
-	for (int ch = 0; ch < 2; ch++)
-		if (g_data[ch])
-			linearFree(g_data[ch]);
+	free_track();
+	for (int i = 0; i < SFX_COUNT; i++)
+		if (g_sfx[i])
+			linearFree(g_sfx[i]);
 	ndspExit();
 }
