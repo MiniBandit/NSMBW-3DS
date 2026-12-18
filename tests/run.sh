@@ -47,3 +47,4 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/excfg_test" tests
 # touch buttons / minimap
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/uicore_test" tests/uicore_test.c source/uicore.c
 "$OUT/uicore_test"
+python3 tests/findmodels_test.py "$OUT/sample.brres"

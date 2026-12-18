@@ -45,3 +45,6 @@ The top screen shows the course (or the menu in the game's style). The bottom sc
 Koopa, Buzzy Beetle, Spiny and Dry Bones try to draw as live 3D models, from likely archive names (`nokonoko`, `met`, `togezo`, `karon`), falling back to the sprites if none load. The names are unverified guesses. To correct them without rebuilding, add lines to `sdmc:/3ds/nsmbw-3ds/models.cfg`:
 
     <koopa|buzzy|spiny|drybones> <arc> <brres file> <model> [<animation> [<scale>]]
+
+On your own machine, `python3 tools/findmodels.py --models-cfg models.cfg --bosses` scans `extracted/files/Object` and writes the `models.cfg` lines for you (copy it to `sdmc:/3ds/nsmbw-3ds/models.cfg`), and prints candidate archives for Kamek, Bowser Jr., Bowser and the gears. Add `--list` to see every archive with its models and animations.
+
