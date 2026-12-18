@@ -26,6 +26,7 @@
 #include "hud.h"
 #include "r3d.h"
 #include "act3d.h"
+#include "extras.h"
 
 #define SCREEN_W 400   // top screen
 #define SCREEN_H 240
@@ -134,6 +135,7 @@ typedef struct {
 	Sprites spr;
 	Items its;
 	Objects objs;
+	Extras ext;
 	int stars;               // star coins this course (bit per coin)
 	bool cp_set;             // midway flag taken: respawn there
 	int cp_area;
@@ -198,6 +200,11 @@ static void snap_camera(void)
 }
 
 // Load an area of the current course. ent_id < 0: course start.
+static bool unhandled_known(int t)
+{
+	return sprites_handles(t) || objects_handles(t) || extras_handles(t);
+}
+
 static bool enter_area(int area, int ent_id, bool keep_big)
 {
 	char name[16];
@@ -218,6 +225,8 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	items_init(&G.its);
 	memset(g_fb, 0, sizeof g_fb);
 	objects_init(&G.objs, &G.lv, G.stars, G.cp_set && G.cp_area == area);
+	extras_init(&G.ext, &G.lv);
+	extras_log_unhandled(&G.lv, name, unhandled_known);
 	const LvEntrance *e = NULL;
 	if (ent_id >= 0)
 		e = level_entrance(&G.lv, ent_id);
@@ -350,7 +359,8 @@ static void update_fireballs(Player *pl, u32 down)
 			continue;
 		}
 		if (sprites_hit(&G.spr, f->x, f->y - 5.0f, 6.0f) ||
-		    objects_hit(&G.objs, f->x, f->y - 5.0f, 6.0f)) {
+		    objects_hit(&G.objs, f->x, f->y - 5.0f, 6.0f) ||
+		    extras_hit(&G.ext, f->x, f->y - 5.0f, 6.0f)) {
 			f->alive = false;
 			G.score += 100;
 		}
@@ -462,6 +472,15 @@ static void update_play(u32 held, u32 down)
 		else
 			player_set_big(pl, true);
 	}
+	ExtraEvents xe;
+	extras_update(&G.ext, pl, &G.cm, G.camX, &xe);
+	G.score += xe.score;
+	if (xe.stomp)
+		audio_sfx(SFX_STOMP);
+	if (xe.hurt && pl->invuln == 0)
+		ev |= PLAYER_EV_HURT;
+	if (xe.boss_clear)
+		oe.boss_clear = true;
 	if (oe.boss_clear && G.clear_timer == 0) {   // tower / castle beaten
 		G.clear_timer = 240;
 		G.time_bonus = G.time_left * 50;
@@ -671,6 +690,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	objects_draw(&G.objs, (float)icx, (float)icy, g_anim_frame);
 
 	sprites_draw(&G.spr, (float)icx, (float)icy);
+	extras_draw(&G.ext, (float)icx, (float)icy);
 	if (!(G.pl.invuln > 0 && (G.pl.invuln / 3) & 1))
 		draw_player(&G.pl, (float)icx, (float)icy);
 
@@ -798,6 +818,7 @@ int main(void)
 	g_goal_fort = C2D_SpriteSheetLoad("romfs:/lv/goal_fort.t3x");
 	audio_init();
 	act3d_init();
+	extras_config_load();
 	build_course_list();
 	save_set_courses((const char (*)[8])g_courses, g_ncourses);
 	save_load(0);

@@ -38,6 +38,8 @@ typedef struct {
 	float goal_y;      // ground under the goal, set by main
 } Sprites;
 
+// True for sprite ids this module handles by name.
+bool sprites_handles(int type);
 // raw: per sprite u16 (type, x, y) then 6 settings bytes; stride in u16s
 void sprites_init(Sprites *s, const unsigned short *raw, int n, int stride);
 // Returns PLAYER_EV_* bits: PLAYER_EV_HURT when an enemy touches the player

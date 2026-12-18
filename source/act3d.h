@@ -21,3 +21,9 @@ bool act3d_goomba(float x, float y, bool facing_left, int anim, bool squashed);
 void act3d_set_background(int bga, int bgb);
 // Draws both layers with parallax; returns false if neither is available.
 bool act3d_background(float cam_x, float cam_y, float bottom_cam);
+
+// Any model by name (cached, up to 8; a failed load is remembered). Draws at
+// screen (x, y) feet, facing left or right, `anim` frames into the named
+// animation (empty: bind pose), rotated about the screen normal by roll_deg.
+bool act3d_named(const char *arc, const char *brres, const char *model, const char *anim,
+                 float x, float y, float scale, bool left, int tick, float roll_deg);

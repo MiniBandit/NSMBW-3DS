@@ -39,3 +39,7 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/worldmap_test" te
 
 # Sound sequencer: commands, timing, tracks and rendering on a synthetic instrument
 python3 tests/rseq_test.py
+
+# sprites.cfg parsing
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/excfg_test" tests/excfg_test.c source/excfg.c
+"$OUT/excfg_test"

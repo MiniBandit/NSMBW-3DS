@@ -31,3 +31,7 @@ bash tests/run.sh    # host tests, no 3DS toolchain or game data needed
 See `CONTRIBUTING.md`. In short: never commit anything from the disc, run
 `bash tests/run.sh`, and say in the pull request what you tested on real hardware or an
 emulator and what you could only compile.
+
+## Licence
+
+The code in this repository is under the MIT licence (see `LICENSE`). It covers the code only. The game's data (models, textures, sounds, levels) belongs to Nintendo, is not included and must come from your own copy of the game.

@@ -73,6 +73,29 @@ enum {
 	O_PROJ_HAMMER = 1001,
 };
 
+// True for sprite ids the code handles by name (for the unhandled-sprite log).
+bool objects_handles(int t)
+{
+	static const int ids[] = {
+		O_STAR_COIN, O_PLATFORM_H, O_PLATFORM_V, O_PIRANHA_PIPE,
+		O_PIRANHA_GROUND, O_RED_COIN, O_COIN, O_MIDWAY, O_QBLOCK, O_BRICK,
+		O_HILL, O_HILL_PIPE, O_HILL_PIPES8, O_WATER, O_LAVA, O_POISON,
+		O_SPRING, O_SPRING_BLOCK, O_POW, O_QBLOCK_TOAD, O_ROULETTE,
+		O_ROT_QBLOCK, O_ROT_BRICK, O_ROT_COIN, O_RED_RING, O_DOOR,
+		O_DOOR_GHOST, O_DOOR_TOWER, O_DOOR_CASTLE, O_PIRANHA_DOWN,
+		O_PIRANHA_RIGHT, O_PIRANHA_LEFT, O_VENUS_UP, O_CHEEP, O_CHEEP_BIG,
+		O_CHEEP_SPINY, O_THWOMP, O_THWOMP_BIG, O_HAMMERBRO, O_LINE_QBLOCK,
+		O_LINE_BRICK, O_LARRY, O_WENDY, O_IGGY, O_LEMMY, O_MORTON, O_ROY,
+		O_LUDWIG, O_FIREBAR, O_MUSHROOM, O_TOWER_BLOCK, O_MUSHROOM_V,
+		O_PIPE_GEN, O_PODOBOO, O_BOO, O_LAUNCHER,
+	};
+	for (unsigned i = 0; i < sizeof ids / sizeof *ids; i++)
+		if (ids[i] == t)
+			return true;
+	return false;
+}
+
+
 // rolling hill textures (tools/mklevels.py renders the disc's models)
 enum { HT_S, HT_M, HT_L, HT_D, HT_D8, HT_COUNT };
 static const char *const hill_files[HT_COUNT] = {

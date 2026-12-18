@@ -15,7 +15,7 @@ and the 3DS-facing code (drawing, input, audio) was only compiled.
 | 3D drawing (`r3d.c`, `act3d.c`, `r3d.v.pica`) | Compiled and linked; the shader assembles. Never run. Mario (body + head on `face_1`), the Goomba and both background layers (`bgA_`/`bgB_` models) draw through it, with the pre-rendered sprites as fallback. L toggles it in a course. Parallax speeds for the far layer and the Mario/Goomba scales are copied from the sprite tools or guessed |
 | World map (`worldmap.c`) | Host-tested graph logic. The layout is generated from the course list, not read from the game's map files |
 | Sound sequencer (`tools/rseq.py`, `tools/mksfx.py`) | Host-tested on hand-written sequences. The command set follows the NW4R format from memory and is unverified against the game; the jump and stomp sound names are guesses (`mksfx.py --find`, `--name jump=SE_...`); envelope times are approximations |
-| Missing enemies and objects (Kamek, Bowser Jr., Bowser, chain platforms, gears, rarer sprites) | Not done: their sprite ids and models are not in this repository. `tools/spritestats.py` lists the unhandled sprite types by use once a full build exists |
+| Missing enemies and objects (Kamek, Bowser Jr., Bowser, chain platforms, gears, rarer sprites) | Partly done: `source/extras.c` has the behaviour for Kamek, Bowser Jr., Bowser and spinning gears (placeholder shapes unless a model is configured), but the sprite ids are not in this repository, so they are mapped in `sdmc:/3ds/nsmbw-3ds/sprites.cfg` (see below). Chain platforms are not done. Compile-checked and linked only; the config parser is host-tested |
 | Hardware playthroughs | Not done |
 | 3DS remote-control app | Not started |
 
@@ -27,3 +27,11 @@ and the 3DS-facing code (drawing, input, audio) was only compiled.
 3. Debug menu (SELECT+START on the title) → X → look through the layout inspector and note
    pane and animation names.
 4. `python3 tools/mksfx.py --find JUMP` and `--find FUMU` to find the real effect names.
+
+## Mapping missing sprites (`sprites.cfg`)
+
+Every sprite id the game does not handle is appended to `sdmc:/3ds/nsmbw-3ds/unhandled.txt` when a course area loads (course, position and count). Find the ids of the bosses by where they appear (tower and castle courses), then map them in `sdmc:/3ds/nsmbw-3ds/sprites.cfg`, one per line:
+
+    <sprite id> <kind> [<arc> <brres file> <model> [<animation>]]
+
+Kinds are `kamek`, `bowserjr`, `bowser` and `gear`. A `#` starts a comment. Without the model part the actor is drawn as a simple shape. Please send the ids you confirm as a pull request so they can be built in.

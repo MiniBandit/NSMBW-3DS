@@ -310,3 +310,9 @@ void sprites_spawn_goomba(Sprites *s, float x, float y, float vx)
 	e->active = true;
 	e->kind = EK_GOOMBA;
 }
+
+bool sprites_handles(int t)
+{
+	return t == TYPE_GOAL || t == TYPE_GOOMBA || t == TYPE_KOOPA || t == TYPE_PARATROOPA ||
+	       t == TYPE_DRYBONES || t == TYPE_PARAGOOMBA || t == TYPE_BUZZY || t == TYPE_SPINY;
+}

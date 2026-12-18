@@ -13,6 +13,14 @@ static R3DAnims *g_ga;
 static bool g_loaded, g_on = true;
 static char g_status[64] = "3D: not loaded";
 
+typedef struct {
+	char key[120];
+	R3DModel *m;
+	R3DAnims *a;
+} Named;
+static Named g_named[8];
+static int g_nnamed;
+
 static R3DModel *g_bg[2];            // [0] bgA, [1] bgB
 static int g_bg_id[2] = { -1, -1 };
 
@@ -56,6 +64,11 @@ void act3d_exit(void)
 		g_bg[i] = NULL;
 		g_bg_id[i] = -1;
 	}
+	for (int i = 0; i < g_nnamed; i++) {
+		r3d_free(g_named[i].m);
+		r3d_anims_free(g_named[i].a);
+	}
+	g_nnamed = 0;
 	r3d_free(g_goomba);
 	r3d_anims_free(g_pa);
 	r3d_anims_free(g_ga);
@@ -196,6 +209,40 @@ bool act3d_background(float cam_x, float cam_y, float bottom_cam)
 		layer(g_bg[1], cam_x, cam_y, bottom_cam, 0.15f, 0.08f);
 	if (g_bg[0])
 		layer(g_bg[0], cam_x, cam_y, bottom_cam, 0.3f, 0.15f);
+	r3d_end();
+	return true;
+}
+
+// ---------------------------------------------------------------- named models
+
+bool act3d_named(const char *arc, const char *brres, const char *model, const char *anim,
+                 float x, float y, float scale, bool left, int tick, float roll_deg)
+{
+	if (!act3d_ok())
+		return false;
+	char key[120];
+	snprintf(key, sizeof key, "%s/%s/%s", arc, brres, model);
+	Named *n = NULL;
+	for (int i = 0; i < g_nnamed; i++)
+		if (!strcmp(g_named[i].key, key))
+			n = &g_named[i];
+	if (!n) {
+		if (g_nnamed >= 8)
+			return false;
+		n = &g_named[g_nnamed++];
+		snprintf(n->key, sizeof n->key, "%s", key);
+		n->m = r3d_load(arc, brres, model);
+		n->a = r3d_anims_load(arc, brres);
+	}
+	if (!n->m)
+		return false;
+	const BrAnim *a = anim && anim[0] ? r3d_anim(n->a, anim) : NULL;
+	float frame = a ? fmodf((float)tick * 0.5f, frames_of(a)) : 0.0f;
+	R3DPlace pl = { .x = x, .y = y, .scale = scale, .yaw = left ? -70.0f : 70.0f,
+	                .tint = { 1, 1, 1, 1 } };
+	(void)roll_deg;
+	r3d_begin(400, 240);
+	r3d_draw(n->m, a, frame, &pl);
 	r3d_end();
 	return true;
 }

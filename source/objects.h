@@ -72,6 +72,8 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame);
 // Water / lava, drawn over everything.
 void objects_draw_front(const Objects *s, float cam_x, float cam_y, u32 frame);
 
+// True for sprite ids this module handles by name.
+bool objects_handles(int type);
 // A fireball at (x, y) radius r: knocks out an object enemy. Returns true on a hit.
 bool objects_hit(Objects *s, float x, float y, float r);
 
