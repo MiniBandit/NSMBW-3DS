@@ -34,14 +34,14 @@ def u8_arc(files):
 with tempfile.TemporaryDirectory() as d:
     obj = os.path.join(d, "Object")
     os.mkdir(obj)
-    for n in ("nokonoko", "met", "togezo", "karon", "kameck", "unrelated"):
+    for n in ("nokonokoA", "nokonokoB", "I_kinoko", "met", "togezo", "karon", "kameck", "unrelated"):
         open(os.path.join(obj, n + ".arc"), "wb").write(u8_arc([(n + ".brres", sample)]))
     cfg = os.path.join(d, "models.cfg")
     out = subprocess.run([sys.executable, os.path.join(ROOT, "tools/findmodels.py"), "--objects", obj,
                           "--models-cfg", cfg, "--bosses", "--list"], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     text = open(cfg).read()
-    assert "koopa nokonoko nokonoko.brres M" in text, text
+    assert "koopa nokonokoA nokonokoA.brres M" in text, text
     assert "buzzy met met.brres M" in text, text
     assert "spiny togezo" in text and "drybones karon" in text, text
     assert "# <sprite id> kamek kameck kameck.brres M" in out.stdout, out.stdout

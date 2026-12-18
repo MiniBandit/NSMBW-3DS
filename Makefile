@@ -117,7 +117,8 @@ $(BUILD)/menus.o: source/ui2.h source/uicore.h
 $(BUILD)/extras.o: source/extras.h source/excfg.h source/act3d.h
 $(BUILD)/main.o: source/act3d.h source/r3d.h
 
-$(BUILD)/%.o: source/%.c | $(BUILD)
+# Several sources include spr.h, which includes the generated spr_meta.h.
+$(BUILD)/%.o: source/%.c | $(BUILD) $(GEN)/spr_sheet.png
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(ELF): $(OBJECTS) | $(BUILD)

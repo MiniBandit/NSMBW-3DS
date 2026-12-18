@@ -29,7 +29,7 @@ from brres import Brres              # noqa: E402
 
 ENEMIES = {
     # kind: (preferred exact names, loose keyword pattern)
-    "koopa": (["nokonoko", "noko"], r"noko|koopa_?troopa"),
+    "koopa": (["nokonokoa", "nokonoko"], r"^noko|koopa_?troopa"),
     "buzzy": (["met", "metto"], r"^met|buzzy"),
     "spiny": (["togezo", "togezo_met"], r"togezo|spiny"),
     "drybones": (["karon", "karon_bone"], r"karon|dry_?bones"),
@@ -40,7 +40,7 @@ BOSSES = {
     "bowser": r"^(boss)?koopa$|bowser|daimaou",
     "gear": r"gear|haguruma|rotation_?gear",
 }
-ANIMS = ["walk", "run", "move", "wait"]
+ANIMS = ["walk", "walkA", "run", "move", "wait"]
 
 
 def scan(objdir):
@@ -77,7 +77,7 @@ def pick(name, entries):
     model = next((m for m in models if m.lower() == name.lower()), models[0] if models else "")
     anim = ""
     for want in ANIMS:
-        a = next((x for x in anims if x.lower() == want), None)
+        a = next((x for x in anims if x.lower() == want.lower()), None)
         if a:
             anim = a
             break
