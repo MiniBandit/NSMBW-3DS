@@ -73,7 +73,10 @@ def render_sequence(b, name):
     def decode(w):
         k = (len(w["data"]), w["data"][:16])
         if k not in cache:
-            cache[k] = brstm.decode_dsp(w["data"], w["coefs"], w["nsamples"])
+            if w.get("pcm16"):
+                cache[k] = list(struct.unpack(">%dh" % (len(w["data"]) // 2), w["data"]))
+            else:
+                cache[k] = brstm.decode_dsp(w["data"], w["coefs"], w["nsamples"])
         return cache[k]
 
     rate, pcm = rseq.render(notes, tempos, region, decode)

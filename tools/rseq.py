@@ -309,6 +309,11 @@ def render(notes, tempos, region_for, decode, rate=32000):
         su = n.sustain if n.sustain is not None else r["sustain"]
         rl = n.release if n.release is not None else r["release"]
         rel = _env_time(rl, 1.5)
+        pcm_len = len(waves[wid])
+        if not w["loop"] and pcm_len > 1:
+            # a one-shot sample is not cut by a short note: it plays to its end
+            ratio0 = (w["rate"] / rate) * 2.0 ** ((n.key - r["orig_key"]) / 12.0) * (r.get("pitch") or 1.0)
+            dur = max(dur, pcm_len / max(ratio0, 1e-6) / rate)
         prepared.append((n, r, w, waves[wid], start, dur, a, de, su, rel))
         end = max(end, start + dur + rel)
     total = int(min(end, 8.0) * rate) + 1

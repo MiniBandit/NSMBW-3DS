@@ -207,6 +207,12 @@ def _rwar_wave(d, aoff, wave_index):
     ch0 = info + u32(d, chtab)
     doff = u32(d, ch0)
     adpcm = info + u32(d, ch0 + 4)
+    if fmt == 1:   # uncompressed 16-bit big-endian PCM; loop points are in samples
+        n = loop_end
+        raw = d[wdata + doff: wdata + doff + 2 * n]
+        ls = (loop_start // 14) * 16 + loop_start % 14 + 2   # as the ADPCM nibble position rseq expects
+        return dict(rate=rate, loop=loop, loop_start=ls, end_nibble=loop_end, data=raw,
+                    coefs=(0,) * 16, ps=0, nsamples=n, pcm16=True)
     if fmt != 2:
         return None
     coefs = struct.unpack_from(">16h", d, adpcm)
