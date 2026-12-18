@@ -68,6 +68,9 @@ void r3d_draw_static(R3DModel *m, const float tint[4]);
 // about the vertical axis.
 void r3d_draw_world(R3DModel *m, const BrAnim *a, float frame, const float pos[3], float yaw_deg,
                     float scale, const float tint[4]);
+void r3d_draw_world_attached(R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a,
+                             float frame, const float pos[3], float yaw_deg, float scale,
+                             const float tint[4]);
 // World position of a bone in the bind pose (false if the model has no such bone).
 bool r3d_bone_pos(const R3DModel *m, const char *bone, float out[3]);
 int r3d_bone_count(const R3DModel *m);

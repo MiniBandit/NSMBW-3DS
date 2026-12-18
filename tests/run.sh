@@ -32,10 +32,6 @@ print("brres: C matches tools/brres.py on", len(a), "lines")
 PY
 "$OUT/brres_test" "$OUT/sample.brres" truncate
 
-# World map graph: layout order, unlocking and walking
-gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/worldmap_test" tests/worldmap_test.c source/worldmap.c -lm
-"$OUT/worldmap_test"
-
 # World map graph from the game's RouteInfo CSVs: roads, forks, unlocking
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/wmgraph_test" tests/wmgraph_test.c source/wmgraph.c
 "$OUT/wmgraph_test"

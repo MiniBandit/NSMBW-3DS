@@ -536,6 +536,18 @@ void r3d_draw_static(R3DModel *r, const float tint[4])
 	draw_parts_mvp(r, &g_vp, tint, false, 0);
 }
 
+static void world_mvp(C3D_Mtx *mvp, const float pos[3], float yaw_deg, float scale)
+{
+	float c = cosf(yaw_deg * 0.017453292f), sn = sinf(yaw_deg * 0.017453292f);
+	C3D_Mtx mv;
+	Mtx_Identity(&mv);
+	// model -> world: scale, turn about the vertical axis, then move
+	mv.r[0].x = scale * c;   mv.r[0].y = 0;      mv.r[0].z = scale * sn;  mv.r[0].w = pos[0];
+	mv.r[1].x = 0;           mv.r[1].y = scale;  mv.r[1].z = 0;           mv.r[1].w = pos[1];
+	mv.r[2].x = -scale * sn; mv.r[2].y = 0;      mv.r[2].z = scale * c;   mv.r[2].w = pos[2];
+	Mtx_Multiply(mvp, &g_vp, &mv);
+}
+
 void r3d_draw_world(R3DModel *r, const BrAnim *a, float frame, const float pos[3], float yaw_deg,
                     float scale, const float tint[4])
 {
@@ -544,15 +556,29 @@ void r3d_draw_world(R3DModel *r, const BrAnim *a, float frame, const float pos[3
 	brmodel_pose(r->m, a, frame, r->tmp);
 	r->cur ^= 1;
 	upload_pose(r, r->cur);
-	float c = cosf(yaw_deg * 0.017453292f), sn = sinf(yaw_deg * 0.017453292f);
-	C3D_Mtx mv, mvp;
-	Mtx_Identity(&mv);
-	// model -> world: scale, turn about the vertical axis, then move
-	mv.r[0].x = scale * c;   mv.r[0].y = 0;      mv.r[0].z = scale * sn;  mv.r[0].w = pos[0];
-	mv.r[1].x = 0;           mv.r[1].y = scale;  mv.r[1].z = 0;           mv.r[1].w = pos[1];
-	mv.r[2].x = -scale * sn; mv.r[2].y = 0;      mv.r[2].z = scale * c;   mv.r[2].w = pos[2];
-	Mtx_Multiply(&mvp, &g_vp, &mv);
+	C3D_Mtx mvp;
+	world_mvp(&mvp, pos, yaw_deg, scale);
 	draw_parts_mvp(r, &mvp, tint, false, r->cur);
+}
+
+void r3d_draw_world_attached(R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a,
+                             float frame, const float pos[3], float yaw_deg, float scale,
+                             const float tint[4])
+{
+	if (!g_ok || !body)
+		return;
+	r3d_draw_world(body, a, frame, pos, yaw_deg, scale, tint);
+	if (!head)
+		return;
+	float root[12];
+	if (!brmodel_bone_world(body->m, a, frame, attach, root))
+		return;
+	brmodel_pose_at(head->m, NULL, 0, root, head->tmp);
+	head->cur ^= 1;
+	upload_pose(head, head->cur);
+	C3D_Mtx mvp;
+	world_mvp(&mvp, pos, yaw_deg, scale);
+	draw_parts_mvp(head, &mvp, tint, false, head->cur);
 }
 
 bool r3d_bone_pos(const R3DModel *r, const char *bone, float out[3])

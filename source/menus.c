@@ -9,7 +9,7 @@
 #include "save.h"
 #include "spr.h"
 #include "audio.h"
-#include "worldmap.h"
+#include "wm3d.h"
 #include "ui2.h"
 
 #define TOP_W 400
@@ -32,7 +32,6 @@ static int g_course_sel;        // selected course index (course select / debug)
 static int g_clear_shown;       // time bonus counted so far (clear)
 static Layout *g_title;
 static char g_title_msg[96];
-static WorldMap g_wm;           // course select: the current world's map
 
 // layout inspector
 static char g_arcs[MAX_ARCS][160];
@@ -187,16 +186,31 @@ int menu_selected_course(void) { return g_course_sel; }
 static int world_start(const MenuData *d, int i);
 static int world_end(const MenuData *d, int i);
 
-// Build the map of the world that holds course `course` and stand on it.
+// Save slot summaries, read when the file screen opens or a slot is erased (not
+// every frame: each read is a file access on the SD card).
+static struct { bool exists; int cleared, stars; } g_slot[SAVE_FILES];
+static void refresh_slots(void)
+{
+	for (int i = 0; i < SAVE_FILES; i++) {
+		g_slot[i].exists = save_exists(i);
+		g_slot[i].cleared = g_slot[i].stars = 0;
+		if (g_slot[i].exists)
+			save_summary(i, &g_slot[i].cleared, &g_slot[i].stars);
+	}
+}
+
+// Open the map of the world that holds course `course` and stand on it.
 static void open_world(const MenuData *d, int course)
 {
-	wm_build(&g_wm, d->courses, d->ncourses, atoi(d->courses[course]));
-	if (!wm_select_course(&g_wm, course) && g_wm.count) {
-		wm_select_course(&g_wm, g_wm.n[0].course);
-		course = g_wm.n[0].course;
+	int w = world_of(d->courses[course]);
+	if (!wm3d_ready() || wm3d_world() != w)
+		wm3d_open(w, d->courses, d->ncourses);
+	if (wm3d_ready() && !wm3d_goto_course(course)) {
+		// no stop runs this course (the debug list can start any file): take the map as it is
 	}
 	g_course_sel = course;
 }
+
 
 void menu_open(MenuId id, const MenuData *d)
 {
@@ -209,6 +223,7 @@ void menu_open(MenuId id, const MenuData *d)
 		break;
 	case MN_FILE:
 		g_sel = save_current();
+		refresh_slots();
 		break;
 	case MN_COURSE:
 	case MN_DEBUG:
@@ -231,8 +246,6 @@ void menu_open(MenuId id, const MenuData *d)
 		break;
 	}
 }
-
-// ------------------------------------------------------------ input
 
 static MenuResult R(MenuAction a, int arg) { return (MenuResult){ a, arg }; }
 
@@ -369,6 +382,7 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 		if (g_confirm) {
 			if (down & KEY_A) {
 				save_erase(g_sel);
+				refresh_slots();
 				g_confirm = 0;
 			} else if (down & KEY_B) {
 				g_confirm = 0;
@@ -382,7 +396,7 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 			menu_open(MN_COURSE, d);
 			audio_sfx(SFX_COIN);
 		}
-		if ((down & KEY_X) && save_exists(g_sel))
+		if ((down & KEY_X) && g_slot[g_sel].exists)
 			g_confirm = 1;
 		if (down & KEY_B)
 			menu_open(MN_TITLE, d);
@@ -391,16 +405,16 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 	case MN_COURSE: {
 		if (d->ncourses == 0)
 			break;
-		wm_update(&g_wm);
-		if (wm_idle(&g_wm)) {
-			int dx = 0, dy = 0;
-			if (down & (KEY_LEFT | KEY_CPAD_LEFT)) dx = -1;
-			if (down & (KEY_RIGHT | KEY_CPAD_RIGHT)) dx = 1;
-			if (down & (KEY_UP | KEY_CPAD_UP)) dy = -1;
-			if (down & (KEY_DOWN | KEY_CPAD_DOWN)) dy = 1;
-			if ((dx || dy) && wm_move(&g_wm, dx, dy, d->progress))
-				audio_sfx(SFX_COIN);
-			int c = wm_course(&g_wm);
+		int dx = 0, dy = 0;
+		if (down & (KEY_LEFT | KEY_CPAD_LEFT)) dx = -1;
+		if (down & (KEY_RIGHT | KEY_CPAD_RIGHT)) dx = 1;
+		if (down & (KEY_UP | KEY_CPAD_UP)) dy = -1;
+		if (down & (KEY_DOWN | KEY_CPAD_DOWN)) dy = 1;
+		wm3d_update(dx, dy, d->progress);
+		if (wm3d_arrived())
+			audio_sfx(SFX_COIN);
+		if (wm3d_idle()) {
+			int c = wm3d_course();
 			if (c >= 0)
 				g_course_sel = c;
 			int a = world_start(d, g_course_sel), b = world_end(d, g_course_sel);
@@ -408,8 +422,8 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 				open_world(d, b);
 			if ((down & KEY_L) && a > 0)
 				open_world(d, world_start(d, a - 1));
-			if (down & KEY_A)
-				return R(MA_PLAY, g_course_sel);
+			if ((down & KEY_A) && c >= 0)
+				return R(MA_PLAY, c);
 			if (down & KEY_B)
 				menu_open(MN_FILE, d);
 		}
@@ -539,9 +553,8 @@ static void top_file(const MenuData *d)
 		char line[64];
 		snprintf(line, sizeof line, "FILE %d", i + 1);
 		txt(0, line, 48, y + 6, 0.9f, sel ? col_gold() : col_white(), 0);
-		if (save_exists(i)) {
-			int c, st;
-			save_summary(i, &c, &st);
+		if (g_slot[i].exists) {
+			int c = g_slot[i].cleared, st = g_slot[i].stars;
 			snprintf(line, sizeof line, "%d courses cleared", c);
 			txt(0, line, 48, y + 30, 0.55f, col_soft(), 0);
 			snprintf(line, sizeof line, "%d", st);
@@ -562,71 +575,28 @@ static void top_file(const MenuData *d)
 	}
 }
 
-static u32 kind_color(WmKind k, bool cleared)
-{
-	switch (k) {
-	case WK_LEVEL:   return cleared ? COL(0x60, 0xD0, 0x60, 255) : COL(0xE0, 0x30, 0x30, 255);
-	case WK_GHOST:   return COL(0x90, 0x60, 0xC0, 255);
-	case WK_TOWER:   return COL(0x80, 0x80, 0x90, 255);
-	case WK_CASTLE:  return COL(0x90, 0x58, 0x30, 255);
-	case WK_TOAD:    return COL(0xF0, 0xC0, 0x30, 255);
-	default:         return COL(0xB0, 0x20, 0x60, 255);
-	}
-}
 
 static void top_course(const MenuData *d)
 {
 	sky(TOP_W, TOP_H);
-	if (d->ncourses == 0 || g_wm.count == 0) {
+	if (d->ncourses == 0) {
 		txt(0, "No courses found", 200, 110, 0.9f, col_white(), C2D_AlignCenter);
 		return;
 	}
+	if (!wm3d_ready()) {
+		txt(0, "The world map needs the game's WorldMap folder", 200, 90, 0.55f, col_white(), C2D_AlignCenter);
+		txt(0, wm3d_error(), 200, 114, 0.45f, col_soft(), C2D_AlignCenter);
+		txt(0, "copy it to sdmc:/nsmbw/files/WorldMap (press B)", 200, 134, 0.45f, col_soft(), C2D_AlignCenter);
+		return;
+	}
+	wm3d_draw(d->progress);
 	char line[64];
-	// ground
-	C2D_DrawRectSolid(0, 70, 0, TOP_W, 170, COL(0x58, 0xB0, 0x48, 255));
-	C2D_DrawRectSolid(0, 70, 0, TOP_W, 8, COL(0x80, 0xD8, 0x68, 255));
-	// paths
-	for (int i = 0; i < g_wm.count; i++) {
-		const WmNode *a = &g_wm.n[i];
-		for (int k = 0; k < a->nlink; k++) {
-			int j = a->link[k];
-			if (j < i)
-				continue;
-			const WmNode *b = &g_wm.n[j];
-			bool open = wm_unlocked(&g_wm, j, d->progress);
-			u32 c = open ? COL(0xF0, 0xE0, 0xA0, 255) : COL(0x90, 0x80, 0x60, 255);
-			C2D_DrawLine(a->x, a->y, c, b->x, b->y, c, 5, 0);
-		}
+	snprintf(line, sizeof line, "WORLD %d", wm3d_world());
+	txt(0, line, 200, 8, 0.8f, col_white(), C2D_AlignCenter);
+	if (wm3d_idle() && wm3d_course() >= 0) {
+		course_label(d->courses[wm3d_course()], line, sizeof line);
+		txt(0, line, 200, 212, 0.65f, col_white(), C2D_AlignCenter);
 	}
-	// stops
-	for (int i = 0; i < g_wm.count; i++) {
-		const WmNode *n = &g_wm.n[i];
-		bool cleared = d->progress && (d->progress[n->course] & 1);
-		bool open = wm_unlocked(&g_wm, i, d->progress);
-		u32 c = open ? kind_color(n->kind, cleared) : COL(0x60, 0x60, 0x60, 255);
-		if (n->kind == WK_CASTLE || n->kind == WK_TOWER)
-			C2D_DrawRectSolid(n->x - 10, n->y - 10, 0, 20, 20, COL(0, 0, 0, 255)),
-			C2D_DrawRectSolid(n->x - 8, n->y - 8, 0, 16, 16, c);
-		else
-			C2D_DrawCircleSolid(n->x, n->y, 0, 11, COL(0, 0, 0, 255)),
-			C2D_DrawCircleSolid(n->x, n->y, 0, 9, c);
-		if (n->kind == WK_LEVEL) {
-			snprintf(line, sizeof line, "%d", atoi(d->courses[n->course] + 3));
-			txt(0, line, n->x, n->y - 8, 0.45f, col_white(), C2D_AlignCenter);
-		}
-	}
-	// Mario's marker
-	float hop = wm_idle(&g_wm) ? fabsf(sinf((float)g_t * 0.12f)) * 4.0f : 3.0f;
-	C2D_DrawCircleSolid(g_wm.mx, g_wm.my - 16 - hop, 0, 8, COL(0, 0, 0, 255));
-	C2D_DrawCircleSolid(g_wm.mx, g_wm.my - 16 - hop, 0, 6.5f, COL(0xE0, 0x20, 0x20, 255));
-	txt(0, "M", g_wm.mx, g_wm.my - 25 - hop, 0.5f, col_white(), C2D_AlignCenter);
-	// header and the stop under the marker
-	snprintf(line, sizeof line, "WORLD %d", g_wm.world);
-	box(130, 6, 140, 32, COL(0x20, 0x50, 0xA0, 235), col_gold());
-	txt(0, line, 200, 10, 0.85f, col_white(), C2D_AlignCenter);
-	course_label(d->courses[g_course_sel], line, sizeof line);
-	box(70, 200, 260, 30, COL(0x18, 0x30, 0x60, 225), COL(255, 255, 255, 230));
-	txt(0, line, 200, 205, 0.65f, col_gold(), C2D_AlignCenter);
 }
 
 static void top_debug(const MenuData *d)
@@ -813,10 +783,8 @@ static void bottom(const MenuData *d)
 	if (g_id == MN_FILE && !g_confirm) {   // slot summaries on the buttons
 		for (int i = 0; i < SAVE_FILES; i++) {
 			const UiBtn *b = &BT_FILE[i];
-			if (save_exists(i)) {
-				int c, st;
-				save_summary(i, &c, &st);
-				snprintf(line, sizeof line, "%d cleared   %d star coins", c, st);
+			if (g_slot[i].exists) {
+				snprintf(line, sizeof line, "%d cleared   %d star coins", g_slot[i].cleared, g_slot[i].stars);
 			} else {
 				snprintf(line, sizeof line, "New file");
 			}
