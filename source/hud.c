@@ -5,71 +5,39 @@
 #include "hud.h"
 #include "layout.h"
 
-enum { R_LIVES, R_COINS, R_SCORE, R_TIME, R_STAR0, R_STAR1, R_STAR2, R_COUNT };
-
 static Layout *g_lay;
-static int g_pane[R_COUNT];       // -1 when the layout has no pane for the role
 static bool g_use_layout;
 static C2D_TextBuf g_tb;
 
-static bool has(const char *hay, const char *needle)
-{
-	size_t n = strlen(needle);
-	for (; *hay; hay++) {
-		size_t i = 0;
-		while (i < n && hay[i] && tolower((unsigned char)hay[i]) == needle[i])
-			i++;
-		if (i == n)
-			return true;
-	}
-	return false;
-}
-
-// Find the text pane for a role by the words its name usually carries.
-static int find_text(const Lyt *y, const char *const *words)
-{
-	for (int i = 0; i < y->npane; i++) {
-		if (y->pane[i].kind != LYT_TEXT)
-			continue;
-		for (int w = 0; words[w]; w++)
-			if (has(y->pane[i].name, words[w]))
-				return i;
-	}
-	return -1;
-}
+// The game's HUD (Layout/gameScene) is drawn for a 4:3 screen with the lives and
+// coins on the left, score and time on the right. The 3DS top screen is wider,
+// so the two sides are pushed out to its edges instead of stretching the layout.
+#define SIDE_SPREAD 76.0f
 
 void hud_init(void)
 {
 	g_tb = C2D_TextBufNew(512);
-	for (int i = 0; i < R_COUNT; i++)
-		g_pane[i] = -1;
-	static const char *const cands[] = { "gameScene", "gameSetup", "game_scene", "gameHud", NULL };
-	for (int c = 0; cands[c] && !g_lay; c++) {
-		char path[256];
-		if (!layout_find_arc(cands[c], path, sizeof path))
-			continue;
-		Layout *l = layout_load(path, NULL);
-		if (!l)
-			continue;
-		const Lyt *y = layout_data(l);
-		static const char *const w_life[] = { "life", "zanki", "player", "mario", NULL };
-		static const char *const w_coin[] = { "coin", NULL };
-		static const char *const w_score[] = { "score", NULL };
-		static const char *const w_time[] = { "time", "timer", NULL };
-		g_pane[R_LIVES] = find_text(y, w_life);
-		g_pane[R_COINS] = find_text(y, w_coin);
-		g_pane[R_SCORE] = find_text(y, w_score);
-		g_pane[R_TIME] = find_text(y, w_time);
-		int found = 0;
-		for (int i = R_LIVES; i <= R_TIME; i++)
-			found += g_pane[i] >= 0;
-		if (found >= 3) {
-			g_lay = l;
-			g_use_layout = true;
-		} else {
+	char path[256];
+	if (!layout_find_arc("gameScene", path, sizeof path))
+		return;
+	Layout *l = layout_load(path, NULL);
+	if (!l)
+		return;
+	static const char *const need[] = { "T_left_00", "T_coin_00", "T_score_00", "T_time_00", NULL };
+	for (int i = 0; need[i]; i++)
+		if (layout_pane(l, need[i]) < 0) {
 			layout_free(l);
+			return;
 		}
-	}
+	// one player: Luigi and the two Toads, and the helper-mode notes, stay hidden
+	static const char *const hide[] = { "P_luijiIcon_00", "P_kinoB_00", "P_kinoY_00", "N_otasukeChu_00",
+	                                    "N_otasukeInfo_00", NULL };
+	for (int i = 0; hide[i]; i++)
+		layout_set_visible(l, hide[i], false);
+	layout_nudge(l, "N_proportionL_00", -SIDE_SPREAD, 0);
+	layout_nudge(l, "N_proportionR_00", SIDE_SPREAD, 0);
+	g_lay = l;
+	g_use_layout = true;
 }
 
 void hud_exit(void)
@@ -90,26 +58,35 @@ static void text(const char *s, float x, float y, float sc, u32 col, u32 flags)
 	C2D_DrawText(&t, C2D_WithColor | flags, x, y, 0, sc, sc, col);
 }
 
-static void set(Layout *l, int role, const char *s)
-{
-	if (g_pane[role] >= 0)
-		lyt_set_text(layout_data(l), g_pane[role], s);
-}
-
 void hud_draw(const HudData *d)
 {
 	char b[32];
 	if (g_use_layout) {
-		snprintf(b, sizeof b, "%d", d->lives);
-		set(g_lay, R_LIVES, b);
-		snprintf(b, sizeof b, "%d", d->coins);
-		set(g_lay, R_COINS, b);
-		snprintf(b, sizeof b, "%07d", d->score);
-		set(g_lay, R_SCORE, b);
-		snprintf(b, sizeof b, "%d", d->time_left);
-		set(g_lay, R_TIME, b);
+		static HudData last = { -1, -1, -1, -1, -1 };
+		if (d->lives != last.lives) {
+			snprintf(b, sizeof b, "%d", d->lives);
+			layout_set_text(g_lay, "T_left_00", b);
+		}
+		if (d->coins != last.coins) {
+			snprintf(b, sizeof b, "%d", d->coins);
+			layout_set_text(g_lay, "T_coin_00", b);
+		}
+		if (d->score != last.score) {
+			snprintf(b, sizeof b, "%07d", d->score);
+			layout_set_text(g_lay, "T_score_00", b);
+		}
+		if (d->time_left != last.time_left) {
+			snprintf(b, sizeof b, "%d", d->time_left);
+			layout_set_text(g_lay, "T_time_00", b);
+		}
+		if (d->stars != last.stars) {
+			static const char *const on[3] = { "P_collection_00", "P_collection_01", "P_collection_02" };
+			for (int k = 0; k < 3; k++)
+				layout_set_visible(g_lay, on[k], (d->stars >> k) & 1);
+		}
+		last = *d;
 		layout_pose(g_lay, 0, NULL, NULL);
-		layout_draw_fill(g_lay, 200, 120, 400, 240);
+		layout_draw(g_lay, 200, 120, 400, 240);
 		return;
 	}
 	C2D_TextBufClear(g_tb);

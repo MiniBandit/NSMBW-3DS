@@ -32,6 +32,8 @@ static int g_confirm;           // erase confirmation (file select)
 static int g_course_sel;        // selected course index (course select / debug)
 static int g_clear_shown;       // time bonus counted so far (clear)
 static Layout *g_title;
+enum { EB_CLEAR, EB_OVER, EB_TIMEUP, EB_COUNT };   // end-of-course banners
+static Layout *g_eb[EB_COUNT];
 static Layout *g_pause;                 // the pause menu layout (loaded on first use)
 static int g_pause_sel_t[2];            // menu tick at which each button last changed state
 static int g_pause_last_sel = -1;
@@ -178,6 +180,10 @@ void menus_exit(void)
 	layout_free(g_title);
 	layout_free(g_pause);
 	g_pause = NULL;
+	for (int i = 0; i < EB_COUNT; i++) {
+		layout_free(g_eb[i]);
+		g_eb[i] = NULL;
+	}
 	layout_free(g_insp);
 	g_title = g_insp = NULL;
 	layout_shutdown();
@@ -713,35 +719,87 @@ static void top_pause(const MenuData *d)
 	layout_draw(L, 200, 120, 400, 240);
 }
 
+// ---- course clear / game over / time up: the game's own banners ----
+// Each banner is a layout whose words are one pane per letter ("T_tex_NN"); the
+// game fills them from the message file and plays inText then loopText.
+
+static Layout *end_banner(int which)
+{
+	static const char *const path[EB_COUNT] = {
+		"sdmc:/nsmbw/files/US/EngUS/Layout/corseClear/corseClear.arc",
+		"sdmc:/nsmbw/files/US/EngUS/Layout/gameOver/gameOver.arc",
+		"sdmc:/nsmbw/files/Layout/timeUp/timeUp.arc",
+	};
+	if (g_eb[which])
+		return g_eb[which];
+	Layout *L = layout_load(path[which], NULL);
+	g_eb[which] = L;
+	if (!L)
+		return NULL;
+	msg_load_disc();
+	if (which == EB_TIMEUP) {
+		layout_set_text(L, "T_timeUP_00", msg_get(324));
+		layout_set_visible(L, "T_thankyou_00", false);
+		layout_set_visible(L, "T_infoS_00", false);
+		layout_set_visible(L, "T_info_00", false);
+		return L;
+	}
+	const char *word = msg_get(which == EB_CLEAR ? 323 : 325);
+	int nl = 0;
+	for (const char *c = word; *c; c++)
+		nl += *c != ' ';
+	int letter = 0;
+	for (const char *c = word; *c; c++) {
+		if (*c == ' ')
+			continue;
+		// the leftmost letter is the highest-numbered pane
+		int k = nl - 1 - letter++;
+		char ch[2] = { *c, 0 }, name[24];
+		snprintf(name, sizeof name, "T_tex_%02d", k);
+		layout_set_text(L, name, ch);
+		if (which == EB_OVER) {              // game over carries a second copy per letter
+			snprintf(name, sizeof name, "T_tex_%02d", 17 - k);
+			layout_set_text(L, name, ch);
+		}
+	}
+	return L;
+}
+
+static void draw_banner(int which, const char *in_name, const char *loop_name)
+{
+	Layout *L = end_banner(which);
+	if (!L) {
+		txt(0, "banner layout missing", 200, 110, 0.6f, col_white(), C2D_AlignCenter);
+		return;
+	}
+	int ain = layout_anim(L, in_name), aloop = layout_anim(L, loop_name);
+	int nin = ain >= 0 ? layout_anim_frames(L, ain) : 0, nloop = aloop >= 0 ? layout_anim_frames(L, aloop) : 0;
+	int anims[1], n = 0;
+	float frames[1];
+	if (g_t < nin) {
+		anims[0] = ain; frames[0] = (float)g_t; n = 1;
+	} else if (nloop > 0) {
+		anims[0] = aloop; frames[0] = (float)((g_t - nin) % nloop); n = 1;
+	}
+	layout_pose(L, n, anims, frames);
+	layout_draw(L, 200, 120, 400, 240);
+}
+
 static void top_clear(const MenuData *d)
 {
-	dim(0.45f);
-	float pop = g_t < 12 ? g_t / 12.0f : 1.0f;
-	float h = 150 * pop;
-	box(60, 120 - h / 2, 280, h, COL(0x18, 0x30, 0x60, 240), col_gold());
-	if (pop < 1.0f)
-		return;
-	char line[64];
-	txt(0, "COURSE CLEAR!", 200, 56, 1.1f, col_gold(), C2D_AlignCenter);
-	snprintf(line, sizeof line, "Time bonus   %05d", g_clear_shown);
-	txt(0, line, 200, 100, 0.65f, col_white(), C2D_AlignCenter);
-	snprintf(line, sizeof line, "Score   %07d", d->score - d->time_bonus + g_clear_shown);
-	txt(0, line, 200, 124, 0.75f, col_white(), C2D_AlignCenter);
-	stars_row(200, 160, d->stars, 36);
-	if (g_clear_shown >= d->time_bonus && (g_t / 20) & 1)
-		txt(0, "Press A", 200, 186, 0.5f, col_soft(), C2D_AlignCenter);
+	(void)d;
+	dim(0.25f);
+	draw_banner(EB_CLEAR, "inText", "loopText");
 }
 
 static void top_gameover(const MenuData *d)
 {
 	(void)d;
-	float a = g_t < 40 ? g_t / 40.0f * 0.8f : 0.8f;
-	dim(a);
-	txt(0, "GAME OVER", 200, 56 + (g_t < 40 ? (40 - g_t) * 0.6f : 0), 1.4f, COL(255, 80, 60, 255), C2D_AlignCenter);
+	dim(g_t < 40 ? g_t / 40.0f * 0.8f : 0.8f);
+	draw_banner(EB_OVER, "inText", "loopText");
 	if (g_t > 30) {
-		txt(0, "Continue", 200, 126, 0.8f, g_sel == 0 ? col_gold() : col_white(), C2D_AlignCenter);
-		txt(0, "Quit course", 200, 156, 0.8f, g_sel == 1 ? col_gold() : col_white(), C2D_AlignCenter);
-		txt(0, ">", 200 - 70 + bounce(), 126 + g_sel * 30, 0.8f, col_gold(), 0);
+		txt(0, "Continue", 200, 156, 0.8f, g_sel == 0 ? col_gold() : col_white(), C2D_AlignCenter);
+		txt(0, "Quit course", 200, 184, 0.8f, g_sel == 1 ? col_gold() : col_white(), C2D_AlignCenter);
 	}
 }
 
@@ -749,7 +807,7 @@ static void top_timeup(const MenuData *d)
 {
 	(void)d;
 	dim(g_t < 20 ? g_t / 20.0f * 0.6f : 0.6f);
-	txt(0, "TIME UP!", 200, 92, 1.4f, col_gold(), C2D_AlignCenter);
+	draw_banner(EB_TIMEUP, "inTimeUp", "weitTimeUp");
 }
 
 // ------------------------------------------------------------ drawing: bottom screen

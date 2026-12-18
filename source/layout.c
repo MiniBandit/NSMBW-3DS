@@ -644,10 +644,10 @@ static void draw_rect(Layout *l, const LytMat *m, float x, float y, float w, flo
 		C3D_TexSetWrap(&t->tex, wrap_mode(m->tm[0].wrap_s), wrap_mode(m->tm[0].wrap_t));
 		C2D_Image img = { &t->tex, &sub };
 		C2D_ImageTint tint;
-		tint.corners[0].color = col[0]; tint.corners[0].blend = 0;
-		tint.corners[1].color = col[1]; tint.corners[1].blend = 0;
-		tint.corners[2].color = col[2]; tint.corners[2].blend = 0;
-		tint.corners[3].color = col[3]; tint.corners[3].blend = 0;
+		tint.corners[0].color = col[0]; tint.corners[0].blend = 1.0f;
+		tint.corners[1].color = col[1]; tint.corners[1].blend = 1.0f;
+		tint.corners[2].color = col[2]; tint.corners[2].blend = 1.0f;
+		tint.corners[3].color = col[3]; tint.corners[3].blend = 1.0f;
 		C2D_DrawParams dp = { { x, y, w, h }, { 0, 0 }, 0.0f, 0.0f };
 		C2D_DrawImage(img, &dp, &tint);
 	}
@@ -763,7 +763,7 @@ static void draw_text(Layout *l, const LytPane *p, float alpha)
 		tint.corners[0].color = ct; tint.corners[1].color = ct;
 		tint.corners[2].color = cb; tint.corners[3].color = cb;
 		for (int k = 0; k < 4; k++)
-			tint.corners[k].blend = 0;
+			tint.corners[k].blend = 1.0f;
 		C2D_DrawParams dp = { { -ox + q[i].x, -oy + q[i].y, q[i].w, q[i].h }, { 0, 0 }, 0.0f, 0.0f };
 		C2D_DrawImage(img, &dp, &tint);
 	}
