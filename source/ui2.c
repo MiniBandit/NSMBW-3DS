@@ -24,8 +24,8 @@ static void text(C2D_TextBuf tb, const char *s, float x, float y, float sc, u32 
 
 void ui2_button(C2D_TextBuf tb, const UiBtn *b, bool hot)
 {
-	u32 edge = hot ? COL(255, 224, 48, 255) : COL(255, 255, 255, 255);
-	u32 body = hot ? COL(0x20, 0x50, 0xA0, 240) : COL(0x18, 0x30, 0x60, 230);
+	u32 edge = hot ? COL(255, 255, 255, 255) : COL(0x60, 0x30, 0x10, 255);
+	u32 body = hot ? COL(0xF8, 0xB8, 0x20, 255) : COL(0xD8, 0x78, 0x18, 255);
 	C2D_DrawRectSolid(b->x - 2, b->y - 2, 0, b->w + 4, b->h + 4, edge);
 	C2D_DrawRectSolid(b->x, b->y, 0, b->w, b->h, body);
 	C2D_DrawRectangle(b->x, b->y, 0, b->w, b->h * 0.45f, COL(255, 255, 255, 46), COL(255, 255, 255, 46),
@@ -33,7 +33,7 @@ void ui2_button(C2D_TextBuf tb, const UiBtn *b, bool hot)
 	if (b->label && b->label[0]) {
 		float sc = b->h >= 36 ? 0.7f : 0.55f;
 		text(tb, b->label, b->x + b->w * 0.5f, b->y + b->h * 0.5f - 8.0f * sc * 1.4f, sc,
-		     hot ? COL(255, 224, 48, 255) : COL(255, 255, 255, 255), C2D_AlignCenter);
+		     hot ? COL(255, 255, 255, 255) : COL(255, 244, 220, 255), C2D_AlignCenter);
 	}
 }
 

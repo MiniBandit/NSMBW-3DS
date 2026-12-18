@@ -46,6 +46,11 @@ void layout_draw(Layout *l, float cx, float cy, float w, float h);
 // As layout_draw but stretched to fill w x h (no aspect correction).
 void layout_draw_fill(Layout *l, float cx, float cy, float w, float h);
 
+// Text in screen pixels using the font of text pane `pane` of this layout (align 0 left,
+// 1 centre, 2 right of x; y is the vertical centre; size is the glyph height; rgba a C2D colour).
+void layout_text(Layout *l, const char *pane, const char *s, float x, float y, float size,
+                 unsigned rgba, int align);
+
 // Find <name>.arc anywhere under sdmc:/nsmbw/files (depth 4). Returns false if absent.
 bool layout_find_arc(const char *name, char *out, size_t n);
 

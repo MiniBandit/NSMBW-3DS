@@ -770,6 +770,57 @@ static void draw_text(Layout *l, const LytPane *p, float alpha)
 	set_blend(m, false);
 }
 
+// Text in screen pixels with the font of one of this layout's text panes: used for
+// the few words the menus draw themselves, so they use the game's font too.
+// (x, y): left / centre / right edge and vertical centre of the text; size is the
+// glyph height in pixels; rgba is a C2D colour.
+void layout_text(Layout *l, const char *pane, const char *s, float x, float y, float size,
+                 unsigned rgba, int align)
+{
+	if (!l || !l->lyt)
+		return;
+	int idx = lyt_find_pane(l->lyt, pane);
+	if (idx < 0)
+		return;
+	LytPane p = l->lyt->pane[idx];
+	if (p.kind != LYT_TEXT || p.font < 0 || p.font >= LYT_MAX_FONTS || !l->font[p.font])
+		return;
+	int n = 0;
+	for (; s[n] && n < LYT_TEXT_MAX - 1; n++)
+		p.text[n] = (uint8_t)s[n];
+	p.text_len = n;
+	const float W = 700.0f;
+	p.w = W;
+	p.h = size * 1.4f;
+	p.origin = 4;
+	p.text_pos = 4;
+	p.text_align = align;      // 0 left, 1 centre, 2 right
+	p.fsx = p.fsy = size;
+	p.cspace = 0;
+	float r = (float)(rgba & 255), g = (float)((rgba >> 8) & 255), b = (float)((rgba >> 16) & 255),
+	      a = (float)(rgba >> 24);
+	for (int k = 0; k < 4; k++) {
+		p.vcol[k][0] = r; p.vcol[k][1] = g; p.vcol[k][2] = b; p.vcol[k][3] = a;
+	}
+	float cx = align == 0 ? x + W / 2 : align == 2 ? x - W / 2 : x;
+	C3D_Mtx saved;
+	C2D_ViewSave(&saved);
+	C2D_ViewTranslate(cx, y);
+	C2D_SetTintMode(C2D_TintMult);
+	// a white, opaque material so only the colour above shows
+	LytMat white;
+	memset(&white, 0, sizeof white);
+	for (int c = 0; c < 4; c++)
+		white.white[c] = 255;
+	Lyt *y2 = l->lyt;
+	LytMat saved_mat = y2->mat[p.mat];
+	y2->mat[p.mat] = white;
+	draw_text(l, &p, 1.0f);
+	y2->mat[p.mat] = saved_mat;
+	C2D_SetTintMode(C2D_TintSolid);
+	C2D_ViewRestore(&saved);
+}
+
 static void draw_pane(Layout *l, int i, float alpha)
 {
 	const Lyt *y = l->lyt;

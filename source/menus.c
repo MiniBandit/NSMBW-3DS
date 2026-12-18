@@ -940,19 +940,34 @@ static void top_timeup(const MenuData *d)
 
 // ------------------------------------------------------------ drawing: bottom screen
 
+// Bottom-screen text in the game's own font (the file-select layout's text font) with a
+// soft shadow. `sc` is the old scale the call sites use: about 30 px of glyph height at 1.0.
+static void gtxt(const char *s, float x, float y, float sc, u32 col, u32 flags)
+{
+	if (!fs_load() || !g_fsb) {
+		txt(1, s, x, y, sc, col, flags);
+		return;
+	}
+	int align = (flags & C2D_AlignCenter) ? 1 : (flags & C2D_AlignRight) ? 2 : 0;
+	float size = sc * 30.0f;
+	unsigned c = (unsigned)col;
+	layout_text(g_fsb, "T_title_00", s, x + 1.5f, y + size * 0.55f + 1.5f, size, (unsigned)col_shadow(), align);
+	layout_text(g_fsb, "T_title_00", s, x, y + size * 0.55f, size, c, align);
+}
+
 static void bottom_summary(const MenuData *d, const char *title, bool stars)
 {
 	char line[64];
 	box(20, 8, 280, 30, COL(0x18, 0x30, 0x60, 235), col_gold());
-	txt(1, title, 160, 12, 0.8f, col_white(), C2D_AlignCenter);
+	gtxt(title, 160, 12, 0.8f, col_white(), C2D_AlignCenter);
 	spr_draw(SPR_P_SMALL_WAIT, 50, 74, false);
 	snprintf(line, sizeof line, "x %d", d->lives);
-	txt(1, line, 72, 46, 0.8f, col_white(), 0);
+	gtxt(line, 72, 46, 0.8f, col_white(), 0);
 	spr_draw(SPR_COIN, 190, 70, false);
 	snprintf(line, sizeof line, "x %02d", d->coins);
-	txt(1, line, 208, 46, 0.8f, col_white(), 0);
+	gtxt(line, 208, 46, 0.8f, col_white(), 0);
 	snprintf(line, sizeof line, "Score %07d     Time %03d", d->score, d->time_left);
-	txt(1, line, 160, 80, 0.55f, col_soft(), C2D_AlignCenter);
+	gtxt(line, 160, 80, 0.55f, col_soft(), C2D_AlignCenter);
 	if (stars)
 		stars_row(160, 112, d->stars, 56);
 }
@@ -960,12 +975,15 @@ static void bottom_summary(const MenuData *d, const char *title, bool stars)
 static void bottom(const MenuData *d)
 {
 	char line[96];
-	C2D_DrawRectSolid(0, 0, 0, BOT_W, 240, COL(0x14, 0x24, 0x50, 255));
+	if (fs_load())
+		seq_background(160, 120, BOT_W, 240);
+	else
+		C2D_DrawRectSolid(0, 0, 0, BOT_W, 240, COL(0x14, 0x24, 0x50, 255));
 	switch (g_id) {
 	case MN_TITLE:
-		txt(1, "NSMBW-3DS", 160, 40, 1.0f, col_gold(), C2D_AlignCenter);
+		gtxt("NSMBW-3DS", 160, 40, 1.0f, col_gold(), C2D_AlignCenter);
 		if (g_title_msg[0] && !g_title)
-			txt(1, g_title_msg, 160, 204, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
+			gtxt(g_title_msg, 160, 204, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
 		break;
 	case MN_FILE:
 		file_screen(160, 120);
@@ -979,36 +997,36 @@ static void bottom(const MenuData *d)
 			st += ((d->progress[i] >> 1) & 1) + ((d->progress[i] >> 2) & 1) + ((d->progress[i] >> 3) & 1);
 		}
 		snprintf(line, sizeof line, "File %d    cleared %d / %d", save_current() + 1, c, d->ncourses);
-		txt(1, line, 160, 10, 0.55f, col_soft(), C2D_AlignCenter);
+		gtxt(line, 160, 10, 0.55f, col_soft(), C2D_AlignCenter);
 		snprintf(line, sizeof line, "Star coins %d", st);
-		txt(1, line, 160, 30, 0.55f, col_soft(), C2D_AlignCenter);
+		gtxt(line, 160, 30, 0.55f, col_soft(), C2D_AlignCenter);
 		course_label(d->courses[g_course_sel], line, sizeof line);
-		txt(1, line, 160, 64, 0.8f, col_gold(), C2D_AlignCenter);
-		stars_row(160, 82, d->progress[g_course_sel] >> 1, 36);
+		gtxt(line, 160, 56, 0.8f, col_gold(), C2D_AlignCenter);
+		stars_row(160, 104, d->progress[g_course_sel] >> 1, 36);
 		break;
 	}
 	case MN_DEBUG:
-		txt(1, "Debug course list", 160, 16, 0.8f, col_gold(), C2D_AlignCenter);
+		gtxt("Debug course list", 160, 16, 0.8f, col_gold(), C2D_AlignCenter);
 		if (d->ncourses) {
 			course_label(d->courses[g_course_sel], line, sizeof line);
-			txt(1, line, 160, 44, 0.6f, col_white(), C2D_AlignCenter);
+			gtxt(line, 160, 44, 0.6f, col_white(), C2D_AlignCenter);
 		}
 		break;
 	case MN_INSPECT: {
 		snprintf(line, sizeof line, "%d / %d", g_sel + 1, g_narcs);
-		txt(1, "Layout inspector", 160, 8, 0.7f, col_gold(), C2D_AlignCenter);
-		txt(1, line, 160, 34, 0.5f, col_white(), C2D_AlignCenter);
+		gtxt("Layout inspector", 160, 8, 0.7f, col_gold(), C2D_AlignCenter);
+		gtxt(line, 160, 34, 0.5f, col_white(), C2D_AlignCenter);
 		if (g_narcs) {
 			const char *nm = strstr(g_arcs[g_sel], "ayout");
-			txt(1, nm ? nm : g_arcs[g_sel], 160, 56, 0.4f, col_soft(), C2D_AlignCenter);
+			gtxt(nm ? nm : g_arcs[g_sel], 160, 56, 0.4f, col_soft(), C2D_AlignCenter);
 		} else {
-			txt(1, "no .arc files under sdmc:/nsmbw/files", 160, 56, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
+			gtxt("no .arc files under sdmc:/nsmbw/files", 160, 56, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
 		}
-		txt(1, g_insp_info, 160, 80, 0.4f, col_white(), C2D_AlignCenter);
+		gtxt(g_insp_info, 160, 80, 0.4f, col_white(), C2D_AlignCenter);
 		if (g_insp && g_insp_anim >= 0) {
 			snprintf(line, sizeof line, "anim %s  %d/%d", layout_anim_name(g_insp, g_insp_anim),
 			         (int)g_insp_frame, layout_anim_frames(g_insp, g_insp_anim));
-			txt(1, line, 160, 100, 0.4f, col_soft(), C2D_AlignCenter);
+			gtxt(line, 160, 100, 0.4f, col_soft(), C2D_AlignCenter);
 		}
 		break;
 	}
