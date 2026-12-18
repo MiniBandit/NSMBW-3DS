@@ -24,6 +24,7 @@ struct R3DModel {
 	GpuTex tex[MAX_TEX];
 	int ntex;
 	int mat_tex[64];            // per material: index into tex, -1 none
+	bool hidden[64];            // per material: not drawn (r3d_hide_material)
 	BrVert *tmp;                // posed vertices (CPU)
 	BrVert *vbuf[2];            // GPU copies, alternating per draw
 	C3D_BufInfo bi[2];
@@ -445,10 +446,17 @@ static void draw_parts_mvp(R3DModel *r, const C3D_Mtx *mvp, const float tint[4],
 	for (int i = 0; i < m->nparts; i++) {
 		const BrPart *pt = &m->parts[i];
 		const BrMaterial *mt = &m->mats[pt->mat];
+		if (pt->mat < 64 && r->hidden[pt->mat])
+			continue;
 		int ti = pt->mat < 64 ? r->mat_tex[pt->mat] : -1;
 		C3D_Tex *tex = ti >= 0 ? &r->tex[ti].tex : (g_white.ok ? &g_white.tex : NULL);
 		if (!tex)
 			continue;
+		// "mtKage..." are the map's blob shadows: no texture, so a dark see-through
+		// tint instead of the white an untextured material would draw
+		bool shadow = ti < 0 && !strncmp(mt->name, "mtKage", 6);
+		if (shadow)
+			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, 0.0f, 0.0f, 0.0f, 0.3f * tint[3]);
 		C3D_TexBind(0, tex);
 		if (mt->has_alpha_cmp && (mt->acomp0 == 4 || mt->acomp0 == 6) && mt->aref0 > 0)
 			C3D_AlphaTest(true, gx_to_gpu(mt->acomp0), mt->aref0);
@@ -458,7 +466,11 @@ static void draw_parts_mvp(R3DModel *r, const C3D_Mtx *mvp, const float tint[4],
 			C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_COLOR);
 		else
 			C3D_DepthTest(true, g_depthfn, pt->xlu ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
+		if (shadow)
+			C3D_DepthTest(true, g_depthfn, GPU_WRITE_COLOR);
 		C3D_DrawArrays(GPU_TRIANGLES, pt->first, pt->count);
+		if (shadow)
+			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0], tint[1], tint[2], tint[3]);
 	}
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
 }
@@ -526,6 +538,19 @@ static void ensure_static(R3DModel *r)
 	brmodel_pose(r->m, NULL, 0, r->tmp);
 	upload_pose(r, 0);
 	r->posed = true;
+}
+
+int r3d_material_count(const R3DModel *r) { return r && r->m ? r->m->nmats : 0; }
+
+const char *r3d_material_name(const R3DModel *r, int i)
+{
+	return r && r->m && i >= 0 && i < r->m->nmats ? r->m->mats[i].name : "";
+}
+
+void r3d_hide_material(R3DModel *r, int i, bool hide)
+{
+	if (r && i >= 0 && i < 64)
+		r->hidden[i] = hide;
 }
 
 void r3d_draw_static(R3DModel *r, const float tint[4])

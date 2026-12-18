@@ -64,6 +64,10 @@ void r3d_begin_world(int w, int h, const float eye[3], const float at[3], float 
 // Draw the model's bind pose where it was authored. The posed vertices are kept
 // on the GPU side after the first call, so big static scenery is cheap.
 void r3d_draw_static(R3DModel *m, const float tint[4]);
+// Materials by index (the map hides the roads that are not open yet).
+int r3d_material_count(const R3DModel *m);
+const char *r3d_material_name(const R3DModel *m, int i);
+void r3d_hide_material(R3DModel *m, int i, bool hide);
 // Pose and draw a (skinned) model at a world position, turned `yaw` degrees
 // about the vertical axis.
 void r3d_draw_world(R3DModel *m, const BrAnim *a, float frame, const float pos[3], float yaw_deg,

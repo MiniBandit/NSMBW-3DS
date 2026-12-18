@@ -383,6 +383,12 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 		if (ntex && lo) {
 			size_t t = mo + lo;
 			name_at(b, t + (size_t)s32(b, t), mt->tex, sizeof mt->tex);
+			// Map roads put an alpha mask ("texMask...") in layer 0 and the real
+			// picture in layer 1; the mask alone would draw the road white.
+			if (!strncmp(mt->tex, "texMask", 7) && ntex > 1) {
+				t += 0x34;
+				name_at(b, t + (size_t)s32(b, t), mt->tex, sizeof mt->tex);
+			}
 			mt->wrap_s = (int)u32(b, t + 0x18);
 			mt->wrap_t = (int)u32(b, t + 0x1C);
 		}

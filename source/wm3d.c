@@ -303,11 +303,36 @@ static void mario_pos(float out[3], float *yaw, bool *jumping)
 
 static float frames_of(const BrAnim *a) { return a ? (float)(branim_frames(a) > 0 ? branim_frames(a) : 1) : 1.0f; }
 
+// Roads are drawn by materials named mtR<from><to><letter> ("mtRW101W102a"); a road
+// whose edge is not open yet is not drawn, as in the game.
+static void hide_closed_roads(const u8 *progress)
+{
+	bool open[WG_MAX_EDGES], avail[WG_MAX_POINTS];
+	state(progress, open, avail);
+	int n = r3d_material_count(g_map);
+	for (int i = 0; i < n && i < 64; i++) {
+		const char *nm = r3d_material_name(g_map, i);
+		if (strncmp(nm, "mtR", 3) || strlen(nm) < 12)
+			continue;
+		char a[5], b[5];
+		memcpy(a, nm + 3, 4); a[4] = 0;
+		memcpy(b, nm + 7, 4); b[4] = 0;
+		int pa = wg_find(&g_g, a), pb = wg_find(&g_g, b);
+		if (pa < 0 || pb < 0)
+			continue;
+		for (int e = 0; e < g_g.ne; e++)
+			if ((g_g.e[e].a == pa && g_g.e[e].b == pb) || (g_g.e[e].a == pb && g_g.e[e].b == pa)) {
+				r3d_hide_material(g_map, i, !open[e]);
+				break;
+			}
+	}
+}
+
 void wm3d_draw(const u8 *progress)
 {
-	(void)progress;
 	if (!g_ready)
 		return;
+	hide_closed_roads(progress);
 	float mp[3];
 	bool jumping;
 	mario_pos(mp, &g_yaw, &jumping);

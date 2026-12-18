@@ -234,6 +234,9 @@ class Model:
             if ntex and lo:
                 t = mo + lo
                 tn = name_at(d, t + s32(d, t))
+                if tn.startswith("texMask") and ntex > 1:   # roads: the picture is layer 1
+                    t += 0x34
+                    tn = name_at(d, t + s32(d, t))
                 self.mat_tex[mname] = tn
                 # GX wrap modes of the first texture layer: 0 clamp, 1 repeat, 2 mirror
                 self.mat_wrap[mname] = (u32(d, t + 0x18), u32(d, t + 0x1C))
