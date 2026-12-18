@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -91,13 +92,19 @@ bool save_exists(int file)
 	return file == 0 && stat(SAVE_DIR "/save.dat", &st) == 0 && st.st_size > 0;
 }
 
-void save_summary(int file, int *cleared, int *star_coins)
+void save_summary(int file, int *cleared, int *star_coins, int *world)
 {
 	static u8 tmp[SAVE_MAX_COURSES];
 	memset(tmp, 0, sizeof tmp);
 	read_slot(file, tmp);
 	*cleared = *star_coins = 0;
+	*world = 1;
 	for (int i = 0; i < g_n; i++) {
+		if (tmp[i] & 1) {
+			int w = atoi(g_names[i]);
+			if (w > *world)
+				*world = w;
+		}
 		*cleared += tmp[i] & 1;
 		*star_coins += ((tmp[i] >> 1) & 1) + ((tmp[i] >> 2) & 1) + ((tmp[i] >> 3) & 1);
 	}

@@ -17,5 +17,6 @@ int save_current(void);
 u8 *save_progress(void);
 // A slot's summary without loading it.
 bool save_exists(int file);
-void save_summary(int file, int *cleared, int *star_coins);
+// `world` is the world number of the last cleared course (1 for a new file).
+void save_summary(int file, int *cleared, int *star_coins, int *world);
 void save_erase(int file);

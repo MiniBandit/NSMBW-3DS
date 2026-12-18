@@ -37,6 +37,8 @@ static Layout *g_eb[EB_COUNT];
 static Layout *g_pause;                 // the pause menu layout (loaded on first use)
 static int g_pause_sel_t[2];            // menu tick at which each button last changed state
 static int g_pause_last_sel = -1;
+static Layout *g_fsb, *g_df[3], *g_seqbg;            // file select layouts (see file_screen)
+static int g_fs_last_sel = -1, g_fs_last_confirm = -1;
 static char g_title_msg[96];
 
 // layout inspector
@@ -180,6 +182,14 @@ void menus_exit(void)
 	layout_free(g_title);
 	layout_free(g_pause);
 	g_pause = NULL;
+	layout_free(g_fsb);
+	g_fsb = NULL;
+	layout_free(g_seqbg);
+	g_seqbg = NULL;
+	for (int i = 0; i < 3; i++) {
+		layout_free(g_df[i]);
+		g_df[i] = NULL;
+	}
 	for (int i = 0; i < EB_COUNT; i++) {
 		layout_free(g_eb[i]);
 		g_eb[i] = NULL;
@@ -200,14 +210,15 @@ static int world_end(const MenuData *d, int i);
 
 // Save slot summaries, read when the file screen opens or a slot is erased (not
 // every frame: each read is a file access on the SD card).
-static struct { bool exists; int cleared, stars; } g_slot[SAVE_FILES];
+static struct { bool exists; int cleared, stars, world; } g_slot[SAVE_FILES];
 static void refresh_slots(void)
 {
 	for (int i = 0; i < SAVE_FILES; i++) {
 		g_slot[i].exists = save_exists(i);
 		g_slot[i].cleared = g_slot[i].stars = 0;
+		g_slot[i].world = 1;
 		if (g_slot[i].exists)
-			save_summary(i, &g_slot[i].cleared, &g_slot[i].stars);
+			save_summary(i, &g_slot[i].cleared, &g_slot[i].stars, &g_slot[i].world);
 	}
 }
 
@@ -231,6 +242,7 @@ void menu_open(MenuId id, const MenuData *d)
 	g_confirm = 0;
 	g_clear_shown = 0;
 	g_pause_last_sel = -1;
+	g_fs_last_sel = g_fs_last_confirm = -1;
 	switch (id) {
 	case MN_TITLE:
 		break;
@@ -286,13 +298,15 @@ static const UiBtn BT_TITLE[] = {
 	B(60, 96, 200, 44, "Start", KEY_A, -1),
 	B(100, 156, 120, 30, "Debug list", KEY_X, 99),
 };
+// The file screen has no drawn buttons of its own: these are touch areas over the
+// game's layout, which is drawn on both screens (a 4:3 picture on the 320x240 bottom).
 static const UiBtn BT_FILE[] = {
-	B(20, 12, 280, 50, "FILE 1", KEY_A, 0), B(20, 66, 280, 50, "FILE 2", KEY_A, 1),
-	B(20, 120, 280, 50, "FILE 3", KEY_A, 2),
-	B(20, 184, 120, 40, "Erase", KEY_X, -1), B(180, 184, 120, 40, "Back", KEY_B, -1),
+	B(10, 44, 100, 90, "", KEY_A, 0), B(110, 44, 100, 90, "", KEY_A, 1),
+	B(210, 44, 100, 90, "", KEY_A, 2),
+	B(6, 138, 112, 32, "", KEY_X, -1), B(226, 198, 94, 38, "", KEY_B, -1),
 };
 static const UiBtn BT_ERASE[] = {
-	B(30, 120, 120, 50, "Erase", KEY_A, -1), B(170, 120, 120, 50, "Cancel", KEY_B, -1),
+	B(24, 150, 120, 50, "", KEY_A, -1), B(176, 150, 120, 50, "", KEY_B, -1),
 };
 static const UiBtn BT_COURSE[] = {
 	B(66, 100, 44, 36, "^", KEY_UP, -1), B(18, 140, 44, 36, "<", KEY_LEFT, -1),
@@ -401,8 +415,8 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 			}
 			break;
 		}
-		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_sel < SAVE_FILES - 1) g_sel++;
-		if ((down & (KEY_UP | KEY_CPAD_UP)) && g_sel > 0) g_sel--;
+		if ((down & (KEY_RIGHT | KEY_DOWN | KEY_CPAD_RIGHT | KEY_CPAD_DOWN)) && g_sel < SAVE_FILES - 1) g_sel++;
+		if ((down & (KEY_LEFT | KEY_UP | KEY_CPAD_LEFT | KEY_CPAD_UP)) && g_sel > 0) g_sel--;
 		if (down & KEY_A) {
 			save_load(g_sel);
 			menu_open(MN_COURSE, d);
@@ -552,41 +566,155 @@ static void top_title(const MenuData *d)
 	layout_draw(g_title, 200, 120, 400, 240);
 }
 
-static void top_file(const MenuData *d)
+// ---- file select: Layout/fileSelectBase (frame, title) with one Layout/dateFile
+// per save slot, laid out as the game does (4:3, shrunk onto the 3DS screens).
+static int g_fs_sel_t[SAVE_FILES], g_fs_confirm_t;
+// The game's shared menu backdrop (Layout/sequenceBG): layered hills and clouds that scroll.
+static void seq_background(float cx, float cy, float w, float h)
 {
-	(void)d;
-	sky(TOP_W, TOP_H);
-	txt(0, "Select a file", 200, 8, 0.9f, col_white(), C2D_AlignCenter);
-	for (int i = 0; i < SAVE_FILES; i++) {
-		float y = 44 + i * 62;
-		bool sel = i == g_sel;
-		box(30, y, 340, 52, sel ? COL(0x20, 0x50, 0xA0, 235) : COL(0x18, 0x30, 0x60, 200),
-		    sel ? col_gold() : COL(255, 255, 255, 255));
-		char line[64];
-		snprintf(line, sizeof line, "FILE %d", i + 1);
-		txt(0, line, 48, y + 6, 0.9f, sel ? col_gold() : col_white(), 0);
-		if (g_slot[i].exists) {
-			int c = g_slot[i].cleared, st = g_slot[i].stars;
-			snprintf(line, sizeof line, "%d courses cleared", c);
-			txt(0, line, 48, y + 30, 0.55f, col_soft(), 0);
-			snprintf(line, sizeof line, "%d", st);
-			txt(0, line, 346, y + 12, 0.9f, col_white(), C2D_AlignRight);
-			spr_draw(SPR_STAR_COIN, 300, y + 44, false);
-		} else {
-			txt(0, "New file", 48, y + 30, 0.55f, col_soft(), 0);
+	if (!g_seqbg)
+		g_seqbg = layout_load("sdmc:/nsmbw/files/Layout/sequenceBG/sequenceBG.arc", NULL);
+	if (!g_seqbg)
+		return;
+	static const char *const names[] = { "BG00", "BG10", "BG20", "BG30", "BG40", "BG50", "cloud" };
+	int anims[8], n = 0;
+	float frames[8];
+	for (int i = 0; i < 7; i++) {
+		int a = layout_anim(g_seqbg, names[i]);
+		int nf = a >= 0 ? layout_anim_frames(g_seqbg, a) : 0;
+		if (nf > 0) {
+			anims[n] = a;
+			frames[n++] = (float)(g_t % nf);
 		}
-		if (sel)
-			txt(0, ">", 14 + bounce(), y + 10, 1.0f, col_gold(), 0);
 	}
-	if (g_confirm) {
-		box(70, 80, 260, 80, COL(0x20, 0x20, 0x40, 245), COL(255, 255, 255, 255));
-		char line[48];
-		snprintf(line, sizeof line, "Erase file %d?", g_sel + 1);
-		txt(0, line, 200, 92, 0.9f, col_white(), C2D_AlignCenter);
-		txt(0, "A: erase     B: cancel", 200, 128, 0.6f, col_soft(), C2D_AlignCenter);
+	layout_pose(g_seqbg, n, anims, frames);
+	layout_draw(g_seqbg, cx, cy, w, h);
+}
+
+static bool fs_load(void)
+{
+	if (g_fsb)
+		return true;
+	g_fsb = layout_load("sdmc:/nsmbw/files/Layout/fileSelectBase/fileSelectBase.arc", NULL);
+	if (!g_fsb)
+		return false;
+	msg_load_disc();
+	static const char *const hide[] = { "N_Multi_00", "N_MultiCoin_00", "P_arrow_00", "P_copy_00", "T_copy_00",
+	                                    "P_back_00", "N_back", NULL };
+	for (int i = 0; hide[i]; i++)
+		layout_set_visible(g_fsb, hide[i], false);
+	layout_set_text(g_fsb, "T_title_00", msg_get(242));
+	layout_set_text(g_fsb, "T_delete_01", msg_get(233));
+	layout_set_text(g_fsb, "T_cansel_00", msg_get(232));
+	layout_set_text(g_fsb, "T_cansel_01", msg_get(232));
+	layout_set_text(g_fsb, "T_ok_00", msg_get(234));
+	layout_set_text(g_fsb, "T_ok_01", msg_get(234));
+	for (int i = 0; i < SAVE_FILES; i++) {
+		g_df[i] = layout_load("sdmc:/nsmbw/files/Layout/dateFile/dateFile.arc", NULL);
+		if (!g_df[i])
+			continue;
+		layout_set_text(g_df[i], "T_worldNumber_00", msg_get(245));
+		layout_set_text(g_df[i], "T_NewdateFile_00", msg_get(247));
+		layout_set_text(g_df[i], "T_NewdateFileS", msg_get(247));
+		char num[4];
+		snprintf(num, sizeof num, "%d", i + 1);
+		layout_set_text(g_df[i], "T_fileNumber_00", num);
+		layout_set_text(g_df[i], "T_fileNumber_01", num);
+		layout_set_visible(g_df[i], "N_save", false);
+		layout_set_visible(g_df[i], "N_starIcon_00", false);   // the game's per-world star icons: not tracked
+		layout_set_visible(g_df[i], "P_mario_00", false);      // lives are not saved
+	}
+	return true;
+}
+
+// Play `in` once then hold its last frame (the window's loop animation is added by the caller).
+static float hold_frame(Layout *L, int anim, int t)
+{
+	int n = anim >= 0 ? layout_anim_frames(L, anim) : 0;
+	return n > 0 ? (float)(t < n ? t : n - 1) : 0;
+}
+
+#define FS_S (240.0f / 456.0f)
+
+// Draws the whole file screen centred on (cx, cy) of the active target.
+static void file_screen(float cx, float cy)
+{
+	if (!fs_load()) {
+		txt(0, "fileSelectBase layout missing", 200, 110, 0.6f, col_white(), C2D_AlignCenter);
+		return;
+	}
+	if (g_fs_last_sel != g_sel) {
+		g_fs_sel_t[0] = g_fs_sel_t[1] = g_fs_sel_t[2] = g_t;
+		g_fs_last_sel = g_sel;
+	}
+	if (g_fs_last_confirm != g_confirm) {
+		g_fs_confirm_t = g_t;
+		g_fs_last_confirm = g_confirm;
+	}
+	seq_background(cx, cy, 608 * FS_S, 456 * FS_S);
+	Layout *B = g_fsb;
+	bool ask = g_confirm != 0;
+	layout_set_visible(B, "W_info_00", ask);
+	layout_set_visible(B, "T_info_00", ask);
+	layout_set_visible(B, "T_info_01", ask);
+	layout_set_visible(B, "N_buttonPos_00", ask);
+	if (ask) {
+		layout_set_text(B, "T_info_00", msg_get(238));
+		layout_set_text(B, "T_info_01", msg_get(238));
+	}
+	int a_in = layout_anim(B, "inWindow"), a_loop = layout_anim(B, "loopWindow"), a_files = layout_anim(B, "inFiles");
+	int a_info = layout_anim(B, "inInfoWindow"), a_btn = layout_anim(B, "inButton");
+	int anims[6], n = 0;
+	float frames[6];
+	int win_n = a_in >= 0 ? layout_anim_frames(B, a_in) : 0, loop_n = a_loop >= 0 ? layout_anim_frames(B, a_loop) : 0;
+	if (g_t < win_n) {
+		anims[n] = a_in; frames[n++] = (float)g_t;
+	} else if (loop_n > 0) {
+		anims[n] = a_loop; frames[n++] = (float)((g_t - win_n) % loop_n);
+	}
+	if (a_files >= 0) {
+		anims[n] = a_files; frames[n++] = hold_frame(B, a_files, g_t);
+	}
+	if (ask) {
+		if (a_info >= 0) { anims[n] = a_info; frames[n++] = hold_frame(B, a_info, g_t - g_fs_confirm_t); }
+		if (a_btn >= 0) { anims[n] = a_btn; frames[n++] = hold_frame(B, a_btn, g_t - g_fs_confirm_t); }
+	}
+	layout_pose(B, n, anims, frames);
+	layout_draw(B, cx, cy, 608 * FS_S, 456 * FS_S);
+	// the three save slots at the game's slot positions
+	for (int i = 0; i < SAVE_FILES; i++) {
+		Layout *D = g_df[i];
+		if (!D)
+			continue;
+		bool ex = g_slot[i].exists;
+		layout_set_visible(D, "N_dateFile_01", ex);
+		layout_set_visible(D, "N_NewFile_00", !ex);
+		if (ex) {
+			char num[4];
+			snprintf(num, sizeof num, "%d", g_slot[i].world);
+			layout_set_text(D, "T_worldNumber_01", num);
+		}
+		int ao = layout_anim(D, "onDateFile"), ai = layout_anim(D, "idleDateFile"), af = layout_anim(D, "offDateFile");
+		int dt = g_t - g_fs_sel_t[i], an[1], k = 0;
+		float fr[1];
+		if (i == g_sel && !ask) {
+			int non = ao >= 0 ? layout_anim_frames(D, ao) : 0, nid = ai >= 0 ? layout_anim_frames(D, ai) : 0;
+			if (dt < non) { an[0] = ao; fr[0] = (float)dt; k = 1; }
+			else if (nid > 0) { an[0] = ai; fr[0] = (float)((dt - non) % nid); k = 1; }
+		} else if (af >= 0) {
+			an[0] = af; fr[0] = hold_frame(D, af, dt); k = 1;
+		}
+		layout_pose(D, k, an, fr);
+		float px = cx + (i - 1) * 190.0f * FS_S, py = cy - 52.0f * FS_S;
+		layout_draw(D, px, py, 608 * FS_S, 456 * FS_S);
 	}
 }
 
+static void top_file(const MenuData *d)
+{
+	(void)d;
+	file_screen(200, 120);
+}
 
 static void top_course(const MenuData *d)
 {
@@ -840,11 +968,8 @@ static void bottom(const MenuData *d)
 			txt(1, g_title_msg, 160, 204, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
 		break;
 	case MN_FILE:
-		if (g_confirm) {
-			snprintf(line, sizeof line, "Erase file %d?", g_sel + 1);
-			txt(1, line, 160, 60, 0.9f, col_white(), C2D_AlignCenter);
-		}
-		break;
+		file_screen(160, 120);
+		return;
 	case MN_COURSE: {
 		if (!d->ncourses)
 			break;
@@ -903,17 +1028,6 @@ static void bottom(const MenuData *d)
 		break;
 	}
 	draw_btns();
-	if (g_id == MN_FILE && !g_confirm) {   // slot summaries on the buttons
-		for (int i = 0; i < SAVE_FILES; i++) {
-			const UiBtn *b = &BT_FILE[i];
-			if (g_slot[i].exists) {
-				snprintf(line, sizeof line, "%d cleared   %d star coins", g_slot[i].cleared, g_slot[i].stars);
-			} else {
-				snprintf(line, sizeof line, "New file");
-			}
-			txt(1, line, b->x + b->w / 2, b->y + 32, 0.42f, col_soft(), C2D_AlignCenter);
-		}
-	}
 }
 
 static bool overlay(MenuId id)
