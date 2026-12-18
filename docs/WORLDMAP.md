@@ -53,3 +53,15 @@ not wired up yet) and the decorative road to Peach's castle.
   events, not by a stop; not wired up.
 - The save keeps one cleared flag per course, so the secret exit is treated as cleared whenever
   the course is.
+
+## Rendering notes (found by reading the map model)
+
+- **Roads** (`mtR<from><to><letter>`) have four texture layers. Layer 0 is an alpha mask
+  (`texMask...`), layer 1 is the road picture. Drawing layer 0 as the colour makes the road white;
+  `brres.c` / `tools/brres.py` use layer 1 when layer 0 is a mask.
+- **Shadows** (`mtKage*`) have no texture. Drawn untextured they come out white; they are drawn
+  as a dark, partly transparent tint instead.
+- **Closed roads** are hidden by material name: the edge between the two stops is looked up in the
+  route graph and the material is skipped while that edge is not open.
+- Not done: the lightmap layers (`lm_01m`, `lm_02m`) on flowers and similar props, the environment
+  map on `mtDokan` (the silver blob), and the `cob*` props.

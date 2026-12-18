@@ -36,3 +36,16 @@ semi-transparent decorations. The RGB5A3 decode is verified against Dolphin's
 `TextureDecoder_Generic.cpp`, and every coherent element (terrain, pipes,
 blocks, coins, hills) comes from the correct atlas. Treated as correct art;
 blending is a render-side concern, not an asset-side one.
+## Model material colour
+
+Every MDL0 material stores its own RGBA colour at material offset 0x3F4 (the light channel's
+material colour). It is white for nearly everything; the plain sky planes (`bgA_0001`, `bgB_0001`,
+material `mt_Blueback1`) hold (64, 153, 255). `brres.c` reads it into `BrMaterial.color` and
+`r3d.c` multiplies it into the draw tint.
+
+## Sound archive waves
+
+Instrument waves in the RWAR are either DSP-ADPCM (format 2) or uncompressed 16-bit big-endian
+PCM (format 1). The jump sound (`SE_PLY_JUMP`, bank 8, program 7) uses format 1, whose loop points
+are in samples rather than nibbles. A note whose wave does not loop (a one-shot sample, such as the
+stomp `SE_EMY_FUMU_1`) is let play to its end instead of being cut at the note's length.
