@@ -7,7 +7,6 @@
 
 static Layout *g_lay;
 static bool g_use_layout;
-static C2D_TextBuf g_tb;
 
 // The game's HUD (Layout/gameScene) is drawn for a 4:3 screen with the lives and
 // coins on the left, score and time on the right. The 3DS top screen is wider,
@@ -16,7 +15,6 @@ static C2D_TextBuf g_tb;
 
 void hud_init(void)
 {
-	g_tb = C2D_TextBufNew(512);
 	char path[256];
 	if (!layout_find_arc("gameScene", path, sizeof path))
 		return;
@@ -44,24 +42,16 @@ void hud_exit(void)
 {
 	layout_free(g_lay);
 	g_lay = NULL;
-	C2D_TextBufDelete(g_tb);
 }
 
 const char *hud_mode(void) { return g_use_layout ? "layout" : "native"; }
 
-static void text(const char *s, float x, float y, float sc, u32 col, u32 flags)
-{
-	C2D_Text t;
-	C2D_TextParse(&t, g_tb, s);
-	C2D_TextOptimize(&t);
-	C2D_DrawText(&t, C2D_WithColor | flags, x + 1.5f, y + 1.5f, 0, sc, sc, C2D_Color32(0, 0, 0, 170));
-	C2D_DrawText(&t, C2D_WithColor | flags, x, y, 0, sc, sc, col);
-}
-
 void hud_draw(const HudData *d)
 {
 	char b[32];
-	if (g_use_layout) {
+	if (!g_use_layout)
+		return;
+	{
 		static HudData last = { -1, -1, -1, -1, -1 };
 		if (d->lives != last.lives) {
 			snprintf(b, sizeof b, "%d", d->lives);
@@ -89,24 +79,5 @@ void hud_draw(const HudData *d)
 		layout_draw(g_lay, 200, 120, 400, 240);
 		return;
 	}
-	C2D_TextBufClear(g_tb);
-	const u32 white = C2D_Color32(255, 255, 255, 255), gold = C2D_Color32(255, 224, 48, 255);
-	// lives: a red badge with an M
-	C2D_DrawCircleSolid(16, 17, 0, 11, C2D_Color32(0xE0, 0x20, 0x20, 255));
-	text("M", 16, 6, 0.6f, white, C2D_AlignCenter);
-	snprintf(b, sizeof b, "x %d", d->lives);
-	text(b, 32, 6, 0.65f, white, 0);
-	// coins
-	C2D_DrawCircleSolid(92, 17, 0, 9, gold);
-	C2D_DrawCircleSolid(92, 17, 0, 5, C2D_Color32(0xFF, 0xF0, 0x90, 255));
-	snprintf(b, sizeof b, "x %02d", d->coins);
-	text(b, 106, 6, 0.65f, white, 0);
-	// star coins
-	for (int k = 0; k < 3; k++)
-		C2D_DrawCircleSolid(170 + k * 20, 17, 0, 8,
-		                    (d->stars & (1 << k)) ? gold : C2D_Color32(0x30, 0x40, 0x70, 200));
-	snprintf(b, sizeof b, "%07d", d->score);
-	text(b, 262, 6, 0.65f, white, C2D_AlignRight);
-	snprintf(b, sizeof b, "TIME %03d", d->time_left);
-	text(b, 392, 6, 0.65f, d->time_left <= 100 ? C2D_Color32(255, 96, 80, 255) : white, C2D_AlignRight);
+	// no layout (the game's gameScene.arc is missing): nothing is drawn, rather than text in another font
 }

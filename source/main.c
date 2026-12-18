@@ -703,14 +703,6 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	C2D_TextBufClear(tbuf);
 	HudData hd = { G.lives, G.coins, G.score, G.stars, G.time_left };
 	hud_draw(&hd);
-	if (G.clear_timer > 0 || G.dead_timer > 0) {
-		C2D_Text big;
-		C2D_TextParse(&big, tbuf, G.clear_timer > 0 ? "COURSE CLEAR!" : "TOO BAD!");
-		C2D_TextOptimize(&big);
-		C2D_DrawText(&big, C2D_WithColor | C2D_AlignCenter, 201, 101, 0, 1.2f, 1.2f, C2D_Color32(0, 0, 0, 0xA0));
-		C2D_DrawText(&big, C2D_WithColor | C2D_AlignCenter, 200, 100, 0, 1.2f, 1.2f, C2D_Color32(0xFF, 0xE0, 0x30, 0xFF));
-	}
-
 	// fades between areas
 	int a = 0;
 	if (G.fade > 0)
