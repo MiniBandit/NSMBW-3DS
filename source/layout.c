@@ -486,6 +486,16 @@ void layout_pose(Layout *l, int n, const int *anims, const float *frames)
 			lytanim_apply(l->anim[anims[i]], l->lyt, frames[i]);
 }
 
+int layout_group(Layout *l, const char *name) { return lyt_find_group(l->lyt, name); }
+
+void layout_pose_groups(Layout *l, int n, const int *anims, const float *frames, const int *groups)
+{
+	lyt_reset(l->lyt);
+	for (int i = 0; i < n; i++)
+		if (anims[i] >= 0 && anims[i] < l->nanim)
+			lytanim_apply_group(l->anim[anims[i]], l->lyt, frames[i], groups[i]);
+}
+
 void layout_pose1(Layout *l, int anim, float frame)
 {
 	layout_pose(l, 1, &anim, &frame);

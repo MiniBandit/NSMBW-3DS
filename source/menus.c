@@ -10,6 +10,7 @@
 #include "spr.h"
 #include "audio.h"
 #include "wm3d.h"
+#include "msgtext.h"
 #include "ui2.h"
 
 #define TOP_W 400
@@ -31,6 +32,9 @@ static int g_confirm;           // erase confirmation (file select)
 static int g_course_sel;        // selected course index (course select / debug)
 static int g_clear_shown;       // time bonus counted so far (clear)
 static Layout *g_title;
+static Layout *g_pause;                 // the pause menu layout (loaded on first use)
+static int g_pause_sel_t[2];            // menu tick at which each button last changed state
+static int g_pause_last_sel = -1;
 static char g_title_msg[96];
 
 // layout inspector
@@ -172,6 +176,8 @@ void menus_init(void)
 void menus_exit(void)
 {
 	layout_free(g_title);
+	layout_free(g_pause);
+	g_pause = NULL;
 	layout_free(g_insp);
 	g_title = g_insp = NULL;
 	layout_shutdown();
@@ -218,6 +224,7 @@ void menu_open(MenuId id, const MenuData *d)
 	g_t = 0;
 	g_confirm = 0;
 	g_clear_shown = 0;
+	g_pause_last_sel = -1;
 	switch (id) {
 	case MN_TITLE:
 		break;
@@ -297,8 +304,7 @@ static const UiBtn BT_INSPECT[] = {
 	B(115, 196, 90, 36, "Back", KEY_B, -1),
 };
 static const UiBtn BT_PAUSE[] = {
-	B(50, 96, 220, 38, "Resume", KEY_A, 0), B(50, 142, 220, 38, "Restart course", KEY_A, 1),
-	B(50, 188, 220, 38, "Exit to map", KEY_A, 2),
+	B(50, 110, 220, 44, "Continue", KEY_A, 0), B(50, 168, 220, 44, "Exit course", KEY_A, 1),
 };
 static const UiBtn BT_CLEAR[] = { B(80, 196, 160, 36, "Continue", KEY_A, -1) };
 static const UiBtn BT_OVER[] = {
@@ -461,12 +467,12 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 		break;
 
 	case MN_PAUSE:
-		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_sel < 2) g_sel++;
+		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_sel < 1) g_sel++;
 		if ((down & (KEY_UP | KEY_CPAD_UP)) && g_sel > 0) g_sel--;
 		if (down & (KEY_START | KEY_B))
 			return R(MA_RESUME, 0);
 		if (down & KEY_A)
-			return R(g_sel == 0 ? MA_RESUME : g_sel == 1 ? MA_RESTART : MA_EXIT, 0);
+			return R(g_sel == 0 ? MA_RESUME : MA_EXIT, 0);
 		break;
 
 	case MN_CLEAR:
@@ -629,23 +635,82 @@ static void dim(float a)
 	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0, 0, 0, (u8)(a * 255)));
 }
 
+// The game's own pause menu (Layout/pauseMenu): two buttons, "Continue" and
+// "Back". Each button is a group of panes that plays its own on / off / idle
+// animation; the window pops in with inWindow and then loops.
+
+static Layout *pause_layout(void)
+{
+	if (g_pause)
+		return g_pause;
+	g_pause = layout_load("sdmc:/nsmbw/files/Layout/pauseMenu/pauseMenu.arc", NULL);
+	if (g_pause) {
+		layout_set_visible(g_pause, "N_osusumeText_00", false);   // "recommended course" hint
+		layout_set_visible(g_pause, "N_multiText_00", false);     // multiplayer text
+		layout_set_visible(g_pause, "N_posMulti_UP", false);
+		layout_set_visible(g_pause, "N_posMulti_Down", false);
+	}
+	return g_pause;
+}
+
 static void top_pause(const MenuData *d)
 {
 	dim(0.55f);
-	box(110, 40, 180, 160, COL(0x18, 0x30, 0x60, 240), COL(255, 255, 255, 255));
-	txt(0, "PAUSE", 200, 48, 1.0f, col_gold(), C2D_AlignCenter);
-	char line[48];
-	if (d->course) {
-		course_label(d->course, line, sizeof line);
-		txt(0, line, 200, 80, 0.5f, col_soft(), C2D_AlignCenter);
+	Layout *L = pause_layout();
+	if (!L) {
+		txt(0, "pauseMenu layout missing", 200, 110, 0.6f, col_white(), C2D_AlignCenter);
+		return;
 	}
-	static const char *const items[3] = { "Continue", "Restart course", "Exit course" };
-	for (int i = 0; i < 3; i++) {
-		bool sel = i == g_sel;
-		if (sel)
-			C2D_DrawRectSolid(122, 108 + i * 28, 0, 156, 24, COL(0x20, 0x50, 0xA0, 255));
-		txt(0, items[i], 200, 110 + i * 28, 0.7f, sel ? col_gold() : col_white(), C2D_AlignCenter);
+	bool first = g_pause_last_sel == -1;      // first frame since the menu opened
+	if (g_pause_last_sel != g_sel) {
+		g_pause_sel_t[0] = g_pause_sel_t[1] = g_t;
+		g_pause_last_sel = g_sel;
 	}
+	if (first) {
+		// the game's own words, and the course number in the header
+		msg_load_disc();
+		layout_set_text(L, "T_tuzukeru_00", msg_get(85));
+		layout_set_text(L, "T_tuzukeru_01", msg_get(85));
+		layout_set_text(L, "T_modoru_00", msg_get(86));
+		layout_set_text(L, "T_modoru_01", msg_get(86));
+		layout_set_text(L, "T_world_00", msg_get(147));
+		char num[8];
+		snprintf(num, sizeof num, "%d", d->course ? atoi(d->course) : 1);
+		layout_set_text(L, "T_worldNum_00", num);
+		snprintf(num, sizeof num, "%d", d->course ? atoi(d->course + 3) : 1);
+		layout_set_text(L, "T_corseNum_00", num);
+		layout_set_visible(L, "T_corsePic_00", false);
+		layout_set_visible(L, "P_coin_00", false);
+	}
+	int a_in = layout_anim(L, "inWindow"), a_loop = layout_anim(L, "loopWindow");
+	int a_on = layout_anim(L, "onButton"), a_off = layout_anim(L, "offButon");
+	int a_idle = layout_anim(L, "idleButton");
+	int g_win = layout_group(L, "A00_inWindow");
+	int g_btn[2] = { layout_group(L, "B00_tuzukuButton"), layout_group(L, "B02_menuButton") };
+	int anims[8], groups[8], n = 0;
+	float frames[8];
+	int n_in = layout_anim_frames(L, a_in), n_loop = layout_anim_frames(L, a_loop);
+	if (g_t < n_in) {
+		anims[n] = a_in; frames[n] = (float)g_t; groups[n++] = g_win;
+	} else if (n_loop > 0) {
+		anims[n] = a_loop; frames[n] = (float)((g_t - n_in) % n_loop); groups[n++] = g_win;
+	}
+	int n_on = layout_anim_frames(L, a_on), n_idle = layout_anim_frames(L, a_idle);
+	for (int i = 0; i < 2; i++) {
+		int dt = g_t - g_pause_sel_t[i];
+		if (i == g_sel) {
+			if (dt < n_on) {
+				anims[n] = a_on; frames[n] = (float)dt;
+			} else {
+				anims[n] = a_idle; frames[n] = n_idle > 0 ? (float)((dt - n_on) % n_idle) : 0;
+			}
+		} else {
+			anims[n] = a_off; frames[n] = (float)dt;
+		}
+		groups[n++] = g_btn[i];
+	}
+	layout_pose_groups(L, n, anims, frames, groups);
+	layout_draw(L, 200, 120, 400, 240);
 }
 
 static void top_clear(const MenuData *d)

@@ -225,6 +225,22 @@ bool lyt_parse(Lyt *l, const uint8_t *d, unsigned size)
 				}
 				last = l->npane++;
 			}
+		} else if (!memcmp(sec, "grp1", 4) && ssize >= 0x1C) {
+			if (l->ngroup < LYT_MAX_GROUPS) {
+				LytGroup *g = &l->group[l->ngroup++];
+				memcpy(g->name, sec + 8, 16);
+				g->name[16] = 0;
+				int cnt = be16(sec + 0x18);
+				g->n = 0;
+				for (int k = 0; k < cnt && 0x1C + (k + 1) * 16 <= (int)ssize; k++) {
+					char nm[17];
+					memcpy(nm, sec + 0x1C + k * 16, 16);
+					nm[16] = 0;
+					int pi = lyt_find_pane(l, nm);
+					if (pi >= 0 && g->n < LYT_GROUP_PANES)
+						g->pane[g->n++] = pi;
+				}
+			}
 		} else if (!memcmp(sec, "pas1", 4)) {
 			if (sp < 32 && last >= 0)
 				stack[sp++] = last;
@@ -554,6 +570,43 @@ static void apply_mat(const LytAnim *a, const LytCurve *c, LytMat *m, float f)
 			}
 		}
 		break;
+	}
+}
+
+int lyt_find_group(const Lyt *l, const char *name)
+{
+	for (int i = 0; i < l->ngroup; i++)
+		if (!strcmp(l->group[i].name, name))
+			return i;
+	return -1;
+}
+
+static bool in_group(const Lyt *l, int group, bool is_mat, int target)
+{
+	const LytGroup *g = &l->group[group];
+	for (int k = 0; k < g->n; k++)
+		if (is_mat ? l->pane[g->pane[k]].mat == target : g->pane[k] == target)
+			return true;
+	return false;
+}
+
+void lytanim_apply_group(const LytAnim *a, Lyt *l, float frame, int group)
+{
+	if (group < 0 || group >= l->ngroup) {
+		lytanim_apply(a, l, frame);
+		return;
+	}
+	for (int i = 0; i < a->nentry; i++) {
+		const LytAnimEntry *e = &a->entry[i];
+		if (e->target < 0 || !in_group(l, group, e->is_mat, e->target))
+			continue;
+		for (int k = 0; k < e->ncurve; k++) {
+			const LytCurve *c = &a->curve[e->curve0 + k];
+			if (e->is_mat)
+				apply_mat(a, c, &l->mat[e->target], frame);
+			else
+				apply_pane(a, c, &l->pane[e->target], frame);
+		}
 	}
 }
 

@@ -36,6 +36,10 @@ const char *layout_anim_name(Layout *l, int anim);
 // Restore the file's values, then apply the listed animations at their frames.
 void layout_pose(Layout *l, int n, const int *anims, const float *frames);
 void layout_pose1(Layout *l, int anim, float frame);
+// Group support: a group is a set of panes (one button, one window...).
+int layout_group(Layout *l, const char *name);   // index or -1
+// Like layout_pose, each animation limited to groups[i] (-1: the whole layout).
+void layout_pose_groups(Layout *l, int n, const int *anims, const float *frames, const int *groups);
 
 // Draw centred at (cx, cy) on the current target, fitted into w x h.
 void layout_draw(Layout *l, float cx, float cy, float w, float h);

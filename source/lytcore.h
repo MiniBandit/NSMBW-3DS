@@ -69,6 +69,12 @@ typedef struct {
 	int content_mat;
 } LytPane;
 
+#define LYT_MAX_GROUPS 32
+#define LYT_GROUP_PANES 16
+// A group of panes (BRLYT grp1): the game plays an animation on one group at a
+// time, e.g. one button of a menu.
+typedef struct { char name[17]; int n; int pane[LYT_GROUP_PANES]; } LytGroup;
+
 typedef struct {
 	float width, height;
 	int npane;
@@ -79,6 +85,8 @@ typedef struct {
 	char tex_name[LYT_MAX_TEXS][64];
 	int nfont;
 	char font_name[LYT_MAX_FONTS][64];
+	int ngroup;
+	LytGroup group[LYT_MAX_GROUPS];
 	// base copies (the file's own values) for lyt_reset
 	LytPane base_pane[LYT_MAX_PANES];
 	LytMat base_mat[LYT_MAX_MATS];
@@ -89,6 +97,7 @@ bool lyt_parse(Lyt *l, const uint8_t *data, unsigned size);
 // Restore every animated value to the file's own.
 void lyt_reset(Lyt *l);
 int lyt_find_pane(const Lyt *l, const char *name);
+int lyt_find_group(const Lyt *l, const char *name);
 int lyt_find_mat(const Lyt *l, const char *name);
 int lyt_find_tex(const Lyt *l, const char *name);
 // Replace a text pane's string (ASCII / Latin-1 in, stored as UTF-16).
@@ -139,6 +148,9 @@ void lytanim_free(LytAnim *a);
 void lytanim_bind(LytAnim *a, const Lyt *l);
 // Apply the animation at a frame to the layout's dynamic values.
 void lytanim_apply(const LytAnim *a, Lyt *l, float frame);
+// Only the entries that drive panes (or the materials of panes) of group `group`;
+// group < 0 applies everything.
+void lytanim_apply_group(const LytAnim *a, Lyt *l, float frame, int group);
 
 // ------------------------------------------------------------ font
 

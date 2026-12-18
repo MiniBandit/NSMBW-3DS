@@ -32,6 +32,10 @@ print("brres: C matches tools/brres.py on", len(a), "lines")
 PY
 "$OUT/brres_test" "$OUT/sample.brres" truncate
 
+# The game's message text (BMG)
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/msgtext_test" tests/msgtext_test.c source/msgtext.c
+"$OUT/msgtext_test"
+
 # World map graph from the game's RouteInfo CSVs: roads, forks, unlocking
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/wmgraph_test" tests/wmgraph_test.c source/wmgraph.c
 "$OUT/wmgraph_test"
