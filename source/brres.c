@@ -394,6 +394,9 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 		}
 		size_t lim = u32(b, mo);
 		mt->color[0] = mt->color[1] = mt->color[2] = mt->color[3] = 255;
+		mt->tsrt[0] = mt->tsrt[1] = 1.0f; mt->tsrt[2] = mt->tsrt[3] = mt->tsrt[4] = 0.0f;
+		if (lim >= 0x1C4 && mo + 0x1C4 <= b->n)
+			for (int k = 0; k < 5; k++) mt->tsrt[k] = f32(b, mo + 0x1B0 + (size_t)k * 4);
 		if (lim >= 0x3F8 && mo + 0x3F8 <= b->n)
 			memcpy(mt->color, b->d + mo + 0x3F4, 4);
 		if (lim > 0x2000) lim = 0x2000;
@@ -545,6 +548,10 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 							m->skin_id[m->nskin++] = mid;
 						}
 						src[vn * 3] = x; src[vn * 3 + 1] = y; src[vn * 3 + 2] = z;
+						{
+							const float *ts = m->mats[draws[di].mat].tsrt;
+							u = u * ts[0] + ts[3]; v = v * ts[1] + ts[4];
+						}
 						uv[vn * 2] = u; uv[vn * 2 + 1] = v;
 						mix[vn] = si;
 						vn++;

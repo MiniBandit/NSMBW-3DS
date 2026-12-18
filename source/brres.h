@@ -18,6 +18,7 @@ typedef struct {
 	bool has_alpha_cmp;
 	int acomp0, aref0, acomp1, aref1, aop;   // GX alpha compare
 	uint8_t color[4];         // the material's own colour (RGBA, white for most; the sky plane is blue)
+	float tsrt[5];            // texture matrix 0: scale u,v, rotation (deg), translate u,v (the face eye is scaled 2x in u with mirrored wrap, which makes the second eye)
 } BrMaterial;
 
 // One draw: a run of triangles (3 vertices each) sharing a material.
