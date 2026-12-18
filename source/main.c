@@ -21,6 +21,9 @@
 #include "spr.h"
 #include "objects.h"
 #include "layout.h"
+#include "menus.h"
+#include "save.h"
+#include "hud.h"
 
 #define SCREEN_W 400   // top screen
 #define SCREEN_H 240
@@ -137,6 +140,9 @@ typedef struct {
 	int fade;                // >0 fading out before an area change
 	int pending_area, pending_ent;
 	int fade_in;
+	int time_bonus;          // points the time bonus gave at the goal
+	int want_menu;           // MenuId + 1 to open after this frame, 0 for none
+	bool timeup;             // the time-up screen is open (Mario dies after it)
 } Game;
 
 static Game G;
@@ -389,16 +395,20 @@ static void update_play(u32 held, u32 down)
 			G.pl.vy = -7.5f;
 		}
 		if (--G.dead_timer == 0) {
-			if (--G.lives <= 0)
-				G.lives = 5;
-			start_course(G.course, false);
+			if (--G.lives <= 0) {
+				G.lives = 0;
+				audio_stop_music();
+				G.want_menu = MN_GAMEOVER + 1;
+			} else {
+				start_course(G.course, false);
+			}
 		}
 		return;
 	}
 	if (G.clear_timer > 0) {
 		player_update(pl, &G.cm, KEY_RIGHT, 0);
 		if (--G.clear_timer == 0)
-			start_course(G.course, true);
+			G.want_menu = MN_CLEAR + 1;
 		return;
 	}
 
@@ -449,7 +459,8 @@ static void update_play(u32 held, u32 down)
 	}
 	if (oe.boss_clear && G.clear_timer == 0) {   // tower / castle beaten
 		G.clear_timer = 240;
-		G.score += G.time_left * 50;
+		G.time_bonus = G.time_left * 50;
+		G.score += G.time_bonus;
 		record_clear();
 		audio_play_music(atoi(G.course + 3) >= 24 ? MUSIC_CASTLE_CLEAR : MUSIC_TOWER_CLEAR, true);
 	}
@@ -472,8 +483,11 @@ static void update_play(u32 held, u32 down)
 	// the in-game clock runs a little faster than real seconds
 	if (++G.time_tick >= 40) {
 		G.time_tick = 0;
-		if (G.time_left > 0 && --G.time_left == 0)
-			ev |= PLAYER_EV_FELL;   // time up
+		if (G.time_left > 0 && --G.time_left == 0 && G.clear_timer == 0) {
+			G.timeup = true;        // the time-up screen, then Mario dies
+			G.want_menu = MN_TIMEUP + 1;
+			audio_stop_music();
+		}
 	}
 	ev |= items_update(&G.its, &G.cm, pl);
 	if (ev & (PLAYER_EV_POWERUP | PLAYER_EV_FIRE))
@@ -514,7 +528,8 @@ static void update_play(u32 held, u32 down)
 	if (G.spr.goal_x >= 0 && pl->x >= G.spr.goal_x + 12.0f && !pl->dead) {
 		G.clear_timer = 240;
 		record_clear();
-		G.score += G.time_left * 50;   // time bonus
+		G.time_bonus = G.time_left * 50;
+		G.score += G.time_bonus;
 		audio_play_music(MUSIC_CLEAR, true);
 	}
 
@@ -651,17 +666,9 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	objects_draw_front(&G.objs, (float)icx, (float)icy, g_anim_frame);
 
 	// HUD
-	char line[96];
-	C2D_Text txt;
 	C2D_TextBufClear(tbuf);
-	snprintf(line, sizeof line, "%s  x%d  coins %02d  star %c%c%c  %07d  time %03d",
-	         G.course, G.lives, G.coins,
-	         (G.stars & 1) ? '*' : '-', (G.stars & 2) ? '*' : '-', (G.stars & 4) ? '*' : '-',
-	         G.score, G.time_left);
-	C2D_TextParse(&txt, tbuf, line);
-	C2D_TextOptimize(&txt);
-	C2D_DrawText(&txt, C2D_WithColor, 9, 7, 0, 0.55f, 0.55f, C2D_Color32(0, 0, 0, 0xA0));
-	C2D_DrawText(&txt, C2D_WithColor, 8, 6, 0, 0.55f, 0.55f, C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF));
+	HudData hd = { G.lives, G.coins, G.score, G.stars, G.time_left };
+	hud_draw(&hd);
 	if (G.clear_timer > 0 || G.dead_timer > 0) {
 		C2D_Text big;
 		C2D_TextParse(&big, tbuf, G.clear_timer > 0 ? "COURSE CLEAR!" : "TOO BAD!");
@@ -687,11 +694,6 @@ static int g_nlevels;
 static char g_courses[MAX_LEVELS][8];
 static int g_ncourses;
 
-// progress: per course, bit 0 cleared, bits 1-3 star coins
-static u8 g_progress[MAX_LEVELS];
-#define SAVE_DIR  "sdmc:/3ds/nsmbw-3ds"
-#define SAVE_PATH SAVE_DIR "/save.dat"
-
 static int course_index(const char *c)
 {
 	for (int i = 0; i < g_ncourses; i++)
@@ -700,48 +702,13 @@ static int course_index(const char *c)
 	return -1;
 }
 
-static void load_progress(void)
-{
-	memset(g_progress, 0, sizeof g_progress);
-	FILE *f = fopen(SAVE_PATH, "rb");
-	if (!f)
-		return;
-	char name[8];
-	u8 v;
-	while (fread(name, 1, 6, f) == 6 && fread(&v, 1, 1, f) == 1) {
-		name[5] = 0;
-		int i = course_index(name);
-		if (i >= 0)
-			g_progress[i] = v;
-	}
-	fclose(f);
-}
-
-static void save_progress(void)
-{
-	mkdir("sdmc:/3ds", 0777);
-	mkdir(SAVE_DIR, 0777);
-	FILE *f = fopen(SAVE_PATH, "wb");
-	if (!f)
-		return;
-	for (int i = 0; i < g_ncourses; i++) {
-		if (!g_progress[i])
-			continue;
-		char name[6] = {0};
-		memcpy(name, g_courses[i], 5);
-		fwrite(name, 1, 6, f);
-		fwrite(&g_progress[i], 1, 1, f);
-	}
-	fclose(f);
-}
-
 static void record_clear(void)
 {
 	int i = course_index(G.course);
 	if (i < 0)
 		return;
-	g_progress[i] |= 1 | ((G.stars & 7) << 1);
-	save_progress();
+	save_progress()[i] |= 1 | ((G.stars & 7) << 1);
+	save_store();
 }
 
 static void build_course_list(void)
@@ -755,63 +722,6 @@ static void build_course_list(void)
 	}
 }
 
-// "01-22" -> "World 1 Tower" (course numbers 20+ are the special courses)
-static void course_label(const char *c, char *out, size_t n)
-{
-	int world = atoi(c), num = atoi(c + 3);
-	const char *kind = NULL;
-	if (num <= 19) { snprintf(out, n, "World %d-%d", world, num); return; }
-	if (num <= 21) kind = "Ghost House";
-	else if (num <= 23) kind = "Tower";
-	else if (num <= 25) kind = "Castle";
-	else if (num <= 29) kind = "Toad House";
-	else if (num >= 33 && num <= 35) kind = "Enemy Course";
-	else if (num <= 37 && num >= 36) kind = "Cannon";
-	else if (num <= 39 && num >= 38) kind = "Airship";
-	if (kind)
-		snprintf(out, n, "World %d %s (%d)", world, kind, num);
-	else
-		snprintf(out, n, "Course %s", c);
-}
-
-// The game's own title layout, read from the disc dump on the SD card.
-static Layout *g_title;
-
-static void draw_menu(C3D_RenderTarget *top, C2D_TextBuf tbuf, int sel)
-{
-	C2D_TargetClear(top, C2D_Color32(0x18, 0x30, 0x70, 0xFF));
-	C2D_SceneBegin(top);
-	if (g_title)
-		layout_draw(g_title, 200, 120, 400, 240);
-	C2D_TextBufClear(tbuf);
-	C2D_Text t;
-	C2D_TextParse(&t, tbuf, "NSMBW-3DS");
-	C2D_TextOptimize(&t);
-	C2D_DrawText(&t, C2D_WithColor | C2D_AlignCenter, 200, 16, 0, 1.1f, 1.1f, C2D_Color32(0xFF, 0xE0, 0x30, 0xFF));
-	C2D_TextParse(&t, tbuf, "Choose a course   (A: play   START: quit)");
-	C2D_TextOptimize(&t);
-	C2D_DrawText(&t, C2D_WithColor | C2D_AlignCenter, 200, 52, 0, 0.5f, 0.5f, C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF));
-	// a window of courses around the selection
-	for (int k = -3; k <= 3; k++) {
-		int i = sel + k;
-		if (i < 0 || i >= g_ncourses)
-			continue;
-		char line[64];
-		course_label(g_courses[i], line, sizeof line);
-		u8 pg = g_progress[i];
-		if (pg) {
-			size_t l = strlen(line);
-			snprintf(line + l, sizeof line - l, "  %s %c%c%c", (pg & 1) ? "clear" : "",
-			         (pg & 2) ? '*' : '-', (pg & 4) ? '*' : '-', (pg & 8) ? '*' : '-');
-		}
-		C2D_TextParse(&t, tbuf, line);
-		C2D_TextOptimize(&t);
-		float s = k == 0 ? 0.9f : 0.6f;
-		u32 c = k == 0 ? C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF) : C2D_Color32(0xA0, 0xB0, 0xE0, 0xFF);
-		C2D_DrawText(&t, C2D_WithColor | C2D_AlignCenter, 200, 136 + k * 22 - (k == 0 ? 6 : 0), 0, s, s, c);
-	}
-}
-
 // ------------------------------------------------------------ bottom screen
 
 static void text(C2D_TextBuf buf, const char *str, float x, float y, float sc, u32 col, u32 flags)
@@ -822,7 +732,8 @@ static void text(C2D_TextBuf buf, const char *str, float x, float y, float sc, u
 	C2D_DrawText(&t, C2D_WithColor | flags, x, y, 0, sc, sc, col);
 }
 
-static void draw_bottom(C3D_RenderTarget *bot, C2D_TextBuf buf, bool playing, int sel)
+// The bottom screen during play.
+static void draw_bottom_play(C3D_RenderTarget *bot, C2D_TextBuf buf)
 {
 	const u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
 	const u32 soft = C2D_Color32(0xB0, 0xC0, 0xE8, 0xFF);
@@ -832,57 +743,26 @@ static void draw_bottom(C3D_RenderTarget *bot, C2D_TextBuf buf, bool playing, in
 	C2D_SceneBegin(bot);
 	C2D_TextBufClear(buf);
 	C2D_DrawRectSolid(0, 0, 0, 320, 34, C2D_Color32(0x0C, 0x18, 0x38, 0xFF));
-
-	if (playing) {
-		course_label(G.course, line, sizeof line);
-		text(buf, line, 160, 8, 0.7f, gold, C2D_AlignCenter);
-		// lives, coins, score, time
-		spr_draw(G.pl.fire ? SPR_P_FIRE_WAIT : G.pl.big ? SPR_P_BIG_WAIT : SPR_P_SMALL_WAIT, 34, 96, false);
-		snprintf(line, sizeof line, "x %d", G.lives);
-		text(buf, line, 58, 66, 0.8f, white, 0);
-		spr_draw(SPR_COIN, 180, 92, false);
-		snprintf(line, sizeof line, "x %02d", G.coins);
-		text(buf, line, 198, 66, 0.8f, white, 0);
-		snprintf(line, sizeof line, "score %07d     time %03d", G.score, G.time_left);
-		text(buf, line, 160, 112, 0.6f, soft, C2D_AlignCenter);
-		// star coins: the ones taken, outlines for the rest
-		for (int k = 0; k < 3; k++) {
-			float x = 100 + k * 60;
-			if (G.stars & (1 << k))
-				spr_draw(SPR_STAR_COIN, x, 196, false);
-			else
-				C2D_DrawCircleSolid(x, 172, 0, 20, C2D_Color32(0x30, 0x40, 0x70, 0xFF));
-		}
-		text(buf, "SELECT restart   START courses", 160, 218, 0.45f, soft, C2D_AlignCenter);
-	} else {
-		text(buf, "NSMBW-3DS", 160, 6, 0.8f, gold, C2D_AlignCenter);
-		int cleared = 0, stars = 0;
-		for (int i = 0; i < g_ncourses; i++) {
-			cleared += g_progress[i] & 1;
-			stars += ((g_progress[i] >> 1) & 1) + ((g_progress[i] >> 2) & 1) + ((g_progress[i] >> 3) & 1);
-		}
-		snprintf(line, sizeof line, "courses cleared %d / %d", cleared, g_ncourses);
-		text(buf, line, 160, 50, 0.6f, white, C2D_AlignCenter);
-		snprintf(line, sizeof line, "star coins %d", stars);
-		text(buf, line, 160, 72, 0.6f, white, C2D_AlignCenter);
-		if (sel >= 0 && sel < g_ncourses) {
-			u8 pg = g_progress[sel];
-			for (int k = 0; k < 3; k++) {
-				float x = 100 + k * 60;
-				if (pg & (2 << k))
-					spr_draw(SPR_STAR_COIN, x, 166, false);
-				else
-					C2D_DrawCircleSolid(x, 142, 0, 20, C2D_Color32(0x30, 0x40, 0x70, 0xFF));
-			}
-		}
-		text(buf, "up/down: course   left/right: jump 8", 160, 186, 0.45f, soft, C2D_AlignCenter);
-		text(buf, "A: play   START: quit", 160, 202, 0.45f, soft, C2D_AlignCenter);
-		text(buf, "in game: A jump, B run / fire, DOWN pipes", 160, 218, 0.45f, soft, C2D_AlignCenter);
+	course_label(G.course, line, sizeof line);
+	text(buf, line, 160, 8, 0.7f, gold, C2D_AlignCenter);
+	spr_draw(G.pl.fire ? SPR_P_FIRE_WAIT : G.pl.big ? SPR_P_BIG_WAIT : SPR_P_SMALL_WAIT, 34, 96, false);
+	snprintf(line, sizeof line, "x %d", G.lives);
+	text(buf, line, 58, 66, 0.8f, white, 0);
+	spr_draw(SPR_COIN, 180, 92, false);
+	snprintf(line, sizeof line, "x %02d", G.coins);
+	text(buf, line, 198, 66, 0.8f, white, 0);
+	snprintf(line, sizeof line, "score %07d     time %03d", G.score, G.time_left);
+	text(buf, line, 160, 112, 0.6f, soft, C2D_AlignCenter);
+	for (int k = 0; k < 3; k++) {
+		float x = 100 + k * 60;
+		if (G.stars & (1 << k))
+			spr_draw(SPR_STAR_COIN, x, 196, false);
+		else
+			C2D_DrawCircleSolid(x, 172, 0, 20, C2D_Color32(0x30, 0x40, 0x70, 0xFF));
 	}
+	text(buf, "START pause   SELECT restart", 160, 218, 0.45f, soft, C2D_AlignCenter);
 	if (g_msg[0])
 		text(buf, g_msg, 160, 36, 0.45f, C2D_Color32(0xFF, 0x80, 0x80, 0xFF), C2D_AlignCenter);
-	else if (!audio_ok())
-		text(buf, "no sound: dump the DSP firmware (DSP1)", 160, 36, 0.4f, soft, C2D_AlignCenter);
 }
 
 int main(void)
@@ -902,21 +782,18 @@ int main(void)
 		snprintf(g_msg, sizeof g_msg, "character sprites failed to load");
 	g_goal_pole = C2D_SpriteSheetLoad("romfs:/lv/goal_pole.t3x");
 	g_goal_fort = C2D_SpriteSheetLoad("romfs:/lv/goal_fort.t3x");
-	g_title = layout_load("sdmc:/nsmbw/files/US/Layout/openingTitle/openingTitle.arc", NULL);
-	if (!g_title)
-		snprintf(g_msg, sizeof g_msg, "%s", layout_error());
-	else
-		layout_info(g_title, g_msg, sizeof g_msg);
 	audio_init();
 	build_course_list();
-	load_progress();
+	save_set_courses((const char (*)[8])g_courses, g_ncourses);
+	save_load(0);
+	menus_init();
+	hud_init();
 	if (g_ncourses == 0)
 		snprintf(g_msg, sizeof g_msg, "no courses in romfs:/lv (run make)");
 
-	bool playing = false;
-	int sel = 0;
+	bool playing = false;   // a course is loaded and running (possibly under an overlay)
 	G.lives = 5;
-	u32 frame = 0;
+	menu_open(MN_TITLE, NULL);
 
 	while (aptMainLoop()) {
 		hidScanInput();
@@ -924,43 +801,99 @@ int main(void)
 		u32 held = hidKeysHeld();
 		g_anim_frame++;
 
-		if (!playing) {
-			if (down & KEY_START)
+		MenuData md = {
+			.courses = (const char (*)[8])g_courses, .ncourses = g_ncourses,
+			.progress = save_progress(), .course = G.course,
+			.lives = G.lives, .coins = G.coins, .score = G.score, .stars = G.stars,
+			.time_left = G.time_left, .time_bonus = G.time_bonus,
+		};
+
+		if (!playing || menu_current() != MN_NONE) {
+			MenuResult r = menu_update(down, held, &md);
+			switch (r.act) {
+			case MA_QUIT:
+				goto done;
+			case MA_PLAY:
+				if (r.arg >= 0 && r.arg < g_ncourses) {
+					G.coins = G.score = 0;
+					G.lives = 5;
+					g_msg[0] = 0;
+					G.timeup = false;
+					playing = start_course(g_courses[r.arg], true);
+					if (playing)
+						menu_close();
+					else
+						menu_open(MN_COURSE, &md);
+				}
 				break;
-			if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && sel < g_ncourses - 1) sel++;
-			if ((down & (KEY_UP | KEY_CPAD_UP)) && sel > 0) sel--;
-			if ((down & KEY_RIGHT) ) sel = sel + 8 < g_ncourses ? sel + 8 : g_ncourses - 1;
-			if ((down & KEY_LEFT)) sel = sel - 8 > 0 ? sel - 8 : 0;
-			if ((down & KEY_A) && g_ncourses > 0) {
-				G.coins = G.score = 0;
-				G.lives = 5;
-				g_msg[0] = 0;
-				playing = start_course(g_courses[sel], true);
+			case MA_RESUME:
+				menu_close();
+				break;
+			case MA_RESTART:
+				G.timeup = false;
+				menu_close();
+				start_course(G.course, true);
+				break;
+			case MA_EXIT:
+				audio_stop_music();
+				playing = false;
+				menu_open(MN_COURSE, &md);
+				break;
+			case MA_CONTINUE:
+				audio_stop_music();
+				playing = false;
+				menu_open(MN_COURSE, &md);
+				break;
+			case MA_RETRY:
+				if (menu_current() == MN_TIMEUP) {
+					menu_close();
+					G.timeup = false;
+					G.pl.dead = true;
+					G.dead_timer = 110;
+					audio_play_music(MUSIC_DOWN, true);
+				} else {        // game over: continue with fresh lives
+					menu_close();
+					G.lives = 5;
+					G.coins = G.score = 0;
+					start_course(G.course, true);
+				}
+				break;
+			default:
+				break;
 			}
-			C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-			draw_menu(top, tbuf, sel);
-			draw_bottom(bot, bbuf, false, sel);
-			C3D_FrameEnd(0);
-			continue;
+			if (menu_current() != MN_NONE) {
+				C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+				if (playing && menu_is_overlay())
+					draw_play(top, tbuf);
+				menu_draw(top, bot, &md);
+				C3D_FrameEnd(0);
+				continue;
+			}
 		}
 
 		if (down & KEY_START) {
-			audio_stop_music();
-			playing = false;
+			menu_open(MN_PAUSE, &md);
 			continue;
 		}
 		if (down & KEY_SELECT)
 			start_course(G.course, true);
 
 		update_play(held, down);
+		if (G.want_menu) {
+			md.lives = G.lives; md.score = G.score; md.stars = G.stars;
+			md.time_left = G.time_left; md.time_bonus = G.time_bonus;
+			menu_open((MenuId)(G.want_menu - 1), &md);
+			G.want_menu = 0;
+		}
 
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 		draw_play(top, tbuf);
-		draw_bottom(bot, bbuf, true, -1);
+		draw_bottom_play(bot, bbuf);
 		C3D_FrameEnd(0);
-		frame++;
 	}
-
+done:
+	hud_exit();
+	menus_exit();
 	audio_exit();
 	if (G.loaded)
 		level_free(&G.lv);

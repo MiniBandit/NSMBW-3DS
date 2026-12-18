@@ -11,6 +11,7 @@
 typedef enum {
 	MN_TITLE, MN_FILE, MN_COURSE, MN_DEBUG, MN_INSPECT,
 	MN_PAUSE, MN_CLEAR, MN_GAMEOVER, MN_TIMEUP,
+	MN_NONE,        // no screen open: the course is running
 } MenuId;
 
 typedef enum {
@@ -40,6 +41,8 @@ void menus_exit(void);
 // Go to a screen. Entering the title resets the animation clocks.
 void menu_open(MenuId id, const MenuData *d);
 MenuId menu_current(void);
+// Close the open screen (back to the running course).
+void menu_close(void);
 // One frame of input for the open screen.
 MenuResult menu_update(u32 down, u32 held, const MenuData *d);
 // Draw the open screen to the two targets (does the C2D_SceneBegin itself).

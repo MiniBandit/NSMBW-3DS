@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include "lytcore.h"
 
 // Runtime player for the game's own menu layouts (BRLYT + BRLAN + BRFNT inside
@@ -40,6 +41,9 @@ void layout_pose1(Layout *l, int anim, float frame);
 void layout_draw(Layout *l, float cx, float cy, float w, float h);
 // As layout_draw but stretched to fill w x h (no aspect correction).
 void layout_draw_fill(Layout *l, float cx, float cy, float w, float h);
+
+// Find <name>.arc anywhere under sdmc:/nsmbw/files (depth 4). Returns false if absent.
+bool layout_find_arc(const char *name, char *out, size_t n);
 
 const char *layout_error(void);
 

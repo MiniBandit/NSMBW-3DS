@@ -174,6 +174,7 @@ void menus_exit(void)
 }
 
 MenuId menu_current(void) { return g_id; }
+void menu_close(void) { g_id = MN_NONE; }
 int menu_selected_course(void) { return g_course_sel; }
 
 void menu_open(MenuId id, const MenuData *d)
@@ -349,6 +350,9 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 			g_sel ^= 1;
 		if ((down & KEY_A) && g_t > 30)
 			return R(g_sel == 0 ? MA_RETRY : MA_EXIT, 0);
+		break;
+
+	case MN_NONE:
 		break;
 
 	case MN_TIMEUP:
@@ -624,6 +628,8 @@ static void bottom(const MenuData *d)
 	case MN_TIMEUP:
 		bottom_summary(d, "Time up");
 		break;
+	case MN_NONE:
+		break;
 	}
 }
 
@@ -651,6 +657,7 @@ void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
 	case MN_CLEAR:   top_clear(d); break;
 	case MN_GAMEOVER: top_gameover(d); break;
 	case MN_TIMEUP:  top_timeup(d); break;
+	case MN_NONE:    break;
 	}
 	C2D_TargetClear(bot, COL(0x14, 0x24, 0x50, 255));
 	C2D_SceneBegin(bot);

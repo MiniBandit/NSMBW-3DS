@@ -171,6 +171,13 @@ static bool find_file(const char *dir, const char *name, int depth, char *out, s
 	return found;
 }
 
+bool layout_find_arc(const char *name, char *out, size_t n)
+{
+	char file[96];
+	snprintf(file, sizeof file, "%s.arc", name);
+	return find_file("sdmc:/nsmbw/files", file, 4, out, n);
+}
+
 static u8 *read_file(const char *path, unsigned *size)
 {
 	FILE *f = fopen(path, "rb");
