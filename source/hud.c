@@ -43,6 +43,14 @@ void hud_init(void)
 	g_tb = C2D_TextBufNew(512);
 	for (int i = 0; i < R_COUNT; i++)
 		g_pane[i] = -1;
+	// The game's HUD layout draws every player's panes at once (the game hides
+	// the unused ones with logic this port does not have yet; on a console the
+	// text came out overlapped and garbled). It is opt-in until that is done:
+	// create sdmc:/3ds/nsmbw-3ds/hud_layout.txt to try it.
+	FILE *opt = fopen("sdmc:/3ds/nsmbw-3ds/hud_layout.txt", "r");
+	if (!opt)
+		return;
+	fclose(opt);
 	static const char *const cands[] = { "gameScene", "gameSetup", "game_scene", "gameHud", NULL };
 	for (int c = 0; cands[c] && !g_lay; c++) {
 		char path[256];
