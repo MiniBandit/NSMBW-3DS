@@ -1,0 +1,658 @@
+// Menu screens. See menus.h.
+#include <dirent.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "menus.h"
+#include "layout.h"
+#include "save.h"
+#include "spr.h"
+#include "audio.h"
+
+#define TOP_W 400
+#define TOP_H 240
+#define BOT_W 320
+#define MAX_ARCS 160
+
+#define COL(r, g, b, a) C2D_Color32(r, g, b, a)
+static u32 col_white(void) { return COL(255, 255, 255, 255); }
+static u32 col_gold(void) { return COL(255, 224, 48, 255); }
+static u32 col_soft(void) { return COL(176, 192, 232, 255); }
+static u32 col_shadow(void) { return COL(0, 0, 0, 160); }
+
+static C2D_TextBuf g_tb[2];
+static MenuId g_id;
+static int g_t;                 // frames since the screen opened
+static int g_sel;               // generic cursor
+static int g_confirm;           // erase confirmation (file select)
+static int g_course_sel;        // selected course index (course select / debug)
+static int g_clear_shown;       // time bonus counted so far (clear)
+static Layout *g_title;
+static char g_title_msg[96];
+
+// layout inspector
+static char g_arcs[MAX_ARCS][160];
+static int g_narcs;
+static Layout *g_insp;
+static int g_insp_anim, g_insp_nanim;
+static float g_insp_frame;
+static char g_insp_info[96];
+
+// ------------------------------------------------------------ helpers
+
+static void txt(int bufi, const char *s, float x, float y, float sc, u32 col, u32 flags)
+{
+	C2D_Text t;
+	C2D_TextParse(&t, g_tb[bufi], s);
+	C2D_TextOptimize(&t);
+	C2D_DrawText(&t, C2D_WithColor | flags, x + 1.5f, y + 1.5f, 0, sc, sc, col_shadow());
+	C2D_DrawText(&t, C2D_WithColor | flags, x, y, 0, sc, sc, col);
+}
+
+// A window-style box: dark body, light border, soft top highlight.
+static void box(float x, float y, float w, float h, u32 body, u32 edge)
+{
+	C2D_DrawRectSolid(x - 2, y - 2, 0, w + 4, h + 4, edge);
+	C2D_DrawRectSolid(x, y, 0, w, h, body);
+	C2D_DrawRectangle(x, y, 0, w, h * 0.45f, COL(255, 255, 255, 46), COL(255, 255, 255, 46),
+	                  COL(255, 255, 255, 0), COL(255, 255, 255, 0));
+}
+
+static void sky(float w, float h)
+{
+	C2D_DrawRectangle(0, 0, 0, w, h, COL(0x58, 0xA8, 0xF0, 255), COL(0x58, 0xA8, 0xF0, 255),
+	                  COL(0xC8, 0xE8, 0xFF, 255), COL(0xC8, 0xE8, 0xFF, 255));
+	// drifting clouds
+	for (int i = 0; i < 5; i++) {
+		float x = fmodf(i * 97.0f + g_t * (0.2f + i * 0.05f), w + 120) - 60;
+		float y = 20 + i * 38;
+		C2D_DrawCircleSolid(x, y, 0, 18, COL(255, 255, 255, 200));
+		C2D_DrawCircleSolid(x + 20, y + 4, 0, 14, COL(255, 255, 255, 200));
+		C2D_DrawCircleSolid(x - 20, y + 5, 0, 12, COL(255, 255, 255, 200));
+	}
+}
+
+static void stars_row(float cx, float y, int bits, float gap)
+{
+	for (int k = 0; k < 3; k++) {
+		float x = cx + (k - 1) * gap;
+		if (bits & (1 << k))
+			spr_draw(SPR_STAR_COIN, x, y + 16, false);
+		else
+			C2D_DrawCircleSolid(x, y, 0, 9, COL(0x30, 0x40, 0x70, 255));
+	}
+}
+
+static int world_of(const char *c) { return atoi(c); }
+
+void course_label(const char *c, char *out, size_t n)
+{
+	int world = atoi(c), num = atoi(c + 3);
+	const char *kind = NULL;
+	if (num <= 19) { snprintf(out, n, "World %d-%d", world, num); return; }
+	if (num <= 21) kind = "Ghost House";
+	else if (num <= 23) kind = "Tower";
+	else if (num <= 25) kind = "Castle";
+	else if (num <= 29) kind = "Toad House";
+	else if (num >= 33 && num <= 35) kind = "Enemy Course";
+	else if (num <= 37 && num >= 36) kind = "Cannon";
+	else if (num <= 39 && num >= 38) kind = "Airship";
+	if (kind)
+		snprintf(out, n, "World %d %s (%d)", world, kind, num);
+	else
+		snprintf(out, n, "Course %s", c);
+}
+
+// ------------------------------------------------------------ layout discovery
+
+static void scan_arcs(const char *dir, int depth)
+{
+	DIR *d = opendir(dir);
+	if (!d)
+		return;
+	struct dirent *e;
+	while ((e = readdir(d)) && g_narcs < MAX_ARCS) {
+		if (e->d_name[0] == '.')
+			continue;
+		char path[160];
+		if (snprintf(path, sizeof path, "%s/%s", dir, e->d_name) >= (int)sizeof path)
+			continue;
+		size_t n = strlen(e->d_name);
+		if (e->d_type == DT_DIR && depth > 0) {
+			scan_arcs(path, depth - 1);
+		} else if (n > 4 && strcasecmp(e->d_name + n - 4, ".arc") == 0 &&
+		           (strstr(path, "ayout") || strstr(path, "AYOUT"))) {
+			snprintf(g_arcs[g_narcs++], sizeof g_arcs[0], "%s", path);
+		}
+	}
+	closedir(d);
+}
+
+static void inspector_load(int i)
+{
+	layout_free(g_insp);
+	g_insp = NULL;
+	g_insp_anim = -1;
+	g_insp_nanim = 0;
+	g_insp_frame = 0;
+	if (i < 0 || i >= g_narcs)
+		return;
+	g_insp = layout_load(g_arcs[i], NULL);
+	if (!g_insp) {
+		snprintf(g_insp_info, sizeof g_insp_info, "%s", layout_error());
+		return;
+	}
+	layout_info(g_insp, g_insp_info, sizeof g_insp_info);
+	g_insp_anim = layout_anim(g_insp, "");   // the first animation, if any
+	if (g_insp_anim >= 0)
+		g_insp_nanim = 1;
+}
+
+// ------------------------------------------------------------ lifecycle
+
+void menus_init(void)
+{
+	g_tb[0] = C2D_TextBufNew(2048);
+	g_tb[1] = C2D_TextBufNew(2048);
+	g_title = layout_load("sdmc:/nsmbw/files/US/Layout/openingTitle/openingTitle.arc", NULL);
+	if (!g_title)
+		snprintf(g_title_msg, sizeof g_title_msg, "%s", layout_error());
+	else
+		layout_info(g_title, g_title_msg, sizeof g_title_msg);
+	g_id = MN_TITLE;
+}
+
+void menus_exit(void)
+{
+	layout_free(g_title);
+	layout_free(g_insp);
+	g_title = g_insp = NULL;
+	layout_shutdown();
+	C2D_TextBufDelete(g_tb[0]);
+	C2D_TextBufDelete(g_tb[1]);
+}
+
+MenuId menu_current(void) { return g_id; }
+int menu_selected_course(void) { return g_course_sel; }
+
+void menu_open(MenuId id, const MenuData *d)
+{
+	g_id = id;
+	g_t = 0;
+	g_confirm = 0;
+	g_clear_shown = 0;
+	switch (id) {
+	case MN_TITLE:
+		break;
+	case MN_FILE:
+		g_sel = save_current();
+		break;
+	case MN_COURSE:
+	case MN_DEBUG:
+		if (g_course_sel >= d->ncourses)
+			g_course_sel = 0;
+		break;
+	case MN_INSPECT:
+		g_narcs = 0;
+		scan_arcs("sdmc:/nsmbw/files", 4);
+		g_sel = 0;
+		inspector_load(0);
+		break;
+	case MN_PAUSE:
+	case MN_GAMEOVER:
+		g_sel = 0;
+		break;
+	default:
+		break;
+	}
+}
+
+// ------------------------------------------------------------ input
+
+static MenuResult R(MenuAction a, int arg) { return (MenuResult){ a, arg }; }
+
+static int world_start(const MenuData *d, int i)
+{
+	int w = world_of(d->courses[i]);
+	while (i > 0 && world_of(d->courses[i - 1]) == w)
+		i--;
+	return i;
+}
+
+static int world_end(const MenuData *d, int i)   // one past the last course of i's world
+{
+	int w = world_of(d->courses[i]);
+	while (i < d->ncourses && world_of(d->courses[i]) == w)
+		i++;
+	return i;
+}
+
+MenuResult menu_update(u32 down, u32 held, const MenuData *d)
+{
+	g_t++;
+	(void)held;
+	switch (g_id) {
+	case MN_TITLE:
+		if ((held & KEY_SELECT) && (down & KEY_START)) {
+			menu_open(MN_DEBUG, d);
+			return R(MA_NONE, 0);
+		}
+		if (down & (KEY_START | KEY_A)) {
+			menu_open(MN_FILE, d);
+			audio_sfx(SFX_COIN);
+		}
+		if ((down & KEY_B) && !(held & KEY_SELECT))
+			return R(MA_QUIT, 0);
+		break;
+
+	case MN_FILE:
+		if (g_confirm) {
+			if (down & KEY_A) {
+				save_erase(g_sel);
+				g_confirm = 0;
+			} else if (down & KEY_B) {
+				g_confirm = 0;
+			}
+			break;
+		}
+		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_sel < SAVE_FILES - 1) g_sel++;
+		if ((down & (KEY_UP | KEY_CPAD_UP)) && g_sel > 0) g_sel--;
+		if (down & KEY_A) {
+			save_load(g_sel);
+			menu_open(MN_COURSE, d);
+			audio_sfx(SFX_COIN);
+		}
+		if ((down & KEY_X) && save_exists(g_sel))
+			g_confirm = 1;
+		if (down & KEY_B)
+			menu_open(MN_TITLE, d);
+		break;
+
+	case MN_COURSE: {
+		if (d->ncourses == 0)
+			break;
+		int a = world_start(d, g_course_sel), b = world_end(d, g_course_sel);
+		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_course_sel + 1 < b) g_course_sel++;
+		if ((down & (KEY_UP | KEY_CPAD_UP)) && g_course_sel > a) g_course_sel--;
+		if (down & (KEY_RIGHT | KEY_R)) {   // next world
+			if (b < d->ncourses)
+				g_course_sel = b;
+		}
+		if (down & (KEY_LEFT | KEY_L)) {    // previous world
+			if (a > 0)
+				g_course_sel = world_start(d, a - 1);
+		}
+		if (down & KEY_A)
+			return R(MA_PLAY, g_course_sel);
+		if (down & KEY_B)
+			menu_open(MN_FILE, d);
+		break;
+	}
+
+	case MN_DEBUG:
+		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_course_sel < d->ncourses - 1) g_course_sel++;
+		if ((down & (KEY_UP | KEY_CPAD_UP)) && g_course_sel > 0) g_course_sel--;
+		if (down & KEY_RIGHT) g_course_sel = g_course_sel + 8 < d->ncourses ? g_course_sel + 8 : d->ncourses - 1;
+		if (down & KEY_LEFT) g_course_sel = g_course_sel - 8 > 0 ? g_course_sel - 8 : 0;
+		if ((down & KEY_A) && d->ncourses > 0) {
+			save_load(save_current());
+			return R(MA_PLAY, g_course_sel);
+		}
+		if (down & KEY_X)
+			menu_open(MN_INSPECT, d);
+		if (down & (KEY_B | KEY_START))
+			menu_open(MN_TITLE, d);
+		break;
+
+	case MN_INSPECT:
+		if ((down & KEY_RIGHT) && g_sel < g_narcs - 1) inspector_load(++g_sel);
+		if ((down & KEY_LEFT) && g_sel > 0) inspector_load(--g_sel);
+		if (g_insp) {
+			g_insp_frame += 1.0f;
+			int fr = layout_anim_frames(g_insp, g_insp_anim);
+			if (fr > 0 && g_insp_frame >= fr)
+				g_insp_frame = 0;
+			if (g_insp_anim >= 0)
+				layout_pose1(g_insp, g_insp_anim, g_insp_frame);
+		}
+		if (down & KEY_B)
+			menu_open(MN_DEBUG, d);
+		break;
+
+	case MN_PAUSE:
+		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_sel < 2) g_sel++;
+		if ((down & (KEY_UP | KEY_CPAD_UP)) && g_sel > 0) g_sel--;
+		if (down & (KEY_START | KEY_B))
+			return R(MA_RESUME, 0);
+		if (down & KEY_A)
+			return R(g_sel == 0 ? MA_RESUME : g_sel == 1 ? MA_RESTART : MA_EXIT, 0);
+		break;
+
+	case MN_CLEAR:
+		// the time bonus counts into the score; A skips the count, then continues
+		if (g_clear_shown < d->time_bonus) {
+			g_clear_shown += 100;
+			if (g_clear_shown > d->time_bonus)
+				g_clear_shown = d->time_bonus;
+			if ((g_t & 3) == 0)
+				audio_sfx(SFX_COIN);
+			if (down & KEY_A)
+				g_clear_shown = d->time_bonus;
+		} else if (g_t > 20 && (down & (KEY_A | KEY_START))) {
+			return R(MA_CONTINUE, 0);
+		}
+		break;
+
+	case MN_GAMEOVER:
+		if ((down & (KEY_DOWN | KEY_UP | KEY_CPAD_DOWN | KEY_CPAD_UP)) && g_t > 30)
+			g_sel ^= 1;
+		if ((down & KEY_A) && g_t > 30)
+			return R(g_sel == 0 ? MA_RETRY : MA_EXIT, 0);
+		break;
+
+	case MN_TIMEUP:
+		if (g_t > 150 || ((down & KEY_A) && g_t > 40))
+			return R(MA_RETRY, 0);
+		break;
+	}
+	return R(MA_NONE, 0);
+}
+
+// ------------------------------------------------------------ drawing: top screen
+
+static float bounce(void) { return sinf(g_t * 0.15f) * 3.0f; }
+
+static void top_title(const MenuData *d)
+{
+	(void)d;
+	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0x18, 0x30, 0x70, 255));
+	if (g_title)
+		layout_draw(g_title, 200, 120, 400, 240);
+	if ((g_t / 30) & 1)
+		txt(0, "PRESS START", 200, 206, 0.8f, col_white(), C2D_AlignCenter);
+}
+
+static void top_file(const MenuData *d)
+{
+	(void)d;
+	sky(TOP_W, TOP_H);
+	txt(0, "Select a file", 200, 8, 0.9f, col_white(), C2D_AlignCenter);
+	for (int i = 0; i < SAVE_FILES; i++) {
+		float y = 44 + i * 62;
+		bool sel = i == g_sel;
+		box(30, y, 340, 52, sel ? COL(0x20, 0x50, 0xA0, 235) : COL(0x18, 0x30, 0x60, 200),
+		    sel ? col_gold() : COL(255, 255, 255, 255));
+		char line[64];
+		snprintf(line, sizeof line, "FILE %d", i + 1);
+		txt(0, line, 48, y + 6, 0.9f, sel ? col_gold() : col_white(), 0);
+		if (save_exists(i)) {
+			int c, st;
+			save_summary(i, &c, &st);
+			snprintf(line, sizeof line, "%d courses cleared", c);
+			txt(0, line, 48, y + 30, 0.55f, col_soft(), 0);
+			snprintf(line, sizeof line, "%d", st);
+			txt(0, line, 346, y + 12, 0.9f, col_white(), C2D_AlignRight);
+			spr_draw(SPR_STAR_COIN, 300, y + 44, false);
+		} else {
+			txt(0, "New file", 48, y + 30, 0.55f, col_soft(), 0);
+		}
+		if (sel)
+			txt(0, ">", 14 + bounce(), y + 10, 1.0f, col_gold(), 0);
+	}
+	if (g_confirm) {
+		box(70, 80, 260, 80, COL(0x20, 0x20, 0x40, 245), COL(255, 255, 255, 255));
+		char line[48];
+		snprintf(line, sizeof line, "Erase file %d?", g_sel + 1);
+		txt(0, line, 200, 92, 0.9f, col_white(), C2D_AlignCenter);
+		txt(0, "A: erase     B: cancel", 200, 128, 0.6f, col_soft(), C2D_AlignCenter);
+	}
+}
+
+static void top_course(const MenuData *d)
+{
+	sky(TOP_W, TOP_H);
+	if (d->ncourses == 0) {
+		txt(0, "No courses found", 200, 110, 0.9f, col_white(), C2D_AlignCenter);
+		return;
+	}
+	int a = world_start(d, g_course_sel), b = world_end(d, g_course_sel);
+	char line[64];
+	snprintf(line, sizeof line, "WORLD %d", world_of(d->courses[g_course_sel]));
+	box(110, 8, 180, 34, COL(0x20, 0x50, 0xA0, 235), col_gold());
+	txt(0, line, 200, 12, 0.9f, col_white(), C2D_AlignCenter);
+	const int rows = 6;
+	int first = g_course_sel - a - rows / 2;
+	if (first > b - a - rows) first = b - a - rows;
+	if (first < 0) first = 0;
+	for (int r = 0; r < rows && a + first + r < b; r++) {
+		int i = a + first + r;
+		float y = 52 + r * 31;
+		bool sel = i == g_course_sel;
+		box(40, y, 320, 27, sel ? COL(0x20, 0x50, 0xA0, 235) : COL(0x18, 0x30, 0x60, 190),
+		    sel ? col_gold() : COL(255, 255, 255, 220));
+		course_label(d->courses[i], line, sizeof line);
+		txt(0, line, 52, y + 3, 0.62f, sel ? col_gold() : col_white(), 0);
+		u8 pg = d->progress ? d->progress[i] : 0;
+		if (pg & 1)
+			txt(0, "CLEAR", 270, y + 4, 0.5f, COL(0x80, 0xFF, 0x80, 255), C2D_AlignRight);
+		for (int k = 0; k < 3; k++)
+			C2D_DrawCircleSolid(290 + k * 22, y + 14, 0, 7,
+			                    (pg & (2 << k)) ? col_gold() : COL(0x30, 0x40, 0x70, 255));
+		if (sel)
+			txt(0, ">", 24 + bounce(), y + 1, 0.8f, col_gold(), 0);
+	}
+}
+
+static void top_debug(const MenuData *d)
+{
+	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0x18, 0x30, 0x70, 255));
+	txt(0, "DEBUG: all courses", 200, 14, 0.9f, col_gold(), C2D_AlignCenter);
+	txt(0, "A: play   X: layout inspector   B: back", 200, 52, 0.5f, col_white(), C2D_AlignCenter);
+	for (int k = -3; k <= 3; k++) {
+		int i = g_course_sel + k;
+		if (i < 0 || i >= d->ncourses)
+			continue;
+		char line[64];
+		course_label(d->courses[i], line, sizeof line);
+		float s = k == 0 ? 0.9f : 0.6f;
+		u32 c = k == 0 ? col_white() : col_soft();
+		txt(0, line, 200, 136 + k * 22 - (k == 0 ? 6 : 0), s, c, C2D_AlignCenter);
+	}
+}
+
+static void top_inspect(const MenuData *d)
+{
+	(void)d;
+	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0x30, 0x30, 0x38, 255));
+	if (g_insp)
+		layout_draw(g_insp, 200, 120, 400, 240);
+}
+
+static void dim(float a)
+{
+	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0, 0, 0, (u8)(a * 255)));
+}
+
+static void top_pause(const MenuData *d)
+{
+	dim(0.55f);
+	box(110, 40, 180, 160, COL(0x18, 0x30, 0x60, 240), COL(255, 255, 255, 255));
+	txt(0, "PAUSE", 200, 48, 1.0f, col_gold(), C2D_AlignCenter);
+	char line[48];
+	if (d->course) {
+		course_label(d->course, line, sizeof line);
+		txt(0, line, 200, 80, 0.5f, col_soft(), C2D_AlignCenter);
+	}
+	static const char *const items[3] = { "Continue", "Restart course", "Exit course" };
+	for (int i = 0; i < 3; i++) {
+		bool sel = i == g_sel;
+		if (sel)
+			C2D_DrawRectSolid(122, 108 + i * 28, 0, 156, 24, COL(0x20, 0x50, 0xA0, 255));
+		txt(0, items[i], 200, 110 + i * 28, 0.7f, sel ? col_gold() : col_white(), C2D_AlignCenter);
+	}
+}
+
+static void top_clear(const MenuData *d)
+{
+	dim(0.45f);
+	float pop = g_t < 12 ? g_t / 12.0f : 1.0f;
+	float h = 150 * pop;
+	box(60, 120 - h / 2, 280, h, COL(0x18, 0x30, 0x60, 240), col_gold());
+	if (pop < 1.0f)
+		return;
+	char line[64];
+	txt(0, "COURSE CLEAR!", 200, 56, 1.1f, col_gold(), C2D_AlignCenter);
+	snprintf(line, sizeof line, "Time bonus   %05d", g_clear_shown);
+	txt(0, line, 200, 100, 0.65f, col_white(), C2D_AlignCenter);
+	snprintf(line, sizeof line, "Score   %07d", d->score - d->time_bonus + g_clear_shown);
+	txt(0, line, 200, 124, 0.75f, col_white(), C2D_AlignCenter);
+	stars_row(200, 160, d->stars, 36);
+	if (g_clear_shown >= d->time_bonus && (g_t / 20) & 1)
+		txt(0, "Press A", 200, 186, 0.5f, col_soft(), C2D_AlignCenter);
+}
+
+static void top_gameover(const MenuData *d)
+{
+	(void)d;
+	float a = g_t < 40 ? g_t / 40.0f * 0.8f : 0.8f;
+	dim(a);
+	txt(0, "GAME OVER", 200, 56 + (g_t < 40 ? (40 - g_t) * 0.6f : 0), 1.4f, COL(255, 80, 60, 255), C2D_AlignCenter);
+	if (g_t > 30) {
+		txt(0, "Continue", 200, 126, 0.8f, g_sel == 0 ? col_gold() : col_white(), C2D_AlignCenter);
+		txt(0, "Quit course", 200, 156, 0.8f, g_sel == 1 ? col_gold() : col_white(), C2D_AlignCenter);
+		txt(0, ">", 200 - 70 + bounce(), 126 + g_sel * 30, 0.8f, col_gold(), 0);
+	}
+}
+
+static void top_timeup(const MenuData *d)
+{
+	(void)d;
+	dim(g_t < 20 ? g_t / 20.0f * 0.6f : 0.6f);
+	txt(0, "TIME UP!", 200, 92, 1.4f, col_gold(), C2D_AlignCenter);
+}
+
+// ------------------------------------------------------------ drawing: bottom screen
+
+static void bottom_summary(const MenuData *d, const char *title)
+{
+	char line[64];
+	box(20, 12, 280, 34, COL(0x18, 0x30, 0x60, 235), col_gold());
+	txt(1, title, 160, 18, 0.8f, col_white(), C2D_AlignCenter);
+	spr_draw(SPR_P_SMALL_WAIT, 60, 112, false);
+	snprintf(line, sizeof line, "x %d", d->lives);
+	txt(1, line, 84, 80, 0.9f, col_white(), 0);
+	spr_draw(SPR_COIN, 200, 108, false);
+	snprintf(line, sizeof line, "x %02d", d->coins);
+	txt(1, line, 220, 80, 0.9f, col_white(), 0);
+	snprintf(line, sizeof line, "Score %07d     Time %03d", d->score, d->time_left);
+	txt(1, line, 160, 130, 0.6f, col_soft(), C2D_AlignCenter);
+	stars_row(160, 170, d->stars, 56);
+}
+
+static void bottom(const MenuData *d)
+{
+	char line[96];
+	C2D_DrawRectSolid(0, 0, 0, BOT_W, 240, COL(0x14, 0x24, 0x50, 255));
+	switch (g_id) {
+	case MN_TITLE:
+		txt(1, "NSMBW-3DS", 160, 90, 1.0f, col_gold(), C2D_AlignCenter);
+		txt(1, "START: begin", 160, 140, 0.6f, col_white(), C2D_AlignCenter);
+		txt(1, "SELECT+START: debug menu", 160, 164, 0.45f, col_soft(), C2D_AlignCenter);
+		if (g_title_msg[0] && !g_title)
+			txt(1, g_title_msg, 160, 200, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
+		break;
+	case MN_FILE:
+		txt(1, "Files", 160, 20, 0.9f, col_gold(), C2D_AlignCenter);
+		txt(1, "up / down: choose", 160, 110, 0.5f, col_white(), C2D_AlignCenter);
+		txt(1, "A: open     B: back", 160, 132, 0.5f, col_white(), C2D_AlignCenter);
+		txt(1, "X: erase", 160, 154, 0.5f, col_soft(), C2D_AlignCenter);
+		break;
+	case MN_COURSE: {
+		if (!d->ncourses)
+			break;
+		int c = 0, st = 0;
+		for (int i = 0; i < d->ncourses; i++) {
+			c += d->progress[i] & 1;
+			st += ((d->progress[i] >> 1) & 1) + ((d->progress[i] >> 2) & 1) + ((d->progress[i] >> 3) & 1);
+		}
+		snprintf(line, sizeof line, "File %d    cleared %d / %d", save_current() + 1, c, d->ncourses);
+		txt(1, line, 160, 10, 0.55f, col_soft(), C2D_AlignCenter);
+		snprintf(line, sizeof line, "Star coins %d", st);
+		txt(1, line, 160, 30, 0.55f, col_soft(), C2D_AlignCenter);
+		course_label(d->courses[g_course_sel], line, sizeof line);
+		txt(1, line, 160, 64, 0.8f, col_gold(), C2D_AlignCenter);
+		stars_row(160, 120, d->progress[g_course_sel] >> 1, 60);
+		txt(1, "up/down: course   L/R: world", 160, 180, 0.45f, col_soft(), C2D_AlignCenter);
+		txt(1, "A: play    B: back", 160, 198, 0.45f, col_soft(), C2D_AlignCenter);
+		txt(1, "in game: A jump, B run / fire, DOWN pipes", 160, 218, 0.4f, col_soft(), C2D_AlignCenter);
+		break;
+	}
+	case MN_DEBUG:
+		txt(1, "Debug course list", 160, 90, 0.8f, col_gold(), C2D_AlignCenter);
+		txt(1, "up/down: course   left/right: jump 8", 160, 130, 0.45f, col_soft(), C2D_AlignCenter);
+		txt(1, "A: play   X: layouts   B: back", 160, 150, 0.45f, col_soft(), C2D_AlignCenter);
+		break;
+	case MN_INSPECT: {
+		snprintf(line, sizeof line, "%d / %d", g_sel + 1, g_narcs);
+		txt(1, "Layout inspector", 160, 8, 0.7f, col_gold(), C2D_AlignCenter);
+		txt(1, line, 160, 34, 0.5f, col_white(), C2D_AlignCenter);
+		if (g_narcs) {
+			const char *nm = strstr(g_arcs[g_sel], "ayout");
+			txt(1, nm ? nm : g_arcs[g_sel], 160, 56, 0.4f, col_soft(), C2D_AlignCenter);
+		} else {
+			txt(1, "no .arc files under sdmc:/nsmbw/files", 160, 56, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
+		}
+		txt(1, g_insp_info, 160, 80, 0.4f, col_white(), C2D_AlignCenter);
+		if (g_insp && g_insp_anim >= 0) {
+			snprintf(line, sizeof line, "anim %s  %d/%d", layout_anim_name(g_insp, g_insp_anim),
+			         (int)g_insp_frame, layout_anim_frames(g_insp, g_insp_anim));
+			txt(1, line, 160, 100, 0.4f, col_soft(), C2D_AlignCenter);
+		}
+		txt(1, "left/right: layout    B: back", 160, 214, 0.45f, col_soft(), C2D_AlignCenter);
+		break;
+	}
+	case MN_PAUSE:
+		bottom_summary(d, "Paused");
+		break;
+	case MN_CLEAR:
+		bottom_summary(d, "Course clear");
+		break;
+	case MN_GAMEOVER:
+		bottom_summary(d, "Game over");
+		break;
+	case MN_TIMEUP:
+		bottom_summary(d, "Time up");
+		break;
+	}
+}
+
+static bool overlay(MenuId id)
+{
+	return id == MN_PAUSE || id == MN_CLEAR || id == MN_GAMEOVER || id == MN_TIMEUP;
+}
+
+bool menu_is_overlay(void) { return overlay(g_id); }
+
+void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
+{
+	C2D_TextBufClear(g_tb[0]);
+	C2D_TextBufClear(g_tb[1]);
+	if (!overlay(g_id))
+		C2D_TargetClear(top, COL(0x18, 0x30, 0x70, 255));
+	C2D_SceneBegin(top);
+	switch (g_id) {
+	case MN_TITLE:   top_title(d); break;
+	case MN_FILE:    top_file(d); break;
+	case MN_COURSE:  top_course(d); break;
+	case MN_DEBUG:   top_debug(d); break;
+	case MN_INSPECT: top_inspect(d); break;
+	case MN_PAUSE:   top_pause(d); break;
+	case MN_CLEAR:   top_clear(d); break;
+	case MN_GAMEOVER: top_gameover(d); break;
+	case MN_TIMEUP:  top_timeup(d); break;
+	}
+	C2D_TargetClear(bot, COL(0x14, 0x24, 0x50, 255));
+	C2D_SceneBegin(bot);
+	bottom(d);
+}

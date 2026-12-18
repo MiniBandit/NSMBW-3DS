@@ -1,0 +1,115 @@
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "save.h"
+
+#define SAVE_DIR "sdmc:/3ds/nsmbw-3ds"
+
+static const char (*g_names)[8];
+static int g_n;
+static u8 g_progress[SAVE_MAX_COURSES];
+static int g_file;
+
+void save_set_courses(const char (*names)[8], int n)
+{
+	g_names = names;
+	g_n = n;
+}
+
+static void path_of(int file, char *out, size_t n)
+{
+	snprintf(out, n, SAVE_DIR "/save%d.dat", file + 1);
+}
+
+static int index_of(const char *name)
+{
+	for (int i = 0; i < g_n; i++)
+		if (strncmp(g_names[i], name, 5) == 0)
+			return i;
+	return -1;
+}
+
+// Reads one slot into prog (indexed like the course list).
+static bool read_slot(int file, u8 *prog)
+{
+	char path[96];
+	path_of(file, path, sizeof path);
+	FILE *f = fopen(path, "rb");
+	if (!f && file == 0)   // the single save of earlier builds is slot 1
+		f = fopen(SAVE_DIR "/save.dat", "rb");
+	if (!f)
+		return false;
+	char name[8];
+	u8 v;
+	while (fread(name, 1, 6, f) == 6 && fread(&v, 1, 1, f) == 1) {
+		name[5] = 0;
+		int i = index_of(name);
+		if (i >= 0)
+			prog[i] = v;
+	}
+	fclose(f);
+	return true;
+}
+
+void save_load(int file)
+{
+	g_file = file < 0 ? 0 : file >= SAVE_FILES ? SAVE_FILES - 1 : file;
+	memset(g_progress, 0, sizeof g_progress);
+	read_slot(g_file, g_progress);
+}
+
+void save_store(void)
+{
+	mkdir("sdmc:/3ds", 0777);
+	mkdir(SAVE_DIR, 0777);
+	char path[96];
+	path_of(g_file, path, sizeof path);
+	FILE *f = fopen(path, "wb");
+	if (!f)
+		return;
+	for (int i = 0; i < g_n; i++) {
+		if (!g_progress[i])
+			continue;
+		char name[6] = { 0 };
+		memcpy(name, g_names[i], 5);
+		fwrite(name, 1, 6, f);
+		fwrite(&g_progress[i], 1, 1, f);
+	}
+	fclose(f);
+}
+
+int save_current(void) { return g_file; }
+u8 *save_progress(void) { return g_progress; }
+
+bool save_exists(int file)
+{
+	char path[96];
+	path_of(file, path, sizeof path);
+	struct stat st;
+	if (stat(path, &st) == 0)
+		return st.st_size > 0;
+	return file == 0 && stat(SAVE_DIR "/save.dat", &st) == 0 && st.st_size > 0;
+}
+
+void save_summary(int file, int *cleared, int *star_coins)
+{
+	static u8 tmp[SAVE_MAX_COURSES];
+	memset(tmp, 0, sizeof tmp);
+	read_slot(file, tmp);
+	*cleared = *star_coins = 0;
+	for (int i = 0; i < g_n; i++) {
+		*cleared += tmp[i] & 1;
+		*star_coins += ((tmp[i] >> 1) & 1) + ((tmp[i] >> 2) & 1) + ((tmp[i] >> 3) & 1);
+	}
+}
+
+void save_erase(int file)
+{
+	char path[96];
+	path_of(file, path, sizeof path);
+	remove(path);
+	if (file == 0)
+		remove(SAVE_DIR "/save.dat");
+	if (file == g_file)
+		memset(g_progress, 0, sizeof g_progress);
+}
