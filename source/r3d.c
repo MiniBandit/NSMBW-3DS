@@ -455,6 +455,11 @@ static void draw_parts_mvp(R3DModel *r, const C3D_Mtx *mvp, const float tint[4],
 		// "mtKage..." are the map's blob shadows: no texture, so a dark see-through
 		// tint instead of the white an untextured material would draw
 		bool shadow = ti < 0 && !strncmp(mt->name, "mtKage", 6);
+		// the material's own colour (the sky plane is blue; most others are white)
+		bool coloured = !shadow && (mt->color[0] & mt->color[1] & mt->color[2] & mt->color[3]) != 255;
+		if (coloured)
+			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0] * mt->color[0] / 255.0f, tint[1] * mt->color[1] / 255.0f,
+			              tint[2] * mt->color[2] / 255.0f, tint[3] * mt->color[3] / 255.0f);
 		if (shadow)
 			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, 0.0f, 0.0f, 0.0f, 0.3f * tint[3]);
 		C3D_TexBind(0, tex);
@@ -469,7 +474,7 @@ static void draw_parts_mvp(R3DModel *r, const C3D_Mtx *mvp, const float tint[4],
 		if (shadow)
 			C3D_DepthTest(true, g_depthfn, GPU_WRITE_COLOR);
 		C3D_DrawArrays(GPU_TRIANGLES, pt->first, pt->count);
-		if (shadow)
+		if (shadow || coloured)
 			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0], tint[1], tint[2], tint[3]);
 	}
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);

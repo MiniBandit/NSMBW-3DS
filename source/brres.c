@@ -393,6 +393,9 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 			mt->wrap_t = (int)u32(b, t + 0x1C);
 		}
 		size_t lim = u32(b, mo);
+		mt->color[0] = mt->color[1] = mt->color[2] = mt->color[3] = 255;
+		if (lim >= 0x3F8 && mo + 0x3F8 <= b->n)
+			memcpy(mt->color, b->d + mo + 0x3F4, 4);
 		if (lim > 0x2000) lim = 0x2000;
 		for (size_t k = 0; k + 5 <= lim && mo + k + 5 <= b->n; k++) {
 			if (b->d[mo + k] == 0x61 && b->d[mo + k + 1] == 0xF3) {

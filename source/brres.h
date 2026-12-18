@@ -17,6 +17,7 @@ typedef struct {
 	int wrap_s, wrap_t;       // GX: 0 clamp, 1 repeat, 2 mirror
 	bool has_alpha_cmp;
 	int acomp0, aref0, acomp1, aref1, aop;   // GX alpha compare
+	uint8_t color[4];         // the material's own colour (RGBA, white for most; the sky plane is blue)
 } BrMaterial;
 
 // One draw: a run of triangles (3 vertices each) sharing a material.
