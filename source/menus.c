@@ -60,15 +60,6 @@ static void txt(int bufi, const char *s, float x, float y, float sc, u32 col, u3
 	C2D_DrawText(&t, C2D_WithColor | flags, x, y, 0, sc, sc, col);
 }
 
-// A window-style box: dark body, light border, soft top highlight.
-static void box(float x, float y, float w, float h, u32 body, u32 edge)
-{
-	C2D_DrawRectSolid(x - 2, y - 2, 0, w + 4, h + 4, edge);
-	C2D_DrawRectSolid(x, y, 0, w, h, body);
-	C2D_DrawRectangle(x, y, 0, w, h * 0.45f, COL(255, 255, 255, 46), COL(255, 255, 255, 46),
-	                  COL(255, 255, 255, 0), COL(255, 255, 255, 0));
-}
-
 static void sky(float w, float h)
 {
 	C2D_DrawRectangle(0, 0, 0, w, h, COL(0x58, 0xA8, 0xF0, 255), COL(0x58, 0xA8, 0xF0, 255),
@@ -80,17 +71,6 @@ static void sky(float w, float h)
 		C2D_DrawCircleSolid(x, y, 0, 18, COL(255, 255, 255, 200));
 		C2D_DrawCircleSolid(x + 20, y + 4, 0, 14, COL(255, 255, 255, 200));
 		C2D_DrawCircleSolid(x - 20, y + 5, 0, 12, COL(255, 255, 255, 200));
-	}
-}
-
-static void stars_row(float cx, float y, int bits, float gap)
-{
-	for (int k = 0; k < 3; k++) {
-		float x = cx + (k - 1) * gap;
-		if (bits & (1 << k))
-			spr_draw(SPR_STAR_COIN, x, y + 16, false);
-		else
-			C2D_DrawCircleSolid(x, y, 0, 9, COL(0x30, 0x40, 0x70, 255));
 	}
 }
 
@@ -291,104 +271,9 @@ static int world_end(const MenuData *d, int i)   // one past the last course of 
 }
 
 
-// ------------------------------------------------------------ touch buttons
-
-#define B(x, y, w, h, l, k, s) { x, y, w, h, l, k, s }
-static const UiBtn BT_TITLE[] = {
-	B(60, 96, 200, 44, "Start", KEY_A, -1),
-	B(100, 156, 120, 30, "Debug list", KEY_X, 99),
-};
-// The file screen has no drawn buttons of its own: these are touch areas over the
-// game's layout, which is drawn on both screens (a 4:3 picture on the 320x240 bottom).
-static const UiBtn BT_FILE[] = {
-	B(10, 44, 100, 90, "", KEY_A, 0), B(110, 44, 100, 90, "", KEY_A, 1),
-	B(210, 44, 100, 90, "", KEY_A, 2),
-	B(6, 138, 112, 32, "", KEY_X, -1), B(226, 198, 94, 38, "", KEY_B, -1),
-};
-static const UiBtn BT_ERASE[] = {
-	B(24, 150, 120, 50, "", KEY_A, -1), B(176, 150, 120, 50, "", KEY_B, -1),
-};
-static const UiBtn BT_COURSE[] = {
-	B(66, 100, 44, 36, "^", KEY_UP, -1), B(18, 140, 44, 36, "<", KEY_LEFT, -1),
-	B(114, 140, 44, 36, ">", KEY_RIGHT, -1), B(66, 180, 44, 36, "v", KEY_DOWN, -1),
-	B(180, 100, 124, 44, "Play", KEY_A, -1), B(180, 152, 124, 34, "Back", KEY_B, -1),
-	B(180, 194, 60, 30, "< World", KEY_L, -1), B(244, 194, 60, 30, "World >", KEY_R, -1),
-};
-static const UiBtn BT_DEBUG[] = {
-	B(20, 70, 60, 44, "Up", KEY_UP, -1), B(20, 124, 60, 44, "Down", KEY_DOWN, -1),
-	B(100, 70, 200, 44, "Play", KEY_A, -1), B(100, 124, 200, 44, "Layouts", KEY_X, -1),
-	B(100, 178, 200, 40, "Back", KEY_B, -1),
-};
-static const UiBtn BT_INSPECT[] = {
-	B(20, 150, 90, 40, "Prev", KEY_LEFT, -1), B(210, 150, 90, 40, "Next", KEY_RIGHT, -1),
-	B(115, 196, 90, 36, "Back", KEY_B, -1),
-};
-static const UiBtn BT_PAUSE[] = {
-	B(50, 110, 220, 44, "Continue", KEY_A, 0), B(50, 168, 220, 44, "Exit course", KEY_A, 1),
-};
-static const UiBtn BT_CLEAR[] = { B(80, 196, 160, 36, "Continue", KEY_A, -1) };
-static const UiBtn BT_OVER[] = {
-	B(50, 120, 220, 40, "Continue", KEY_A, 0), B(50, 172, 220, 40, "Quit to map", KEY_A, 1),
-};
-static const UiBtn BT_TIMEUP[] = { B(80, 196, 160, 36, "Continue", KEY_A, -1) };
-#undef B
-
-static int cur_btns(const UiBtn **out)
-{
-#define T(a) do { *out = a; return (int)(sizeof a / sizeof *a); } while (0)
-	switch (g_id) {
-	case MN_TITLE:   T(BT_TITLE);
-	case MN_FILE:    if (g_confirm) T(BT_ERASE); T(BT_FILE);
-	case MN_COURSE:  T(BT_COURSE);
-	case MN_DEBUG:   T(BT_DEBUG);
-	case MN_INSPECT: T(BT_INSPECT);
-	case MN_PAUSE:   T(BT_PAUSE);
-	case MN_CLEAR:   T(BT_CLEAR);
-	case MN_GAMEOVER: T(BT_OVER);
-	case MN_TIMEUP:  T(BT_TIMEUP);
-	case MN_NONE:    break;
-	}
-#undef T
-	*out = NULL;
-	return 0;
-}
-
-// A tap on the bottom screen acts as the key of the button under it.
-static u32 touch_keys(const MenuData *d)
-{
-	touchPosition t;
-	hidTouchRead(&t);
-	const UiBtn *b;
-	int n = cur_btns(&b);
-	int i = ui_hit(b, n, t.px, t.py);
-	if (i < 0)
-		return 0;
-	if (b[i].sel == 99) {   // title: the debug list (SELECT+START on buttons)
-		menu_open(MN_DEBUG, d);
-		return 0;
-	}
-	if (b[i].sel >= 0)
-		g_sel = b[i].sel;
-	if (g_id == MN_FILE && !g_confirm && b[i].sel >= 0 && b[i].sel < SAVE_FILES)
-		g_sel = b[i].sel;
-	return b[i].key;
-}
-
-static void draw_btns(void)
-{
-	const UiBtn *b;
-	int n = cur_btns(&b);
-	for (int i = 0; i < n; i++) {
-		bool hot = b[i].sel >= 0 && b[i].sel == g_sel && g_id != MN_TITLE;
-		ui2_button(g_tb[1], &b[i], hot);
-	}
-}
-
 MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 {
 	g_t++;
-	if (down & KEY_TOUCH)
-		down |= touch_keys(d);
 	(void)held;
 	switch (g_id) {
 	case MN_TITLE:
@@ -938,116 +823,6 @@ static void top_timeup(const MenuData *d)
 	draw_banner(EB_TIMEUP, "inTimeUp", "weitTimeUp");
 }
 
-// ------------------------------------------------------------ drawing: bottom screen
-
-// Bottom-screen text in the game's own font (the file-select layout's text font) with a
-// soft shadow. `sc` is the old scale the call sites use: about 30 px of glyph height at 1.0.
-static void gtxt(const char *s, float x, float y, float sc, u32 col, u32 flags)
-{
-	if (!fs_load() || !g_fsb) {
-		txt(1, s, x, y, sc, col, flags);
-		return;
-	}
-	int align = (flags & C2D_AlignCenter) ? 1 : (flags & C2D_AlignRight) ? 2 : 0;
-	float size = sc * 30.0f;
-	unsigned c = (unsigned)col;
-	layout_text(g_fsb, "T_title_00", s, x + 1.5f, y + size * 0.55f + 1.5f, size, (unsigned)col_shadow(), align);
-	layout_text(g_fsb, "T_title_00", s, x, y + size * 0.55f, size, c, align);
-}
-
-static void bottom_summary(const MenuData *d, const char *title, bool stars)
-{
-	char line[64];
-	box(20, 8, 280, 30, COL(0x18, 0x30, 0x60, 235), col_gold());
-	gtxt(title, 160, 12, 0.8f, col_white(), C2D_AlignCenter);
-	spr_draw(SPR_P_SMALL_WAIT, 50, 74, false);
-	snprintf(line, sizeof line, "x %d", d->lives);
-	gtxt(line, 72, 46, 0.8f, col_white(), 0);
-	spr_draw(SPR_COIN, 190, 70, false);
-	snprintf(line, sizeof line, "x %02d", d->coins);
-	gtxt(line, 208, 46, 0.8f, col_white(), 0);
-	snprintf(line, sizeof line, "Score %07d     Time %03d", d->score, d->time_left);
-	gtxt(line, 160, 80, 0.55f, col_soft(), C2D_AlignCenter);
-	if (stars)
-		stars_row(160, 112, d->stars, 56);
-}
-
-static void bottom(const MenuData *d)
-{
-	char line[96];
-	if (fs_load())
-		seq_background(160, 120, BOT_W, 240);
-	else
-		C2D_DrawRectSolid(0, 0, 0, BOT_W, 240, COL(0x14, 0x24, 0x50, 255));
-	switch (g_id) {
-	case MN_TITLE:
-		gtxt("NSMBW-3DS", 160, 40, 1.0f, col_gold(), C2D_AlignCenter);
-		if (g_title_msg[0] && !g_title)
-			gtxt(g_title_msg, 160, 204, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
-		break;
-	case MN_FILE:
-		file_screen(160, 120);
-		return;
-	case MN_COURSE: {
-		if (!d->ncourses)
-			break;
-		int c = 0, st = 0;
-		for (int i = 0; i < d->ncourses; i++) {
-			c += d->progress[i] & 1;
-			st += ((d->progress[i] >> 1) & 1) + ((d->progress[i] >> 2) & 1) + ((d->progress[i] >> 3) & 1);
-		}
-		snprintf(line, sizeof line, "File %d    cleared %d / %d", save_current() + 1, c, d->ncourses);
-		gtxt(line, 160, 10, 0.55f, col_soft(), C2D_AlignCenter);
-		snprintf(line, sizeof line, "Star coins %d", st);
-		gtxt(line, 160, 30, 0.55f, col_soft(), C2D_AlignCenter);
-		course_label(d->courses[g_course_sel], line, sizeof line);
-		gtxt(line, 160, 56, 0.8f, col_gold(), C2D_AlignCenter);
-		stars_row(160, 104, d->progress[g_course_sel] >> 1, 36);
-		break;
-	}
-	case MN_DEBUG:
-		gtxt("Debug course list", 160, 16, 0.8f, col_gold(), C2D_AlignCenter);
-		if (d->ncourses) {
-			course_label(d->courses[g_course_sel], line, sizeof line);
-			gtxt(line, 160, 44, 0.6f, col_white(), C2D_AlignCenter);
-		}
-		break;
-	case MN_INSPECT: {
-		snprintf(line, sizeof line, "%d / %d", g_sel + 1, g_narcs);
-		gtxt("Layout inspector", 160, 8, 0.7f, col_gold(), C2D_AlignCenter);
-		gtxt(line, 160, 34, 0.5f, col_white(), C2D_AlignCenter);
-		if (g_narcs) {
-			const char *nm = strstr(g_arcs[g_sel], "ayout");
-			gtxt(nm ? nm : g_arcs[g_sel], 160, 56, 0.4f, col_soft(), C2D_AlignCenter);
-		} else {
-			gtxt("no .arc files under sdmc:/nsmbw/files", 160, 56, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
-		}
-		gtxt(g_insp_info, 160, 80, 0.4f, col_white(), C2D_AlignCenter);
-		if (g_insp && g_insp_anim >= 0) {
-			snprintf(line, sizeof line, "anim %s  %d/%d", layout_anim_name(g_insp, g_insp_anim),
-			         (int)g_insp_frame, layout_anim_frames(g_insp, g_insp_anim));
-			gtxt(line, 160, 100, 0.4f, col_soft(), C2D_AlignCenter);
-		}
-		break;
-	}
-	case MN_PAUSE:
-		bottom_summary(d, "Paused", false);
-		break;
-	case MN_CLEAR:
-		bottom_summary(d, "Course clear", true);
-		break;
-	case MN_GAMEOVER:
-		bottom_summary(d, "Game over", false);
-		break;
-	case MN_TIMEUP:
-		bottom_summary(d, "Time up", false);
-		break;
-	case MN_NONE:
-		break;
-	}
-	draw_btns();
-}
-
 static bool overlay(MenuId id)
 {
 	return id == MN_PAUSE || id == MN_CLEAR || id == MN_GAMEOVER || id == MN_TIMEUP;
@@ -1074,7 +849,5 @@ void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
 	case MN_TIMEUP:  top_timeup(d); break;
 	case MN_NONE:    break;
 	}
-	C2D_TargetClear(bot, COL(0x14, 0x24, 0x50, 255));
-	C2D_SceneBegin(bot);
-	bottom(d);
+	C2D_TargetClear(bot, COL(0, 0, 0, 255));   // nothing is drawn on the bottom screen
 }

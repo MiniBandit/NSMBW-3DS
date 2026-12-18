@@ -246,7 +246,6 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 		G.spr.goal_y = g >= 0 ? g : (float)(G.lv.h * LV_TILE);
 	}
 	snap_camera();
-	ui2_set_level(&G.cm);
 	G.fade_in = FADE_FRAMES;
 	const LvZone *z = level_zone_at(&G.lv, G.pl.x, G.pl.y);
 	if (!z && G.lv.nzone)
@@ -759,23 +758,12 @@ static void build_course_list(void)
 
 // ------------------------------------------------------------ bottom screen
 
-// The bottom screen during play: the two-screen UI panel with a minimap and
-// touch buttons (ui2.c).
+// The bottom screen is left black: the game has one screen, so everything (lives,
+// coins, score, time) is on the top screen.
 static void draw_bottom_play(C3D_RenderTarget *bot, C2D_TextBuf buf)
 {
-	char label[48];
-	C2D_TargetClear(bot, C2D_Color32(0x14, 0x24, 0x50, 0xFF));
-	C2D_SceneBegin(bot);
-	C2D_TextBufClear(buf);
-	course_label(G.course, label, sizeof label);
-	Ui2Play d = {
-		.course_label = label, .lives = G.lives, .coins = G.coins, .score = G.score,
-		.stars = G.stars, .time_left = G.time_left, .big = G.pl.big, .fire = G.pl.fire,
-		.px = G.pl.x, .py = G.pl.y, .cam_x = G.camX, .view_w = SCREEN_W,
-		.goal_x = G.spr.goal_x, .level_w = (float)(G.lv.w * LV_TILE),
-		.level_h = (float)(G.lv.h * LV_TILE), .note = g_msg,
-	};
-	ui2_draw_play(buf, &d, act3d_ok());
+	(void)buf;
+	C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 0xFF));
 }
 
 int main(void)
@@ -886,11 +874,6 @@ int main(void)
 			}
 		}
 
-		if (down & KEY_TOUCH) {   // bottom-screen buttons
-			touchPosition tp;
-			hidTouchRead(&tp);
-			down |= ui2_play_tap(tp.px, tp.py);
-		}
 		if (down & KEY_START) {
 			menu_open(MN_PAUSE, &md);
 			continue;
