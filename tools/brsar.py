@@ -217,8 +217,12 @@ def _rwar_wave(d, aoff, wave_index):
                 nsamples=loop_end - (loop_end + 15) // 16 * 2)
 
 
-def bank_wave(b, bank_id, prg, key):
-    """Instrument prg of bank bank_id, key -> (wave dict, original key)."""
+def bank_region(b, bank_id, prg, key):
+    """Instrument prg of bank bank_id for a key -> dict(wave, orig_key,
+    attack, decay, sustain, release, volume, pan, pitch) or None.
+    Instrument parameter layout: u32 wave, u8 attack decay sustain release
+    hold, u8 location, u8 noteoff, u8 alt, u8 original key, u8 volume, u8 pan,
+    u8 surround, f32 pitch."""
     d = b.d
     fid = b.bank_file[bank_id]
     roff, rsize, aoff, asize = b.items[fid]
@@ -252,10 +256,29 @@ def bank_wave(b, bank_id, prg, key):
     ip = resolve(ref)
     if ip is None:
         return None
-    wave_index = s32(d, ip)
-    orig_key = d[ip + 0x0C]
-    w = _rwar_wave(d, aoff, wave_index)
-    return w, orig_key
+    w = _rwar_wave(d, aoff, s32(d, ip))
+    if w is None:
+        return None
+    return dict(wave=w, orig_key=d[ip + 0x0C], attack=d[ip + 4], decay=d[ip + 5],
+                sustain=d[ip + 6], release=d[ip + 7], volume=d[ip + 0x0D],
+                pan=d[ip + 0x0E], pitch=struct.unpack_from(">f", d, ip + 0x10)[0])
+
+
+def bank_wave(b, bank_id, prg, key):
+    """Instrument prg of bank bank_id, key -> (wave dict, original key)."""
+    r = bank_region(b, bank_id, prg, key)
+    return (r["wave"], r["orig_key"]) if r else None
+
+
+def seq_info(b, name):
+    """-> (bank id, sequence bytes, base offset, start offset) of a sequenced sound."""
+    d = b.d
+    fid, stype, data_off = b.sounds[name]
+    roff = b.items[fid][0]
+    assert d[roff:roff + 4] == b"RSEQ", d[roff:roff + 4]
+    data = roff + u32(d, roff + 0x10)
+    base = data + u32(d, data + 8)
+    return b.seq_bank[name], d, base, base + data_off
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ static bool load_track(int id)
 #define SFX_CHANNELS 6
 
 static const char *const sfx_files[SFX_COUNT] = {
-	"coin", "grow", "break", "fire", "pipe", "oneup", "pow", "pound",
+	"coin", "grow", "break", "fire", "pipe", "oneup", "pow", "pound", "jump", "stomp",
 };
 static s16 *g_sfx[SFX_COUNT];
 static u32 g_sfx_len[SFX_COUNT];

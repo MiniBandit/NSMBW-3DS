@@ -11,7 +11,7 @@ bool audio_ok(void);
 
 // Sound effects (romfs:/sfx, tools/mksfx.py)
 enum { SFX_COIN, SFX_GROW, SFX_BREAK, SFX_FIRE, SFX_PIPE, SFX_ONEUP, SFX_POW, SFX_POUND,
-       SFX_COUNT };
+       SFX_JUMP, SFX_STOMP, SFX_COUNT };
 void audio_sfx(int id);
 
 // jingles packed with the music (tools/mkmusic.py MUSIC_IDS)

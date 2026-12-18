@@ -51,6 +51,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down);
 #define PLAYER_EV_COIN   1   // collected a coin tile (cell already cleared)
 #define PLAYER_EV_BUMP   2   // hit a ? block or brick from below (see bumped_tx/ty)
 #define PLAYER_EV_FELL   4   // fell out of the level
+#define PLAYER_EV_JUMP  512  // left the ground with a jump (sound)
 // 8 and 16 are used by enemies.h
 
 // Hitbox (pixels): half width and height above the feet point.

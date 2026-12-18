@@ -35,3 +35,7 @@ PY
 # World map graph: layout order, unlocking and walking
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/worldmap_test" tests/worldmap_test.c source/worldmap.c -lm
 "$OUT/worldmap_test"
+
+
+# Sound sequencer: commands, timing, tracks and rendering on a synthetic instrument
+python3 tests/rseq_test.py

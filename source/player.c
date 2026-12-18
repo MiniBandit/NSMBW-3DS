@@ -177,12 +177,14 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		p->facing_left = p->wall_dir > 0;
 		p->jump_held = true;
 		p->wall_dir = 0;
+		ev |= PLAYER_EV_JUMP;
 	}
 	// --- jump ---
 	else if ((down & (KEY_A | KEY_X)) && p->on_ground) {
 		p->vy = -(JUMP_VY + fabsf(p->vx) * JUMP_RUN_BONUS);
 		p->on_ground = false;
 		p->jump_held = true;
+		ev |= PLAYER_EV_JUMP;
 	}
 	if (!(held & (KEY_A | KEY_X)))
 		p->jump_held = false;

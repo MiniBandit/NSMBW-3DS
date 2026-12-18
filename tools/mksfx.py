@@ -20,6 +20,7 @@ import sys
 
 import brsar
 import brstm
+import rseq
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRSAR = "extracted/files/Sound/wii_mj2d_sound.brsar"
@@ -36,15 +37,85 @@ SFX = [
     ("pound", "SE_PLY_HIP_ATTACK"),
 ]
 
+# Effects played by the sequencer (tools/rseq.py): file name -> sound names to
+# try, first one the archive has (the archive's names are not documented here;
+# `--find JUMP` lists what it holds, `--name jump=SE_...` overrides).
+SEQUENCED = [
+    ("jump", ["SE_PLY_JUMP", "SE_PLY_JUMP_S", "SE_PLY_JUMP_SMALL", "SE_PLY_JUMP_BIG"]),
+    ("stomp", ["SE_EMY_FUMU_1", "SE_EMY_FUMU", "SE_PLY_FUMU", "SE_EMY_DOWN"]),
+]
+
+
+def find_sound(b, cands):
+    for c in cands:
+        if c in b.sounds:
+            return c
+    for c in cands:   # a prefix match (SE_PLY_JUMP -> SE_PLY_JUMP_xxx), sequences only
+        for n in sorted(b.sounds):
+            if n.startswith(c) and n in b.seq_bank:
+                return n
+    return None
+
+
+def render_sequence(b, name):
+    bank, d, base, start = brsar.seq_info(b, name)
+    notes, tempos = rseq.parse(d, base, start)
+    memo = {}
+
+    def region(prg, key):
+        k = (prg, key)
+        if k not in memo:
+            memo[k] = brsar.bank_region(b, bank, prg, key)
+        return memo[k]
+
+    cache = {}
+
+    def decode(w):
+        k = (len(w["data"]), w["data"][:16])
+        if k not in cache:
+            cache[k] = brstm.decode_dsp(w["data"], w["coefs"], w["nsamples"])
+        return cache[k]
+
+    rate, pcm = rseq.render(notes, tempos, region, decode)
+    while pcm and abs(pcm[-1]) < 8:   # trim the silent tail
+        pcm.pop()
+    return rate, pcm, len(notes)
+
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--outdir", default=None)
+    ap.add_argument("--find", default=None, help="list sounds whose name contains this and exit")
+    ap.add_argument("--name", action="append", default=[], metavar="FILE=SOUND",
+                    help="use this archive sound for a sequenced effect (jump, stomp)")
     args = ap.parse_args()
     os.chdir(ROOT)
     outdir = args.outdir or os.path.join(ROOT, "build", "romfs", "sfx")
     os.makedirs(outdir, exist_ok=True)
     b = brsar.Brsar(BRSAR)
+    if args.find:
+        for n in sorted(b.sounds):
+            if args.find in n:
+                print(n, "(sequence)" if n in b.seq_bank else "")
+        return 0
+    over = dict(a.split("=", 1) for a in args.name)
+    for fname, cands in SEQUENCED:
+        name = over.get(fname) or find_sound(b, cands)
+        if not name or name not in b.seq_bank:
+            print(f"sfx {fname}: no sequence found (tried {', '.join(cands)}); "
+                  f"see --find and --name {fname}=SOUND")
+            continue
+        try:
+            rate, pcm, nn = render_sequence(b, name)
+            if not pcm:
+                print(f"sfx {fname}: {name}: sequence made no sound ({nn} notes)")
+                continue
+            with open(os.path.join(outdir, fname + ".pcm"), "wb") as f:
+                f.write(b"PCM1" + struct.pack("<fI", rate, len(pcm)))
+                f.write(struct.pack(f"<{len(pcm)}h", *pcm))
+            print(f"sfx {fname}: {name} sequenced, {nn} notes, {len(pcm) / rate:.2f}s")
+        except Exception as e:
+            print(f"sfx {fname}: {name}: {e}")
     for fname, name in SFX:
         try:
             bank, prg, key, vel = brsar.seq_first_note(b, name)

@@ -483,8 +483,12 @@ static void update_play(u32 held, u32 down)
 	}
 	G.coins += pl->coins - before;
 	G.score += (pl->coins - before) * 50;
-	if (ev & PLAYER_EV_STOMP)
+	if (ev & PLAYER_EV_STOMP) {
 		G.score += 100;
+		audio_sfx(SFX_STOMP);
+	}
+	if (ev & PLAYER_EV_JUMP)
+		audio_sfx(SFX_JUMP);
 	// the in-game clock runs a little faster than real seconds
 	if (++G.time_tick >= 40) {
 		G.time_tick = 0;
