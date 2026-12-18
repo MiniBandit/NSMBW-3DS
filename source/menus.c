@@ -161,8 +161,12 @@ void menus_init(void)
 	g_title = layout_load("sdmc:/nsmbw/files/US/Layout/openingTitle/openingTitle.arc", NULL);
 	if (!g_title)
 		snprintf(g_title_msg, sizeof g_title_msg, "%s", layout_error());
-	else
+	else {
 		layout_info(g_title, g_title_msg, sizeof g_title_msg);
+		// T_E3verCheck holds a build date from the E3 demo ("Apr 13 2009 ..."); the
+		// retail title does not show it.
+		layout_set_visible(g_title, "T_E3verCheck", false);
+	}
 	g_id = MN_TITLE;
 }
 
@@ -492,10 +496,34 @@ static void top_title(const MenuData *d)
 {
 	(void)d;
 	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0x18, 0x30, 0x70, 255));
-	if (g_title)
-		layout_draw(g_title, 200, 120, 400, 240);
-	if ((g_t / 30) & 1)
-		txt(0, "PRESS START", 200, 206, 0.8f, col_white(), C2D_AlignCenter);
+	if (!g_title)
+		return;
+	// The layout's own animations: inTitle (logo), then inPress (the "Press" text
+	// pops in), then loopPress repeats.
+	int a_title = layout_anim(g_title, "inTitle");
+	int a_in = layout_anim(g_title, "inPress");
+	int a_loop = layout_anim(g_title, "loopPress");
+	int n_title = a_title >= 0 ? layout_anim_frames(g_title, a_title) : 0;
+	int n_in = a_in >= 0 ? layout_anim_frames(g_title, a_in) : 0;
+	int n_loop = a_loop >= 0 ? layout_anim_frames(g_title, a_loop) : 0;
+	int anims[2], n = 0;
+	float frames[2];
+	if (a_title >= 0) {
+		anims[n] = a_title;
+		frames[n++] = (float)(g_t < n_title ? g_t : n_title);
+	}
+	if (g_t >= n_title) {
+		int u = g_t - n_title;
+		if (u < n_in && a_in >= 0) {
+			anims[n] = a_in;
+			frames[n++] = (float)u;
+		} else if (a_loop >= 0 && n_loop > 0) {
+			anims[n] = a_loop;
+			frames[n++] = (float)((u - n_in) % n_loop);
+		}
+	}
+	layout_pose(g_title, n, anims, frames);
+	layout_draw(g_title, 200, 120, 400, 240);
 }
 
 static void top_file(const MenuData *d)

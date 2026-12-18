@@ -158,7 +158,9 @@ void c3d_swizzle_rgba8(const uint32_t *src, int w, int h, uint32_t *dst, int tw,
 {
 	memset(dst, 0, (size_t)tw * th * 4);
 	for (int y = 0; y < h && y < th; y++) {
-		int fy = th - 1 - y;   // the GPU's v axis points up
+		// Row 0 of the texture memory is the top of the image: citro2d sub-texture
+		// v = 1 - y / th is image row y (checked against the game's title logo in Azahar).
+		int fy = y;
 		for (int x = 0; x < w && x < tw; x++) {
 			unsigned i = ((fy >> 3) * (tw >> 3) + (x >> 3)) * 64 + morton(x & 7, fy & 7);
 			uint32_t c = src[y * w + x];
