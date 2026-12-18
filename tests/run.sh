@@ -43,3 +43,7 @@ python3 tests/rseq_test.py
 # sprites.cfg parsing
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/excfg_test" tests/excfg_test.c source/excfg.c
 "$OUT/excfg_test"
+
+# touch buttons / minimap
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/uicore_test" tests/uicore_test.c source/uicore.c
+"$OUT/uicore_test"

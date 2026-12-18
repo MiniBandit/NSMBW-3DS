@@ -27,6 +27,7 @@
 #include "r3d.h"
 #include "act3d.h"
 #include "extras.h"
+#include "ui2.h"
 
 #define SCREEN_W 400   // top screen
 #define SCREEN_H 240
@@ -245,6 +246,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 		G.spr.goal_y = g >= 0 ? g : (float)(G.lv.h * LV_TILE);
 	}
 	snap_camera();
+	ui2_set_level(&G.cm);
 	G.fade_in = FADE_FRAMES;
 	const LvZone *z = level_zone_at(&G.lv, G.pl.x, G.pl.y);
 	if (!z && G.lv.nzone)
@@ -757,46 +759,23 @@ static void build_course_list(void)
 
 // ------------------------------------------------------------ bottom screen
 
-static void text(C2D_TextBuf buf, const char *str, float x, float y, float sc, u32 col, u32 flags)
-{
-	C2D_Text t;
-	C2D_TextParse(&t, buf, str);
-	C2D_TextOptimize(&t);
-	C2D_DrawText(&t, C2D_WithColor | flags, x, y, 0, sc, sc, col);
-}
-
-// The bottom screen during play.
+// The bottom screen during play: the two-screen UI panel with a minimap and
+// touch buttons (ui2.c).
 static void draw_bottom_play(C3D_RenderTarget *bot, C2D_TextBuf buf)
 {
-	const u32 white = C2D_Color32(0xFF, 0xFF, 0xFF, 0xFF);
-	const u32 soft = C2D_Color32(0xB0, 0xC0, 0xE8, 0xFF);
-	const u32 gold = C2D_Color32(0xFF, 0xE0, 0x30, 0xFF);
-	char line[96];
+	char label[48];
 	C2D_TargetClear(bot, C2D_Color32(0x14, 0x24, 0x50, 0xFF));
 	C2D_SceneBegin(bot);
 	C2D_TextBufClear(buf);
-	C2D_DrawRectSolid(0, 0, 0, 320, 34, C2D_Color32(0x0C, 0x18, 0x38, 0xFF));
-	course_label(G.course, line, sizeof line);
-	text(buf, line, 160, 8, 0.7f, gold, C2D_AlignCenter);
-	spr_draw(G.pl.fire ? SPR_P_FIRE_WAIT : G.pl.big ? SPR_P_BIG_WAIT : SPR_P_SMALL_WAIT, 34, 96, false);
-	snprintf(line, sizeof line, "x %d", G.lives);
-	text(buf, line, 58, 66, 0.8f, white, 0);
-	spr_draw(SPR_COIN, 180, 92, false);
-	snprintf(line, sizeof line, "x %02d", G.coins);
-	text(buf, line, 198, 66, 0.8f, white, 0);
-	snprintf(line, sizeof line, "score %07d     time %03d", G.score, G.time_left);
-	text(buf, line, 160, 112, 0.6f, soft, C2D_AlignCenter);
-	for (int k = 0; k < 3; k++) {
-		float x = 100 + k * 60;
-		if (G.stars & (1 << k))
-			spr_draw(SPR_STAR_COIN, x, 196, false);
-		else
-			C2D_DrawCircleSolid(x, 172, 0, 20, C2D_Color32(0x30, 0x40, 0x70, 0xFF));
-	}
-	text(buf, act3d_status(), 160, 196, 0.4f, soft, C2D_AlignCenter);
-	text(buf, "START pause   SELECT restart   L: 3D on/off", 160, 218, 0.4f, soft, C2D_AlignCenter);
-	if (g_msg[0])
-		text(buf, g_msg, 160, 36, 0.45f, C2D_Color32(0xFF, 0x80, 0x80, 0xFF), C2D_AlignCenter);
+	course_label(G.course, label, sizeof label);
+	Ui2Play d = {
+		.course_label = label, .lives = G.lives, .coins = G.coins, .score = G.score,
+		.stars = G.stars, .time_left = G.time_left, .big = G.pl.big, .fire = G.pl.fire,
+		.px = G.pl.x, .py = G.pl.y, .cam_x = G.camX, .view_w = SCREEN_W,
+		.goal_x = G.spr.goal_x, .level_w = (float)(G.lv.w * LV_TILE),
+		.level_h = (float)(G.lv.h * LV_TILE), .note = g_msg,
+	};
+	ui2_draw_play(buf, &d, act3d_ok());
 }
 
 int main(void)
@@ -907,6 +886,11 @@ int main(void)
 			}
 		}
 
+		if (down & KEY_TOUCH) {   // bottom-screen buttons
+			touchPosition tp;
+			hidTouchRead(&tp);
+			down |= ui2_play_tap(tp.px, tp.py);
+		}
 		if (down & KEY_START) {
 			menu_open(MN_PAUSE, &md);
 			continue;

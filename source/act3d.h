@@ -5,6 +5,7 @@
 #pragma once
 #include <stdbool.h>
 #include "player.h"
+#include "excfg.h"
 
 void act3d_init(void);
 void act3d_exit(void);
@@ -27,3 +28,10 @@ bool act3d_background(float cam_x, float cam_y, float bottom_cam);
 // animation (empty: bind pose), rotated about the screen normal by roll_deg.
 bool act3d_named(const char *arc, const char *brres, const char *model, const char *anim,
                  float x, float y, float scale, bool left, int tick, float roll_deg);
+
+// Koopa, Buzzy Beetle, Spiny or Dry Bones as a model. The archive names are
+// tried from a built-in list of likely names (the Japanese enemy names the
+// game uses) and from sdmc:/3ds/nsmbw-3ds/models.cfg; false when none loads,
+// so the caller draws the sprite. `shell`: draw the shell pose when the
+// model has an animation called "shell" or "slide", else false.
+bool act3d_enemy(int enemy, float x, float y, bool left, int tick);

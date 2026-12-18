@@ -19,7 +19,7 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/menus.c source/hud.c source/worldmap.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/act3d.c
+SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/menus.c source/hud.c source/worldmap.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/act3d.c
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/sprites.o
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
@@ -112,6 +112,8 @@ $(GEN)/r3d_shbin.h: $(GEN)/r3d.shbin tools/shbin2h.py
 $(BUILD)/r3d.o: $(GEN)/r3d_shbin.h source/r3d.h source/brres.h source/gxtex.h source/u8arc.h source/layout.h
 $(BUILD)/act3d.o: source/act3d.h source/r3d.h source/player.h
 $(BUILD)/enemies.o: source/act3d.h
+$(BUILD)/ui2.o: source/ui2.h source/uicore.h source/player.h
+$(BUILD)/menus.o: source/ui2.h source/uicore.h
 $(BUILD)/extras.o: source/extras.h source/excfg.h source/act3d.h
 $(BUILD)/main.o: source/act3d.h source/r3d.h
 

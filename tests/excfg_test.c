@@ -17,6 +17,14 @@ int main(void)
 	assert(!extras_parse_line("300 dragon", &c));
 	assert(!extras_parse_line("70000 kamek", &c));
 	assert(!extras_parse_line("-1 kamek", &c));
+	ModelCfg mc;
+	assert(modelcfg_parse_line("koopa nokonoko nokonoko.brres nokonoko walk 1.2", &mc));
+	assert(mc.enemy == EN_KOOPA && !strcmp(mc.anim, "walk") && mc.scale > 1.19f && mc.scale < 1.21f);
+	assert(modelcfg_parse_line("spiny a b c", &mc) && mc.enemy == EN_SPINY && !mc.anim[0] && mc.scale == 0);
+	assert(!modelcfg_parse_line("koopa a b", &mc));
+	assert(!modelcfg_parse_line("goomba a b c", &mc));
+	assert(!modelcfg_parse_line("koopa a b c walk 0", &mc));
+	assert(!modelcfg_parse_line("# koopa a b c", &mc));
 	puts("excfg ok");
 	return 0;
 }

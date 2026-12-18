@@ -229,12 +229,14 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 		} else if (e->kind == EK_DRYBONES) {
 			if (e->down > 0)
 				spr_draw(SPR_DRYBONES_DOWN, x, y, false);
-			else
+			else if (!act3d_enemy(EN_DRYBONES, x, y, e->vx < 0, e->anim))
 				spr_draw(SPR_DRYBONES + (e->anim / 8) % SPR_DRYBONES_N, x, y, e->vx < 0);
 		} else if (e->kind == EK_SPINY) {
-			spr_draw(SPR_SPINY + (e->anim / 8) % SPR_SPINY_N, x, y, e->vx < 0);
+			if (!act3d_enemy(EN_SPINY, x, y, e->vx < 0, e->anim))
+				spr_draw(SPR_SPINY + (e->anim / 8) % SPR_SPINY_N, x, y, e->vx < 0);
 		} else if (e->kind == EK_BUZZY) {
-			spr_draw(SPR_BUZZY + (e->anim / 8) % SPR_BUZZY_N, x, y, e->vx < 0);
+			if (!act3d_enemy(EN_BUZZY, x, y, e->vx < 0, e->anim))
+				spr_draw(SPR_BUZZY + (e->anim / 8) % SPR_BUZZY_N, x, y, e->vx < 0);
 		} else if (e->kind == EK_BUZZY_SHELL) {
 			int f = fabsf(e->vx) > 1.0f ? (e->anim / 3) % SPR_BUZZY_SHELL_N : 0;
 			spr_draw(SPR_BUZZY_SHELL + f, x, y, false);
@@ -242,7 +244,8 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 			if (!act3d_goomba(x, y, e->vx < 0, e->anim, false))
 				spr_draw(SPR_E_WALK + (e->anim / 8) % SPR_E_WALK_N, x, y, e->vx < 0);
 		} else if (e->kind == EK_KOOPA) {
-			spr_draw(SPR_KOOPA_WALK + (e->anim / 8) % SPR_KOOPA_WALK_N, x, y, e->vx < 0);
+			if (!act3d_enemy(EN_KOOPA, x, y, e->vx < 0, e->anim))
+				spr_draw(SPR_KOOPA_WALK + (e->anim / 8) % SPR_KOOPA_WALK_N, x, y, e->vx < 0);
 		} else {
 			int f = fabsf(e->vx) > 1.0f ? (e->anim / 3) % SPR_SHELL_N : 0;
 			spr_draw(SPR_SHELL + f, x, y, false);

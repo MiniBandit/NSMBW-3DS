@@ -35,3 +35,13 @@ Every sprite id the game does not handle is appended to `sdmc:/3ds/nsmbw-3ds/unh
     <sprite id> <kind> [<arc> <brres file> <model> [<animation>]]
 
 Kinds are `kamek`, `bowserjr`, `bowser` and `gear`. A `#` starts a comment. Without the model part the actor is drawn as a simple shape. Please send the ids you confirm as a pull request so they can be built in.
+
+## Two-screen UI
+
+The top screen shows the course (or the menu in the game's style). The bottom screen is touch-driven: every menu has tap buttons that act as the matching key (file slots, erase, world arrows and D-pad on the course map, pause / restart / exit, continue). During a course it shows lives, coins, star coins, score, time, a minimap with the visible span, the goal and Mario, and Pause / 3D / Restart buttons. Hit testing and the minimap columns are in `source/uicore.c` and host-tested. The layout is my own design in the game's colours: the real game has no bottom-screen UI to copy. Untested on a console.
+
+## Enemy models (`models.cfg`)
+
+Koopa, Buzzy Beetle, Spiny and Dry Bones try to draw as live 3D models, from likely archive names (`nokonoko`, `met`, `togezo`, `karon`), falling back to the sprites if none load. The names are unverified guesses. To correct them without rebuilding, add lines to `sdmc:/3ds/nsmbw-3ds/models.cfg`:
+
+    <koopa|buzzy|spiny|drybones> <arc> <brres file> <model> [<animation> [<scale>]]

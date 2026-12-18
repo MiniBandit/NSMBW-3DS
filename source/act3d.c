@@ -18,8 +18,17 @@ typedef struct {
 	R3DModel *m;
 	R3DAnims *a;
 } Named;
-static Named g_named[8];
+static Named g_named[24];
 static int g_nnamed;
+
+typedef struct {
+	bool tried, ok;
+	R3DModel *m;
+	R3DAnims *a;
+	const BrAnim *anim;
+	float scale;
+} EnemyLoad;
+static EnemyLoad g_en[EN_COUNT];
 
 static R3DModel *g_bg[2];            // [0] bgA, [1] bgB
 static int g_bg_id[2] = { -1, -1 };
@@ -69,6 +78,11 @@ void act3d_exit(void)
 		r3d_anims_free(g_named[i].a);
 	}
 	g_nnamed = 0;
+	for (int i = 0; i < EN_COUNT; i++) {
+		r3d_free(g_en[i].m);
+		r3d_anims_free(g_en[i].a);
+		g_en[i] = (EnemyLoad){ 0 };
+	}
 	r3d_free(g_goomba);
 	r3d_anims_free(g_pa);
 	r3d_anims_free(g_ga);
@@ -227,7 +241,7 @@ bool act3d_named(const char *arc, const char *brres, const char *model, const ch
 		if (!strcmp(g_named[i].key, key))
 			n = &g_named[i];
 	if (!n) {
-		if (g_nnamed >= 8)
+		if (g_nnamed >= 24)
 			return false;
 		n = &g_named[g_nnamed++];
 		snprintf(n->key, sizeof n->key, "%s", key);
@@ -243,6 +257,88 @@ bool act3d_named(const char *arc, const char *brres, const char *model, const ch
 	(void)roll_deg;
 	r3d_begin(400, 240);
 	r3d_draw(n->m, a, frame, &pl);
+	r3d_end();
+	return true;
+}
+
+// ------------------------------------------------------------ other enemies
+
+// Likely archive names (unverified: the Japanese enemy names). The first
+// that loads is used; models.cfg entries are tried before these.
+static const char *const ENEMY_NAME[EN_COUNT][2] = {
+	{ "nokonoko", "noko" },       // Koopa
+	{ "met", "metto" },           // Buzzy Beetle
+	{ "togezo", "togezo_met" },   // Spiny
+	{ "karon", "karon_bone" },    // Dry Bones
+};
+static const char *const ENEMY_ANIMS[] = { "walk", "run", "move", "wait" };
+
+static ModelCfg g_mcfg[8];
+static int g_nmcfg;
+static bool g_mcfg_read;
+
+static void read_models_cfg(void)
+{
+	if (g_mcfg_read)
+		return;
+	g_mcfg_read = true;
+	FILE *f = fopen("sdmc:/3ds/nsmbw-3ds/models.cfg", "r");
+	if (!f)
+		return;
+	char line[200];
+	while (fgets(line, sizeof line, f) && g_nmcfg < 8)
+		if (modelcfg_parse_line(line, &g_mcfg[g_nmcfg]))
+			g_nmcfg++;
+	fclose(f);
+}
+
+static void load_enemy(int en)
+{
+	EnemyLoad *l = &g_en[en];
+	l->tried = true;
+	l->scale = 1.15f;
+	read_models_cfg();
+	const char *anim = NULL;
+	for (int i = 0; i < g_nmcfg && !l->m; i++) {
+		if (g_mcfg[i].enemy != en)
+			continue;
+		l->m = r3d_load(g_mcfg[i].arc, g_mcfg[i].brres, g_mcfg[i].model);
+		if (l->m) {
+			l->a = r3d_anims_load(g_mcfg[i].arc, g_mcfg[i].brres);
+			if (g_mcfg[i].scale > 0)
+				l->scale = g_mcfg[i].scale;
+			anim = g_mcfg[i].anim[0] ? g_mcfg[i].anim : NULL;
+		}
+	}
+	for (int i = 0; i < 2 && !l->m; i++) {
+		char file[48];
+		snprintf(file, sizeof file, "%s.brres", ENEMY_NAME[en][i]);
+		l->m = r3d_load(ENEMY_NAME[en][i], file, ENEMY_NAME[en][i]);
+		if (l->m)
+			l->a = r3d_anims_load(ENEMY_NAME[en][i], file);
+	}
+	if (!l->a)
+		return;
+	if (anim)
+		l->anim = r3d_anim(l->a, anim);
+	for (unsigned i = 0; i < sizeof ENEMY_ANIMS / sizeof *ENEMY_ANIMS && !l->anim; i++)
+		l->anim = r3d_anim(l->a, ENEMY_ANIMS[i]);
+}
+
+bool act3d_enemy(int en, float x, float y, bool left, int tick)
+{
+	if (!act3d_ok() || en < 0 || en >= EN_COUNT)
+		return false;
+	EnemyLoad *l = &g_en[en];
+	if (!l->tried)
+		load_enemy(en);
+	if (!l->m)
+		return false;
+	float frame = l->anim ? fmodf((float)(tick % 32) / 32.0f, 1.0f) * frames_of(l->anim) : 0.0f;
+	R3DPlace pl = { .x = x, .y = y, .scale = l->scale, .yaw = left ? -70.0f : 70.0f,
+	                .tint = { 1, 1, 1, 1 } };
+	r3d_begin(400, 240);
+	r3d_draw(l->m, l->anim, frame, &pl);
 	r3d_end();
 	return true;
 }

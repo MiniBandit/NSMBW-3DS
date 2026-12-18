@@ -10,6 +10,7 @@
 #include "spr.h"
 #include "audio.h"
 #include "worldmap.h"
+#include "ui2.h"
 
 #define TOP_W 400
 #define TOP_H 240
@@ -247,9 +248,104 @@ static int world_end(const MenuData *d, int i)   // one past the last course of 
 	return i;
 }
 
+
+// ------------------------------------------------------------ touch buttons
+
+#define B(x, y, w, h, l, k, s) { x, y, w, h, l, k, s }
+static const UiBtn BT_TITLE[] = {
+	B(60, 96, 200, 44, "Start", KEY_A, -1),
+	B(100, 156, 120, 30, "Debug list", KEY_X, 99),
+};
+static const UiBtn BT_FILE[] = {
+	B(20, 12, 280, 50, "FILE 1", KEY_A, 0), B(20, 66, 280, 50, "FILE 2", KEY_A, 1),
+	B(20, 120, 280, 50, "FILE 3", KEY_A, 2),
+	B(20, 184, 120, 40, "Erase", KEY_X, -1), B(180, 184, 120, 40, "Back", KEY_B, -1),
+};
+static const UiBtn BT_ERASE[] = {
+	B(30, 120, 120, 50, "Erase", KEY_A, -1), B(170, 120, 120, 50, "Cancel", KEY_B, -1),
+};
+static const UiBtn BT_COURSE[] = {
+	B(66, 100, 44, 36, "^", KEY_UP, -1), B(18, 140, 44, 36, "<", KEY_LEFT, -1),
+	B(114, 140, 44, 36, ">", KEY_RIGHT, -1), B(66, 180, 44, 36, "v", KEY_DOWN, -1),
+	B(180, 100, 124, 44, "Play", KEY_A, -1), B(180, 152, 124, 34, "Back", KEY_B, -1),
+	B(180, 194, 60, 30, "< World", KEY_L, -1), B(244, 194, 60, 30, "World >", KEY_R, -1),
+};
+static const UiBtn BT_DEBUG[] = {
+	B(20, 70, 60, 44, "Up", KEY_UP, -1), B(20, 124, 60, 44, "Down", KEY_DOWN, -1),
+	B(100, 70, 200, 44, "Play", KEY_A, -1), B(100, 124, 200, 44, "Layouts", KEY_X, -1),
+	B(100, 178, 200, 40, "Back", KEY_B, -1),
+};
+static const UiBtn BT_INSPECT[] = {
+	B(20, 150, 90, 40, "Prev", KEY_LEFT, -1), B(210, 150, 90, 40, "Next", KEY_RIGHT, -1),
+	B(115, 196, 90, 36, "Back", KEY_B, -1),
+};
+static const UiBtn BT_PAUSE[] = {
+	B(50, 96, 220, 38, "Resume", KEY_A, 0), B(50, 142, 220, 38, "Restart course", KEY_A, 1),
+	B(50, 188, 220, 38, "Exit to map", KEY_A, 2),
+};
+static const UiBtn BT_CLEAR[] = { B(80, 196, 160, 36, "Continue", KEY_A, -1) };
+static const UiBtn BT_OVER[] = {
+	B(50, 120, 220, 40, "Continue", KEY_A, 0), B(50, 172, 220, 40, "Quit to map", KEY_A, 1),
+};
+static const UiBtn BT_TIMEUP[] = { B(80, 196, 160, 36, "Continue", KEY_A, -1) };
+#undef B
+
+static int cur_btns(const UiBtn **out)
+{
+#define T(a) do { *out = a; return (int)(sizeof a / sizeof *a); } while (0)
+	switch (g_id) {
+	case MN_TITLE:   T(BT_TITLE);
+	case MN_FILE:    if (g_confirm) T(BT_ERASE); T(BT_FILE);
+	case MN_COURSE:  T(BT_COURSE);
+	case MN_DEBUG:   T(BT_DEBUG);
+	case MN_INSPECT: T(BT_INSPECT);
+	case MN_PAUSE:   T(BT_PAUSE);
+	case MN_CLEAR:   T(BT_CLEAR);
+	case MN_GAMEOVER: T(BT_OVER);
+	case MN_TIMEUP:  T(BT_TIMEUP);
+	case MN_NONE:    break;
+	}
+#undef T
+	*out = NULL;
+	return 0;
+}
+
+// A tap on the bottom screen acts as the key of the button under it.
+static u32 touch_keys(const MenuData *d)
+{
+	touchPosition t;
+	hidTouchRead(&t);
+	const UiBtn *b;
+	int n = cur_btns(&b);
+	int i = ui_hit(b, n, t.px, t.py);
+	if (i < 0)
+		return 0;
+	if (b[i].sel == 99) {   // title: the debug list (SELECT+START on buttons)
+		menu_open(MN_DEBUG, d);
+		return 0;
+	}
+	if (b[i].sel >= 0)
+		g_sel = b[i].sel;
+	if (g_id == MN_FILE && !g_confirm && b[i].sel >= 0 && b[i].sel < SAVE_FILES)
+		g_sel = b[i].sel;
+	return b[i].key;
+}
+
+static void draw_btns(void)
+{
+	const UiBtn *b;
+	int n = cur_btns(&b);
+	for (int i = 0; i < n; i++) {
+		bool hot = b[i].sel >= 0 && b[i].sel == g_sel && g_id != MN_TITLE;
+		ui2_button(g_tb[1], &b[i], hot);
+	}
+}
+
 MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 {
 	g_t++;
+	if (down & KEY_TOUCH)
+		down |= touch_keys(d);
 	(void)held;
 	switch (g_id) {
 	case MN_TITLE:
@@ -595,20 +691,21 @@ static void top_timeup(const MenuData *d)
 
 // ------------------------------------------------------------ drawing: bottom screen
 
-static void bottom_summary(const MenuData *d, const char *title)
+static void bottom_summary(const MenuData *d, const char *title, bool stars)
 {
 	char line[64];
-	box(20, 12, 280, 34, COL(0x18, 0x30, 0x60, 235), col_gold());
-	txt(1, title, 160, 18, 0.8f, col_white(), C2D_AlignCenter);
-	spr_draw(SPR_P_SMALL_WAIT, 60, 112, false);
+	box(20, 8, 280, 30, COL(0x18, 0x30, 0x60, 235), col_gold());
+	txt(1, title, 160, 12, 0.8f, col_white(), C2D_AlignCenter);
+	spr_draw(SPR_P_SMALL_WAIT, 50, 74, false);
 	snprintf(line, sizeof line, "x %d", d->lives);
-	txt(1, line, 84, 80, 0.9f, col_white(), 0);
-	spr_draw(SPR_COIN, 200, 108, false);
+	txt(1, line, 72, 46, 0.8f, col_white(), 0);
+	spr_draw(SPR_COIN, 190, 70, false);
 	snprintf(line, sizeof line, "x %02d", d->coins);
-	txt(1, line, 220, 80, 0.9f, col_white(), 0);
+	txt(1, line, 208, 46, 0.8f, col_white(), 0);
 	snprintf(line, sizeof line, "Score %07d     Time %03d", d->score, d->time_left);
-	txt(1, line, 160, 130, 0.6f, col_soft(), C2D_AlignCenter);
-	stars_row(160, 170, d->stars, 56);
+	txt(1, line, 160, 80, 0.55f, col_soft(), C2D_AlignCenter);
+	if (stars)
+		stars_row(160, 112, d->stars, 56);
 }
 
 static void bottom(const MenuData *d)
@@ -617,17 +714,15 @@ static void bottom(const MenuData *d)
 	C2D_DrawRectSolid(0, 0, 0, BOT_W, 240, COL(0x14, 0x24, 0x50, 255));
 	switch (g_id) {
 	case MN_TITLE:
-		txt(1, "NSMBW-3DS", 160, 90, 1.0f, col_gold(), C2D_AlignCenter);
-		txt(1, "START: begin", 160, 140, 0.6f, col_white(), C2D_AlignCenter);
-		txt(1, "SELECT+START: debug menu", 160, 164, 0.45f, col_soft(), C2D_AlignCenter);
+		txt(1, "NSMBW-3DS", 160, 40, 1.0f, col_gold(), C2D_AlignCenter);
 		if (g_title_msg[0] && !g_title)
-			txt(1, g_title_msg, 160, 200, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
+			txt(1, g_title_msg, 160, 204, 0.4f, COL(255, 128, 128, 255), C2D_AlignCenter);
 		break;
 	case MN_FILE:
-		txt(1, "Files", 160, 20, 0.9f, col_gold(), C2D_AlignCenter);
-		txt(1, "up / down: choose", 160, 110, 0.5f, col_white(), C2D_AlignCenter);
-		txt(1, "A: open     B: back", 160, 132, 0.5f, col_white(), C2D_AlignCenter);
-		txt(1, "X: erase", 160, 154, 0.5f, col_soft(), C2D_AlignCenter);
+		if (g_confirm) {
+			snprintf(line, sizeof line, "Erase file %d?", g_sel + 1);
+			txt(1, line, 160, 60, 0.9f, col_white(), C2D_AlignCenter);
+		}
 		break;
 	case MN_COURSE: {
 		if (!d->ncourses)
@@ -643,16 +738,15 @@ static void bottom(const MenuData *d)
 		txt(1, line, 160, 30, 0.55f, col_soft(), C2D_AlignCenter);
 		course_label(d->courses[g_course_sel], line, sizeof line);
 		txt(1, line, 160, 64, 0.8f, col_gold(), C2D_AlignCenter);
-		stars_row(160, 120, d->progress[g_course_sel] >> 1, 60);
-		txt(1, "D-pad: walk the map   L/R: world", 160, 180, 0.45f, col_soft(), C2D_AlignCenter);
-		txt(1, "A: play    B: back", 160, 198, 0.45f, col_soft(), C2D_AlignCenter);
-		txt(1, "in game: A jump, B run / fire, DOWN pipes", 160, 218, 0.4f, col_soft(), C2D_AlignCenter);
+		stars_row(160, 82, d->progress[g_course_sel] >> 1, 36);
 		break;
 	}
 	case MN_DEBUG:
-		txt(1, "Debug course list", 160, 90, 0.8f, col_gold(), C2D_AlignCenter);
-		txt(1, "up/down: course   left/right: jump 8", 160, 130, 0.45f, col_soft(), C2D_AlignCenter);
-		txt(1, "A: play   X: layouts   B: back", 160, 150, 0.45f, col_soft(), C2D_AlignCenter);
+		txt(1, "Debug course list", 160, 16, 0.8f, col_gold(), C2D_AlignCenter);
+		if (d->ncourses) {
+			course_label(d->courses[g_course_sel], line, sizeof line);
+			txt(1, line, 160, 44, 0.6f, col_white(), C2D_AlignCenter);
+		}
 		break;
 	case MN_INSPECT: {
 		snprintf(line, sizeof line, "%d / %d", g_sel + 1, g_narcs);
@@ -670,23 +764,36 @@ static void bottom(const MenuData *d)
 			         (int)g_insp_frame, layout_anim_frames(g_insp, g_insp_anim));
 			txt(1, line, 160, 100, 0.4f, col_soft(), C2D_AlignCenter);
 		}
-		txt(1, "left/right: layout    B: back", 160, 214, 0.45f, col_soft(), C2D_AlignCenter);
 		break;
 	}
 	case MN_PAUSE:
-		bottom_summary(d, "Paused");
+		bottom_summary(d, "Paused", false);
 		break;
 	case MN_CLEAR:
-		bottom_summary(d, "Course clear");
+		bottom_summary(d, "Course clear", true);
 		break;
 	case MN_GAMEOVER:
-		bottom_summary(d, "Game over");
+		bottom_summary(d, "Game over", false);
 		break;
 	case MN_TIMEUP:
-		bottom_summary(d, "Time up");
+		bottom_summary(d, "Time up", false);
 		break;
 	case MN_NONE:
 		break;
+	}
+	draw_btns();
+	if (g_id == MN_FILE && !g_confirm) {   // slot summaries on the buttons
+		for (int i = 0; i < SAVE_FILES; i++) {
+			const UiBtn *b = &BT_FILE[i];
+			if (save_exists(i)) {
+				int c, st;
+				save_summary(i, &c, &st);
+				snprintf(line, sizeof line, "%d cleared   %d star coins", c, st);
+			} else {
+				snprintf(line, sizeof line, "New file");
+			}
+			txt(1, line, b->x + b->w / 2, b->y + 32, 0.42f, col_soft(), C2D_AlignCenter);
+		}
 	}
 }
 
