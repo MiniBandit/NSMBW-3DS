@@ -18,6 +18,8 @@ bool r3d_ready(void);
 // Load model `model` from <Object dir>/<arc>.arc, file `brres` inside it.
 // Returns NULL if the arc, file or model is missing.
 R3DModel *r3d_load(const char *arc, const char *brres, const char *model);
+// Same, from an arc given by full path (e.g. sdmc:/nsmbw/files/WorldMap/CS_W1.arc).
+R3DModel *r3d_load_path(const char *arc_path, const char *brres, const char *model);
 void r3d_free(R3DModel *m);
 // Switch the colour variant of the player textures ("player_body.0" ->
 // ".1" for fire): replaces the last character of names ending in ".<c>".
@@ -54,3 +56,19 @@ void r3d_state_2d(void);
 void r3d_draw(R3DModel *m, const BrAnim *a, float frame, const R3DPlace *p);
 void r3d_draw_attached(R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a,
                        float frame, const R3DPlace *p);
+
+// --- perspective drawing in world space (the world map). Units are the model's own.
+// Starts a 3D pass looking from `eye` at `at` (y up); end it with r3d_end().
+void r3d_begin_world(int w, int h, const float eye[3], const float at[3], float fovy_deg,
+                     float znear, float zfar);
+// Draw the model's bind pose where it was authored. The posed vertices are kept
+// on the GPU side after the first call, so big static scenery is cheap.
+void r3d_draw_static(R3DModel *m, const float tint[4]);
+// Pose and draw a (skinned) model at a world position, turned `yaw` degrees
+// about the vertical axis.
+void r3d_draw_world(R3DModel *m, const BrAnim *a, float frame, const float pos[3], float yaw_deg,
+                    float scale, const float tint[4]);
+// World position of a bone in the bind pose (false if the model has no such bone).
+bool r3d_bone_pos(const R3DModel *m, const char *bone, float out[3]);
+int r3d_bone_count(const R3DModel *m);
+const char *r3d_bone_name(const R3DModel *m, int i);

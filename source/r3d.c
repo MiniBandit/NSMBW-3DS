@@ -29,6 +29,7 @@ struct R3DModel {
 	C3D_BufInfo bi[2];
 	int cur;
 	float lo[2], hi[2];
+	bool posed;                 // vbuf[0] holds the bind pose (r3d_draw_static)
 };
 
 struct R3DAnims {
@@ -42,6 +43,8 @@ static shaderProgram_s g_prog;
 static C3D_AttrInfo g_attr;
 static int g_uproj, g_utint;
 static C3D_Mtx g_proj;
+static C3D_Mtx g_vp;            // perspective view-projection (r3d_begin_world)
+static GPU_TESTFUNC g_depthfn = GPU_GEQUAL;
 static bool g_ok;
 static GpuTex g_white;
 
@@ -97,22 +100,43 @@ void r3d_state_2d(void)
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
 }
 
-void r3d_begin(int w, int h)
+static void begin_common(void)
 {
-	if (!g_ok)
-		return;
 	C2D_Flush();
 	C3D_BindProgram(&g_prog);
 	C3D_SetAttrInfo(&g_attr);
 	C3D_CullFace(GPU_CULL_NONE);
-	// the same pixel space the 2D scene uses; z in [-300, 300], nearer is smaller
-	Mtx_OrthoTilt(&g_proj, 0.0f, (float)w, (float)h, 0.0f, 300.0f, -300.0f, true);
 	C3D_TexEnv *env = C3D_GetTexEnv(0);
 	C3D_TexEnvInit(env);
 	C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 	C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
 	for (int i = 1; i < 6; i++)
 		C3D_TexEnvInit(C3D_GetTexEnv(i));
+}
+
+void r3d_begin(int w, int h)
+{
+	if (!g_ok)
+		return;
+	begin_common();
+	// the same pixel space the 2D scene uses; z in [-300, 300], nearer is smaller
+	Mtx_OrthoTilt(&g_proj, 0.0f, (float)w, (float)h, 0.0f, 300.0f, -300.0f, true);
+	g_depthfn = GPU_GEQUAL;
+}
+
+void r3d_begin_world(int w, int h, const float eye[3], const float at[3], float fovy_deg,
+                     float znear, float zfar)
+{
+	if (!g_ok)
+		return;
+	begin_common();
+	C3D_Mtx proj, view;
+	Mtx_PerspTilt(&proj, C3D_AngleFromDegrees(fovy_deg), (float)w / (float)h, znear, zfar, false);
+	Mtx_LookAt(&view, FVec3_New(eye[0], eye[1], eye[2]), FVec3_New(at[0], at[1], at[2]),
+	           FVec3_New(0, 1, 0), false);
+	Mtx_Multiply(&g_vp, &proj, &view);
+	g_proj = g_vp;
+	g_depthfn = GPU_GREATER;
 }
 
 void r3d_end(void)
@@ -144,15 +168,11 @@ static unsigned char *read_whole(const char *path, unsigned *size)
 	return b;
 }
 
-// <Object dir>/<arc>.arc, falling back to a search under the game files.
-static Brres *open_brres(const char *arc, const char *brres)
+// A BRRES inside a U8 arc given by full path (LZ-compressed arcs are handled).
+static Brres *open_brres_file(const char *path, const char *brres)
 {
-	char path[256];
 	unsigned size = 0;
-	snprintf(path, sizeof path, "%s/%s.arc", OBJECT_DIR, arc);
 	unsigned char *data = read_whole(path, &size);
-	if (!data && layout_find_arc(arc, path, sizeof path))
-		data = read_whole(path, &size);
 	if (!data)
 		return NULL;
 	data = layout_unlz(data, &size);
@@ -173,6 +193,17 @@ static Brres *open_brres(const char *arc, const char *brres)
 	}
 	free(data);   // the arc buffer is not needed once the BRRES is copied out
 	return out;
+}
+
+// <Object dir>/<arc>.arc, falling back to a search under the game files.
+static Brres *open_brres(const char *arc, const char *brres)
+{
+	char path[256];
+	snprintf(path, sizeof path, "%s/%s.arc", OBJECT_DIR, arc);
+	Brres *b = open_brres_file(path, brres);
+	if (!b && layout_find_arc(arc, path, sizeof path))
+		b = open_brres_file(path, brres);
+	return b;
 }
 
 static int pow2(int v)
@@ -258,11 +289,8 @@ static void load_textures(R3DModel *r, const char *variant_name_fn, char variant
 	}
 }
 
-R3DModel *r3d_load(const char *arc, const char *brres, const char *model)
+static R3DModel *load_from(Brres *br, const char *model)
 {
-	if (!g_ok)
-		return NULL;
-	Brres *br = open_brres(arc, brres);
 	if (!br)
 		return NULL;
 	BrModel *m = brmodel_load(br, model);
@@ -303,6 +331,20 @@ R3DModel *r3d_load(const char *arc, const char *brres, const char *model)
 		if (r->tmp[i].y > r->hi[1]) r->hi[1] = r->tmp[i].y;
 	}
 	return r;
+}
+
+R3DModel *r3d_load(const char *arc, const char *brres, const char *model)
+{
+	if (!g_ok)
+		return NULL;
+	return load_from(open_brres(arc, brres), model);
+}
+
+R3DModel *r3d_load_path(const char *arc_path, const char *brres, const char *model)
+{
+	if (!g_ok)
+		return NULL;
+	return load_from(open_brres_file(arc_path, brres), model);
 }
 
 void r3d_free(R3DModel *r)
@@ -394,14 +436,11 @@ static GPU_TESTFUNC gx_to_gpu(int c)
 	return t[c & 7];
 }
 
-static void draw_parts(R3DModel *r, const R3DPlace *p, int buf)
+static void draw_parts_mvp(R3DModel *r, const C3D_Mtx *mvp, const float tint[4], bool flat, int buf)
 {
 	BrModel *m = r->m;
-	C3D_Mtx mv, mvp;
-	build_model_matrix(&mv, p);
-	Mtx_Multiply(&mvp, &g_proj, &mv);
-	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_uproj, &mvp);
-	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, p->tint[0], p->tint[1], p->tint[2], p->tint[3]);
+	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_uproj, mvp);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0], tint[1], tint[2], tint[3]);
 	C3D_SetBufInfo(&r->bi[buf]);
 	for (int i = 0; i < m->nparts; i++) {
 		const BrPart *pt = &m->parts[i];
@@ -415,13 +454,21 @@ static void draw_parts(R3DModel *r, const R3DPlace *p, int buf)
 			C3D_AlphaTest(true, gx_to_gpu(mt->acomp0), mt->aref0);
 		else
 			C3D_AlphaTest(false, GPU_ALWAYS, 0);
-		if (p->flat)
+		if (flat)
 			C3D_DepthTest(true, GPU_ALWAYS, GPU_WRITE_COLOR);
 		else
-			C3D_DepthTest(true, GPU_GEQUAL, pt->xlu ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
+			C3D_DepthTest(true, g_depthfn, pt->xlu ? GPU_WRITE_COLOR : GPU_WRITE_ALL);
 		C3D_DrawArrays(GPU_TRIANGLES, pt->first, pt->count);
 	}
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
+}
+
+static void draw_parts(R3DModel *r, const R3DPlace *p, int buf)
+{
+	C3D_Mtx mv, mvp;
+	build_model_matrix(&mv, p);
+	Mtx_Multiply(&mvp, &g_proj, &mv);
+	draw_parts_mvp(r, &mvp, p->tint, p->flat, buf);
 }
 
 static void upload_pose(R3DModel *r, int buf)
@@ -467,4 +514,61 @@ void r3d_draw_attached(R3DModel *body, R3DModel *head, const char *attach, const
 	head->cur ^= 1;
 	upload_pose(head, head->cur);
 	draw_parts(head, p, head->cur);
+}
+
+// ---------------------------------------------------------------- world (perspective) drawing
+
+// Fill vbuf[0] with the bind pose once; later calls reuse it.
+static void ensure_static(R3DModel *r)
+{
+	if (r->posed)
+		return;
+	brmodel_pose(r->m, NULL, 0, r->tmp);
+	upload_pose(r, 0);
+	r->posed = true;
+}
+
+void r3d_draw_static(R3DModel *r, const float tint[4])
+{
+	if (!g_ok || !r)
+		return;
+	ensure_static(r);
+	draw_parts_mvp(r, &g_vp, tint, false, 0);
+}
+
+void r3d_draw_world(R3DModel *r, const BrAnim *a, float frame, const float pos[3], float yaw_deg,
+                    float scale, const float tint[4])
+{
+	if (!g_ok || !r)
+		return;
+	brmodel_pose(r->m, a, frame, r->tmp);
+	r->cur ^= 1;
+	upload_pose(r, r->cur);
+	float c = cosf(yaw_deg * 0.017453292f), sn = sinf(yaw_deg * 0.017453292f);
+	C3D_Mtx mv, mvp;
+	Mtx_Identity(&mv);
+	// model -> world: scale, turn about the vertical axis, then move
+	mv.r[0].x = scale * c;   mv.r[0].y = 0;      mv.r[0].z = scale * sn;  mv.r[0].w = pos[0];
+	mv.r[1].x = 0;           mv.r[1].y = scale;  mv.r[1].z = 0;           mv.r[1].w = pos[1];
+	mv.r[2].x = -scale * sn; mv.r[2].y = 0;      mv.r[2].z = scale * c;   mv.r[2].w = pos[2];
+	Mtx_Multiply(&mvp, &g_vp, &mv);
+	draw_parts_mvp(r, &mvp, tint, false, r->cur);
+}
+
+bool r3d_bone_pos(const R3DModel *r, const char *bone, float out[3])
+{
+	float m[12];
+	if (!r || !brmodel_bone_world(r->m, NULL, 0, bone, m))
+		return false;
+	out[0] = m[3];
+	out[1] = m[7];
+	out[2] = m[11];
+	return true;
+}
+
+int r3d_bone_count(const R3DModel *r) { return r ? r->m->nbones : 0; }
+
+const char *r3d_bone_name(const R3DModel *r, int i)
+{
+	return r && i >= 0 && i < r->m->nbones ? r->m->bones[i].name : "";
 }

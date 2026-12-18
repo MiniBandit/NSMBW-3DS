@@ -36,6 +36,10 @@ PY
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/worldmap_test" tests/worldmap_test.c source/worldmap.c -lm
 "$OUT/worldmap_test"
 
+# World map graph from the game's RouteInfo CSVs: roads, forks, unlocking
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/wmgraph_test" tests/wmgraph_test.c source/wmgraph.c
+"$OUT/wmgraph_test"
+
 
 # Sound sequencer: commands, timing, tracks and rendering on a synthetic instrument
 python3 tests/rseq_test.py

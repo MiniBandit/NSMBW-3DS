@@ -1,0 +1,341 @@
+// World map graph from the game's RouteInfo CSVs. See wmgraph.h.
+#include <ctype.h>
+#include <string.h>
+#include "wmgraph.h"
+
+void wg_init(WgGraph *g, int world)
+{
+	memset(g, 0, sizeof *g);
+	g->world = world;
+}
+
+WgKind wg_kind(const char *n)
+{
+	if (strlen(n) != 4)
+		return WG_OTHER;
+	if (n[0] == 'W' && isdigit((unsigned char)n[1])) {
+		if (isdigit((unsigned char)n[2]) && isdigit((unsigned char)n[3]))
+			return WG_LEVEL;
+		switch (n[2]) {
+		case 'T': return WG_TOWER;
+		case 'C': return WG_CASTLE;
+		case 'G': return WG_GHOST;
+		case 'A': return WG_AIRSHIP;
+		case 'K': return WG_TOAD;
+		case 'W': return WG_CANNON;
+		case 'S': return WG_START;
+		case 'X': return WG_PEACH;
+		}
+		return WG_OTHER;
+	}
+	if (n[0] == 'F')
+		return WG_FORK;
+	if (n[0] == 'K')
+		return WG_WAY;
+	return WG_OTHER;
+}
+
+// The course file a point runs. Levels are numbered in the name; the others
+// follow the tilesets of the course files on the disc: the tower is x-22
+// (Pa1_toride), the castle x-24 (Pa1_shiro), ghost houses x-21 (Pa1_obake),
+// Toad houses x-26..29 (Pa1_KinokoHouse, K0 is 26), airships x-38 (Pa1_hikousen).
+int wg_course_no(const char *n)
+{
+	switch (wg_kind(n)) {
+	case WG_LEVEL:   return (n[2] - '0') * 10 + (n[3] - '0');
+	case WG_TOWER:   return 22;
+	case WG_CASTLE:  return 24;
+	case WG_GHOST:   return 21;
+	case WG_AIRSHIP: return 38;
+	case WG_TOAD:    return 26 + (n[3] - '0');
+	default:         return -1;
+	}
+}
+
+int wg_find(const WgGraph *g, const char *name)
+{
+	for (int i = 0; i < g->np; i++)
+		if (!strncmp(g->p[i].name, name, 4))
+			return i;
+	return -1;
+}
+
+static int add_point(WgGraph *g, const char *name)
+{
+	int i = wg_find(g, name);
+	if (i >= 0)
+		return i;
+	if (g->np >= WG_MAX_POINTS)
+		return -1;
+	WgPoint *p = &g->p[g->np];
+	memset(p, 0, sizeof *p);
+	memcpy(p->name, name, 4);
+	p->kind = wg_kind(p->name);
+	p->course_no = wg_course_no(p->name);
+	return g->np++;
+}
+
+// Split one CSV line into fields (commas inside double quotes stay). Fields are
+// NUL-terminated in place. Returns the field count.
+static int split_line(char *line, char **f, int max)
+{
+	int n = 0;
+	char *p = line;
+	while (n < max) {
+		if (*p == '"') {
+			f[n++] = ++p;
+			while (*p && *p != '"')
+				p++;
+			if (*p)
+				*p++ = 0;
+			if (*p == ',')
+				p++;
+			else if (!*p)
+				break;
+		} else {
+			f[n++] = p;
+			while (*p && *p != ',')
+				p++;
+			if (!*p)
+				break;
+			*p++ = 0;
+		}
+	}
+	return n;
+}
+
+// "R<from><to>" -> two 4-character names
+static bool route_names(const char *tok, char a[5], char b[5])
+{
+	if (strlen(tok) != 9 || tok[0] != 'R')
+		return false;
+	memcpy(a, tok + 1, 4);
+	memcpy(b, tok + 5, 4);
+	a[4] = b[4] = 0;
+	return wg_kind(a) != WG_OTHER && wg_kind(b) != WG_OTHER;
+}
+
+// One edge per segment that leaves a stopping point, followed through the waypoints.
+static void build_edges(WgGraph *g)
+{
+	g->ne = 0;
+	for (int s = 0; s < g->nseg && g->ne < WG_MAX_EDGES; s++) {
+		int a = g->seg[s].a;
+		if (g->p[a].kind == WG_WAY)
+			continue;
+		WgEdge *e = &g->e[g->ne];
+		memset(e, 0, sizeof *e);
+		e->pt[0] = a;
+		e->n = 1;
+		int cur = s;
+		for (;;) {
+			int nb = g->seg[cur].b;
+			if (e->n >= WG_MAX_CHAIN)
+				break;
+			e->jump[e->n - 1] = g->seg[cur].jump;
+			e->pt[e->n++] = nb;
+			if (g->p[nb].kind != WG_WAY) {
+				e->a = a;
+				e->b = nb;
+				g->ne++;
+				break;
+			}
+			int nx = -1;
+			for (int t = 0; t < g->nseg; t++)
+				if (g->seg[t].a == nb) {
+					nx = t;
+					break;
+				}
+			if (nx < 0)
+				break;
+			cur = nx;
+		}
+	}
+}
+
+void wg_add_routes(WgGraph *g, const char *text, int len)
+{
+	char line[256];
+	int pos = 0;
+	while (pos < len) {
+		int n = 0;
+		while (pos < len && text[pos] != '\n' && n < (int)sizeof line - 1)
+			line[n++] = text[pos++];
+		while (pos < len && text[pos] != '\n')
+			pos++;
+		pos++;
+		while (n && line[n - 1] == '\r')
+			n--;
+		line[n] = 0;
+		char *f[4];
+		int nf = split_line(line, f, 4);
+		if (nf < 1)
+			continue;
+		char a[5], b[5];
+		if (!route_names(f[0], a, b) || g->nseg >= (int)(sizeof g->seg / sizeof g->seg[0]))
+			continue;
+		int ia = add_point(g, a), ib = add_point(g, b);
+		if (ia < 0 || ib < 0)
+			continue;
+		// the second field is the walk / jump word in Shift-JIS; the jump word
+		// (katakana) starts with 0x83, the walk word (a kanji) with 0x93-0x95
+		g->seg[g->nseg].a = ia;
+		g->seg[g->nseg].b = ib;
+		g->seg[g->nseg].jump = nf > 1 && (unsigned char)f[1][0] == 0x83;
+		g->nseg++;
+	}
+	build_edges(g);
+}
+
+// The edges of the route from stop `a` to stop `b`: a route may run through forks.
+static bool route_path(const WgGraph *g, int cur, int b, int depth, int *edges, int *n)
+{
+	if (depth > 10)
+		return false;
+	for (int e = 0; e < g->ne; e++) {
+		const WgEdge *E = &g->e[e];
+		if (E->a != cur)
+			continue;
+		edges[*n] = e;
+		(*n)++;
+		if (E->b == b)
+			return true;
+		if (g->p[E->b].kind == WG_FORK && route_path(g, E->b, b, depth + 1, edges, n))
+			return true;
+		(*n)--;
+	}
+	return false;
+}
+
+static void add_opens(WgGraph *g, int pt, char *list, bool secret)
+{
+	for (char *tok = strtok(list, ","); tok; tok = strtok(NULL, ",")) {
+		char a[5], b[5];
+		if (!route_names(tok, a, b))
+			continue;
+		int ia = wg_find(g, a), ib = wg_find(g, b);
+		if (ia < 0 || ib < 0)
+			continue;
+		int path[16], np = 0;
+		if (!route_path(g, ia, ib, 0, path, &np))
+			continue;
+		WgPoint *p = &g->p[pt];
+		int *arr = secret ? p->opens2 : p->opens;
+		int *cnt = secret ? &p->nopens2 : &p->nopens;
+		for (int k = 0; k < np && *cnt < WG_MAX_OPENS; k++) {
+			arr[(*cnt)++] = path[k];
+			g->e[path[k]].named = true;
+		}
+	}
+}
+
+static void add_unlocks(WgGraph *g, int pt, char *list)
+{
+	for (char *tok = strtok(list, ","); tok; tok = strtok(NULL, ",")) {
+		int i = strlen(tok) == 4 ? wg_find(g, tok) : -1;
+		if (i >= 0 && g->p[pt].nunlock < WG_MAX_OPENS)
+			g->p[pt].unlock[g->p[pt].nunlock++] = i;
+	}
+}
+
+void wg_add_points(WgGraph *g, const char *text, int len)
+{
+	char line[512];
+	int pos = 0;
+	while (pos < len) {
+		int n = 0;
+		while (pos < len && text[pos] != '\n' && n < (int)sizeof line - 1)
+			line[n++] = text[pos++];
+		while (pos < len && text[pos] != '\n')
+			pos++;
+		pos++;
+		while (n && line[n - 1] == '\r')
+			n--;
+		line[n] = 0;
+		char *f[10];
+		int nf = split_line(line, f, 10);
+		if (nf < 5 || strlen(f[1]) != 4)
+			continue;
+		int pt = add_point(g, f[1]);
+		if (pt < 0)
+			continue;
+		add_unlocks(g, pt, f[3]);
+		add_opens(g, pt, f[4], false);
+		if (nf > 7)
+			add_opens(g, pt, f[7], true);
+	}
+}
+
+bool wg_is_stop(const WgGraph *g, int i)
+{
+	return g->p[i].kind != WG_WAY;
+}
+
+void wg_state(const WgGraph *g, const bool *cleared, const bool *secret, bool *open, bool *avail)
+{
+	bool listed[WG_MAX_POINTS];     // made available by a cleared point's unlock list
+	for (int e = 0; e < g->ne; e++)
+		open[e] = false;
+	for (int i = 0; i < g->np; i++)
+		avail[i] = g->p[i].kind == WG_START, listed[i] = false;
+	for (int i = 0; i < g->np; i++) {
+		const WgPoint *p = &g->p[i];
+		if (!(p->kind == WG_START || (cleared && cleared[i])))
+			continue;
+		for (int k = 0; k < p->nopens; k++)
+			open[p->opens[k]] = true;
+		if (secret && secret[i])
+			for (int k = 0; k < p->nopens2; k++)
+				open[p->opens2[k]] = true;
+		for (int k = 0; k < p->nunlock; k++)
+			listed[p->unlock[k]] = true;
+		// a start that lists nothing (world 6, 8) opens its own roads
+		if (p->kind == WG_START && !p->nopens)
+			for (int e = 0; e < g->ne; e++)
+				if (g->e[e].a == i && !g->e[e].named)
+					open[e] = true;
+	}
+	// A road no list names, next to a fork, is open once one end is reached.
+	bool changed = true;
+	while (changed) {
+		changed = false;
+		for (int e = 0; e < g->ne; e++) {
+			const WgEdge *E = &g->e[e];
+			if (!open[e] && !E->named &&
+			    (g->p[E->a].kind == WG_FORK || g->p[E->b].kind == WG_FORK) &&
+			    (avail[E->a] || avail[E->b])) {
+				open[e] = true;
+				changed = true;
+			}
+			if (open[e]) {
+				if (!avail[E->a]) avail[E->a] = changed = true;
+				if (!avail[E->b]) avail[E->b] = changed = true;
+			}
+		}
+	}
+	for (int i = 0; i < g->np; i++)
+		if (listed[i])
+			avail[i] = true;
+}
+
+int wg_ways(const WgGraph *g, int from, const bool *open, WgWay *out, int max)
+{
+	int n = 0;
+	for (int e = 0; e < g->ne && n < max; e++) {
+		if (!open[e])
+			continue;
+		const WgEdge *E = &g->e[e];
+		if (E->a != from && E->b != from)
+			continue;
+		bool fwd = E->a == from;
+		WgWay *w = &out[n++];
+		w->dest = fwd ? E->b : E->a;
+		w->n = E->n;
+		for (int k = 0; k < E->n; k++) {
+			w->pt[k] = fwd ? E->pt[k] : E->pt[E->n - 1 - k];
+			// the step from k to k+1 uses the road's own flag for that stretch
+			w->jump[k] = fwd ? E->jump[k] : (k + 1 < E->n ? E->jump[E->n - 2 - k] : false);
+		}
+	}
+	return n;
+}
