@@ -1,57 +1,62 @@
-// BRLYT reader and drawer. See layout.h.
+// Layout drawing with citro2d. Parsing lives in lytcore.c. See layout.h.
 #include <3ds.h>
 #include <citro2d.h>
+#include <dirent.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 #include "layout.h"
 #include "u8arc.h"
 #include "gxtex.h"
 
-#define MAX_PANES 256
-#define MAX_TEX   64
-#define MAX_MAT   128
-
-typedef struct {
-	char name[17];
-	int kind;               // 0 pane, 1 picture, 2 text, 3 window, 4 bounding
-	int parent;
-	bool visible;
-	int origin;
-	float alpha;
-	float tx, ty, rz, sx, sy, w, h;
-	int mat;                // picture/window material, -1 if none
-	u8 vcol_a[4];           // vertex alphas (TL, TR, BL, BR)
-} Pane;
-
-typedef struct {
-	int tex;                // index into Layout.tex, -1 if none
-} Mat;
+#define MAX_ANIMS 48
+#define MAX_BAKED 8
+#define MAX_FONTS 6
+#define MAX_SHEETS 8
 
 typedef struct {
 	C3D_Tex tex;
-	Tex3DS_SubTexture sub;
+	int w, h, tw, th;       // image size and (power of two) texture size
 	bool ok;
+	bool resampled;         // stretched to a power of two (repeat wrap)
 } LTex;
+
+typedef struct {
+	LTex t;
+	int src;                // layout texture index
+	u8 black[3], white[3];
+	u32 stamp;
+} Baked;
+
+typedef struct {
+	char name[64];
+	bool tried, ok;
+	u8 *file;
+	LytFont f;
+	LTex sheet[MAX_SHEETS];
+} FontRes;
 
 struct Layout {
 	U8Arc arc;
-	float width, height;
-	Pane pane[MAX_PANES];
-	int npane;
-	Mat mat[MAX_MAT];
-	int nmat;
-	LTex tex[MAX_TEX];
-	int ntex;
+	Lyt *lyt;
+	LTex tex[LYT_MAX_TEXS];
+	bool want_repeat[LYT_MAX_TEXS];
+	LytAnim *anim[MAX_ANIMS];
+	char anim_name[MAX_ANIMS][48];
+	int nanim;
+	Baked baked[MAX_BAKED];
+	u32 stamp;
+	FontRes *font[LYT_MAX_FONTS];
 };
 
 static char g_err[96];
 const char *layout_error(void) { return g_err; }
 
-static unsigned be16(const u8 *p) { return p[0] << 8 | p[1]; }
-static unsigned be32(const u8 *p) { return (unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
-static float bef(const u8 *p) { union { u32 u; float f; } v; v.u = be32(p); return v.f; }
+static FontRes g_fonts[MAX_FONTS];
+static int g_nfonts;
+
+// ------------------------------------------------------------ textures
 
 static int pow2(int v)
 {
@@ -61,24 +66,9 @@ static int pow2(int v)
 	return p;
 }
 
-// Load one TPL from arc/timg/ into a GPU texture (halved until it fits 1024).
-static bool load_tex(Layout *l, LTex *t, const char *name)
+// Upload RGBA8 pixels (w x h, may be resampled to a power of two first).
+static bool upload(LTex *t, u32 *lin, int w, int h, bool stretch)
 {
-	char path[96];
-	snprintf(path, sizeof path, "arc/timg/%s", name);
-	unsigned size;
-	const u8 *d = u8_find(&l->arc, path, &size);
-	int fmt, w, h;
-	const u8 *px;
-	if (!d || !tpl_image(d, size, 0, &fmt, &w, &h, &px))
-		return false;
-	u32 *lin = malloc((size_t)w * h * 4);
-	if (!lin)
-		return false;
-	if (!gx_decode(fmt, px, w, h, lin)) {
-		free(lin);
-		return false;
-	}
 	while (w > 1024 || h > 1024) {   // box-halve oversized images
 		int nw = (w + 1) / 2, nh = (h + 1) / 2;
 		for (int y = 0; y < nh; y++)
@@ -88,26 +78,240 @@ static bool load_tex(Layout *l, LTex *t, const char *name)
 		h = nh;
 	}
 	int tw = pow2(w), th = pow2(h);
+	u32 *src = lin;
+	u32 *tmp = NULL;
+	if (stretch && (tw != w || th != h)) {   // repeat wrap needs the image to fill its texture
+		tmp = malloc((size_t)tw * th * 4);
+		if (tmp) {
+			for (int y = 0; y < th; y++)
+				for (int x = 0; x < tw; x++)
+					tmp[y * tw + x] = lin[(y * h / th) * w + (x * w / tw)];
+			src = tmp;
+			w = tw;
+			h = th;
+			t->resampled = true;
+		}
+	}
 	if (!C3D_TexInit(&t->tex, tw, th, GPU_RGBA8)) {
-		free(lin);
+		free(tmp);
 		return false;
 	}
-	c3d_swizzle_rgba8(lin, w, h, (u32 *)t->tex.data, tw, th);
-	free(lin);
+	c3d_swizzle_rgba8(src, w, h, (u32 *)t->tex.data, tw, th);
+	free(tmp);
 	GSPGPU_FlushDataCache(t->tex.data, t->tex.size);
 	C3D_TexSetFilter(&t->tex, GPU_LINEAR, GPU_LINEAR);
-	t->sub.width = w;
-	t->sub.height = h;
-	t->sub.left = 0.0f;
-	t->sub.top = 1.0f;
-	t->sub.right = (float)w / tw;
-	t->sub.bottom = 1.0f - (float)h / th;
+	t->w = w;
+	t->h = h;
+	t->tw = tw;
+	t->th = th;
 	t->ok = true;
 	return true;
 }
 
+static void free_tex(LTex *t)
+{
+	if (t->ok)
+		C3D_TexDelete(&t->tex);
+	memset(t, 0, sizeof *t);
+}
+
+static u32 *decode_tpl(const Layout *l, const char *name, int *w, int *h)
+{
+	char path[96];
+	snprintf(path, sizeof path, "arc/timg/%s", name);
+	unsigned size;
+	const u8 *d = u8_find(&l->arc, path, &size);
+	int fmt;
+	const u8 *px;
+	if (!d || !tpl_image(d, size, 0, &fmt, w, h, &px))
+		return NULL;
+	u32 *lin = malloc((size_t)*w * *h * 4);
+	if (!lin)
+		return NULL;
+	if (!gx_decode(fmt, px, *w, *h, lin)) {
+		free(lin);
+		return NULL;
+	}
+	return lin;
+}
+
+static bool load_tex(Layout *l, int i)
+{
+	int w, h;
+	u32 *lin = decode_tpl(l, l->lyt->tex_name[i], &w, &h);
+	if (!lin)
+		return false;
+	bool ok = upload(&l->tex[i], lin, w, h, l->want_repeat[i]);
+	free(lin);
+	return ok;
+}
+
+// ------------------------------------------------------------ files
+
+static bool find_file(const char *dir, const char *name, int depth, char *out, size_t n)
+{
+	DIR *d = opendir(dir);
+	if (!d)
+		return false;
+	struct dirent *e;
+	bool found = false;
+	while (!found && (e = readdir(d))) {
+		if (e->d_name[0] == '.')
+			continue;
+		char path[256];
+		snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+		if (strcasecmp(e->d_name, name) == 0) {
+			snprintf(out, n, "%s", path);
+			found = true;
+		} else if (depth > 0 && e->d_type == DT_DIR) {
+			found = find_file(path, name, depth - 1, out, n);
+		}
+	}
+	closedir(d);
+	return found;
+}
+
+static u8 *read_file(const char *path, unsigned *size)
+{
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	long n = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	u8 *b = n > 0 ? malloc((size_t)n) : NULL;
+	if (!b || fread(b, 1, (size_t)n, f) != (size_t)n) {
+		free(b);
+		fclose(f);
+		return NULL;
+	}
+	fclose(f);
+	*size = (unsigned)n;
+	return b;
+}
+
+// LZ77 types 0x10 and 0x11 (the game also stores some files raw).
+static u8 *unlz(u8 *in, unsigned *size)
+{
+	if (*size < 8 || (in[0] != 0x10 && in[0] != 0x11))
+		return in;
+	unsigned out_n = in[1] | in[2] << 8 | in[3] << 16, p = 4;
+	if (!out_n) {
+		out_n = in[4] | in[5] << 8 | in[6] << 16 | (unsigned)in[7] << 24;
+		p = 8;
+	}
+	if (out_n > (8u << 20))
+		return in;
+	u8 *out = malloc(out_n);
+	if (!out)
+		return in;
+	unsigned o = 0;
+	while (o < out_n && p < *size) {
+		u8 flags = in[p++];
+		for (int i = 0; i < 8 && o < out_n && p < *size; i++) {
+			if (!(flags & (0x80 >> i))) {
+				out[o++] = in[p++];
+				continue;
+			}
+			unsigned len, pos;
+			if (in[0] == 0x10) {
+				if (p + 2 > *size) break;
+				len = (in[p] >> 4) + 3;
+				pos = (((in[p] & 15) << 8) | in[p + 1]) + 1;
+				p += 2;
+			} else {
+				unsigned a = in[p];
+				if (a >> 4 == 0) {
+					if (p + 3 > *size) break;
+					len = (((a & 15) << 4) | (in[p + 1] >> 4)) + 17;
+					pos = (((in[p + 1] & 15) << 8) | in[p + 2]) + 1;
+					p += 3;
+				} else if (a >> 4 == 1) {
+					if (p + 4 > *size) break;
+					len = (((a & 15) << 12) | (in[p + 1] << 4) | (in[p + 2] >> 4)) + 273;
+					pos = (((in[p + 2] & 15) << 8) | in[p + 3]) + 1;
+					p += 4;
+				} else {
+					if (p + 2 > *size) break;
+					len = (a >> 4) + 1;
+					pos = (((a & 15) << 8) | in[p + 1]) + 1;
+					p += 2;
+				}
+			}
+			if (pos > o)
+				goto done;
+			for (unsigned k = 0; k < len && o < out_n; k++, o++)
+				out[o] = out[o - pos];
+		}
+	}
+done:
+	free(in);
+	*size = out_n;
+	return out;
+}
+
+// ------------------------------------------------------------ fonts
+
+static FontRes *get_font(Layout *l, const char *name)
+{
+	for (int i = 0; i < g_nfonts; i++)
+		if (strcmp(g_fonts[i].name, name) == 0)
+			return g_fonts[i].ok ? &g_fonts[i] : NULL;
+	if (g_nfonts >= MAX_FONTS)
+		return NULL;
+	FontRes *fr = &g_fonts[g_nfonts++];
+	memset(fr, 0, sizeof *fr);
+	snprintf(fr->name, sizeof fr->name, "%s", name);
+	unsigned size = 0;
+	u8 *data = NULL;
+	char path[96];
+	snprintf(path, sizeof path, "arc/font/%s", name);
+	const u8 *inarc = u8_find(&l->arc, path, &size);
+	if (inarc && (data = malloc(size)))
+		memcpy(data, inarc, size);
+	if (!data) {
+		char found[256];
+		if (find_file("sdmc:/nsmbw/files", name, 4, found, sizeof found))
+			data = read_file(found, &size);
+	}
+	if (!data)
+		return NULL;
+	data = unlz(data, &size);
+	if (!lytfont_parse(&fr->f, data, size)) {
+		free(data);
+		return NULL;
+	}
+	fr->file = data;
+	for (int s = 0; s < fr->f.nsheets && s < MAX_SHEETS; s++) {
+		const u8 *px = lytfont_sheet(&fr->f, s);
+		u32 *lin = malloc((size_t)fr->f.sheet_w * fr->f.sheet_h * 4);
+		if (!lin || !px || !gx_decode(fr->f.sheet_fmt, px, fr->f.sheet_w, fr->f.sheet_h, lin) ||
+		    !upload(&fr->sheet[s], lin, fr->f.sheet_w, fr->f.sheet_h, false)) {
+			free(lin);
+			continue;
+		}
+		free(lin);
+	}
+	fr->ok = true;
+	return fr;
+}
+
+void layout_shutdown(void)
+{
+	for (int i = 0; i < g_nfonts; i++) {
+		for (int s = 0; s < MAX_SHEETS; s++)
+			free_tex(&g_fonts[i].sheet[s]);
+		free(g_fonts[i].file);
+	}
+	memset(g_fonts, 0, sizeof g_fonts);
+	g_nfonts = 0;
+}
+
+// ------------------------------------------------------------ loading
+
 static void first_blyt(const char *path, const unsigned char *d, unsigned s, void *ud)
 {
+	(void)d; (void)s;
 	char *out = ud;
 	size_t n = strlen(path);
 	if (!out[0] && n > 6 && strcmp(path + n - 6, ".brlyt") == 0)
@@ -132,82 +336,23 @@ Layout *layout_load(const char *arc_path, const char *blyt)
 		u8_each(&l->arc, "arc/blyt/", first_blyt, path);
 	unsigned size;
 	const u8 *f = path[0] ? u8_find(&l->arc, path, &size) : NULL;
-	if (!f || size < 16 || memcmp(f, "RLYT", 4) != 0) {
+	l->lyt = f ? calloc(1, sizeof *l->lyt) : NULL;
+	if (!l->lyt || !lyt_parse(l->lyt, f, size)) {
 		snprintf(g_err, sizeof g_err, "no layout in %s", arc_path);
 		layout_free(l);
 		return NULL;
 	}
-
-	char texnames[MAX_TEX][64];
-	int stack[32], sp = 0, last = -1;
-	unsigned off = be16(f + 12);
-	int nsec = be16(f + 14);
-	for (int s = 0; s < nsec && off + 8 <= size; s++) {
-		const u8 *sec = f + off;
-		unsigned ssize = be32(sec + 4);
-		if (ssize < 8 || off + ssize > size)
-			break;
-		if (!memcmp(sec, "lyt1", 4)) {
-			l->width = bef(sec + 12);
-			l->height = bef(sec + 16);
-		} else if (!memcmp(sec, "txl1", 4)) {
-			int n = be16(sec + 8);
-			const u8 *tab = sec + 12;
-			for (int i = 0; i < n && i < MAX_TEX; i++) {
-				const char *nm = (const char *)(tab + be32(tab + i * 8));
-				snprintf(texnames[i], 64, "%s", nm);
-				l->ntex = i + 1;
-			}
-		} else if (!memcmp(sec, "mat1", 4)) {
-			int n = be16(sec + 8);
-			for (int i = 0; i < n && i < MAX_MAT; i++) {
-				const u8 *m = sec + be32(sec + 12 + i * 4);
-				unsigned flags = be32(m + 0x3C);
-				int ntexmap = flags & 0xF;
-				l->mat[i].tex = ntexmap ? (int)be16(m + 0x40) : -1;
-				l->nmat = i + 1;
-			}
-		} else if (!memcmp(sec, "pan1", 4) || !memcmp(sec, "pic1", 4) ||
-		           !memcmp(sec, "txt1", 4) || !memcmp(sec, "wnd1", 4) ||
-		           !memcmp(sec, "bnd1", 4)) {
-			if (l->npane < MAX_PANES) {
-				Pane *p = &l->pane[l->npane];
-				memset(p, 0, sizeof *p);
-				p->kind = !memcmp(sec, "pic1", 4) ? 1 : !memcmp(sec, "txt1", 4) ? 2 :
-				          !memcmp(sec, "wnd1", 4) ? 3 : !memcmp(sec, "bnd1", 4) ? 4 : 0;
-				p->visible = sec[8] & 1;
-				p->origin = sec[9];
-				p->alpha = sec[10] / 255.0f;
-				memcpy(p->name, sec + 12, 16);
-				p->tx = bef(sec + 36);
-				p->ty = bef(sec + 40);
-				p->rz = bef(sec + 56);
-				p->sx = bef(sec + 60);
-				p->sy = bef(sec + 64);
-				p->w = bef(sec + 68);
-				p->h = bef(sec + 72);
-				p->parent = sp > 0 ? stack[sp - 1] : -1;
-				p->mat = -1;
-				for (int k = 0; k < 4; k++)
-					p->vcol_a[k] = 255;
-				if (p->kind == 1 && ssize >= 96) {
-					for (int k = 0; k < 4; k++)
-						p->vcol_a[k] = sec[76 + k * 4 + 3];
-					p->mat = be16(sec + 92);
-				}
-				last = l->npane++;
-			}
-		} else if (!memcmp(sec, "pas1", 4)) {
-			if (sp < 32 && last >= 0)
-				stack[sp++] = last;
-		} else if (!memcmp(sec, "pae1", 4)) {
-			if (sp > 0)
-				sp--;
+	// textures whose materials repeat or mirror need to fill a power-of-two texture
+	for (int m = 0; m < l->lyt->nmat; m++)
+		for (int k = 0; k < l->lyt->mat[m].ntexmap; k++) {
+			const LytTexMap *tm = &l->lyt->mat[m].tm[k];
+			if ((tm->wrap_s || tm->wrap_t) && tm->tex < LYT_MAX_TEXS)
+				l->want_repeat[tm->tex] = true;
 		}
-		off += ssize;
-	}
-	for (int i = 0; i < l->ntex; i++)
-		load_tex(l, &l->tex[i], texnames[i]);
+	for (int i = 0; i < l->lyt->ntex; i++)
+		load_tex(l, i);
+	for (int i = 0; i < l->lyt->nfont && i < LYT_MAX_FONTS; i++)
+		l->font[i] = get_font(l, l->lyt->font_name[i]);
 	return l;
 }
 
@@ -215,104 +360,468 @@ void layout_free(Layout *l)
 {
 	if (!l)
 		return;
-	for (int i = 0; i < l->ntex; i++)
-		if (l->tex[i].ok)
-			C3D_TexDelete(&l->tex[i].tex);
+	for (int i = 0; i < LYT_MAX_TEXS; i++)
+		free_tex(&l->tex[i]);
+	for (int i = 0; i < MAX_BAKED; i++)
+		free_tex(&l->baked[i].t);
+	for (int i = 0; i < l->nanim; i++) {
+		if (l->anim[i]) {
+			lytanim_free(l->anim[i]);
+			free(l->anim[i]);
+		}
+	}
 	u8_close(&l->arc);
+	free(l->lyt);
 	free(l);
 }
 
+Lyt *layout_data(Layout *l) { return l->lyt; }
+
+// ------------------------------------------------------------ panes
+
+int layout_pane(Layout *l, const char *name) { return lyt_find_pane(l->lyt, name); }
+
 bool layout_set_visible(Layout *l, const char *name, bool v)
 {
-	for (int i = 0; i < l->npane; i++)
-		if (strncmp(l->pane[i].name, name, 16) == 0) {
-			l->pane[i].visible = v;
-			return true;
-		}
-	return false;
+	int i = lyt_find_pane(l->lyt, name);
+	if (i < 0)
+		return false;
+	l->lyt->pane[i].visible = l->lyt->base_pane[i].visible = v;
+	return true;
 }
 
-// Visible and alpha both inherit down the tree.
-static bool pane_shown(const Layout *l, int i, float *alpha)
+bool layout_set_text(Layout *l, const char *name, const char *text)
 {
-	float a = 1.0f;
-	for (int k = i; k >= 0; k = l->pane[k].parent) {
-		if (!l->pane[k].visible)
-			return false;
-		a *= l->pane[k].alpha;
+	int i = lyt_find_pane(l->lyt, name);
+	if (i < 0)
+		return false;
+	lyt_set_text(l->lyt, i, text);
+	memcpy(l->lyt->base_pane[i].text, l->lyt->pane[i].text, sizeof l->lyt->pane[i].text);
+	l->lyt->base_pane[i].text_len = l->lyt->pane[i].text_len;
+	return true;
+}
+
+bool layout_set_alpha(Layout *l, const char *name, float a)
+{
+	int i = lyt_find_pane(l->lyt, name);
+	if (i < 0)
+		return false;
+	l->lyt->pane[i].alpha = l->lyt->base_pane[i].alpha = a;
+	return true;
+}
+
+bool layout_nudge(Layout *l, const char *name, float dx, float dy)
+{
+	int i = lyt_find_pane(l->lyt, name);
+	if (i < 0)
+		return false;
+	l->lyt->base_pane[i].tx += dx;
+	l->lyt->base_pane[i].ty += dy;
+	l->lyt->pane[i].tx += dx;
+	l->lyt->pane[i].ty += dy;
+	return true;
+}
+
+// ------------------------------------------------------------ animations
+
+typedef struct { Layout *l; const char *part; int found; } AnimSearch;
+
+static void find_anim(const char *path, const unsigned char *d, unsigned size, void *ud)
+{
+	AnimSearch *s = ud;
+	(void)d; (void)size;
+	if (s->found >= 0 || !strstr(path, s->part))
+		return;
+	Layout *l = s->l;
+	if (l->nanim >= MAX_ANIMS)
+		return;
+	LytAnim *a = calloc(1, sizeof *a);
+	if (!a)
+		return;
+	if (!lytanim_parse(a, d, size)) {
+		free(a);
+		return;
 	}
-	*alpha = a;
-	return a > 0.004f;
+	lytanim_bind(a, l->lyt);
+	const char *base = strrchr(path, '/');
+	snprintf(l->anim_name[l->nanim], sizeof l->anim_name[0], "%s", base ? base + 1 : path);
+	l->anim[l->nanim] = a;
+	s->found = l->nanim++;
 }
 
-static void draw_pane(const Layout *l, int i, float alpha)
+int layout_anim(Layout *l, const char *part)
 {
-	const Pane *p = &l->pane[i];
-	// build this pane's transform: parents first (layout y points up)
-	int chain[32], n = 0;
-	for (int k = i; k >= 0 && n < 32; k = l->pane[k].parent)
+	for (int i = 0; i < l->nanim; i++)
+		if (strstr(l->anim_name[i], part))
+			return i;
+	AnimSearch s = { l, part, -1 };
+	u8_each(&l->arc, "arc/anim/", find_anim, &s);
+	return s.found;
+}
+
+int layout_anim_frames(Layout *l, int a)
+{
+	return a >= 0 && a < l->nanim ? l->anim[a]->frames : 0;
+}
+
+const char *layout_anim_name(Layout *l, int a)
+{
+	return a >= 0 && a < l->nanim ? l->anim_name[a] : "";
+}
+
+void layout_pose(Layout *l, int n, const int *anims, const float *frames)
+{
+	lyt_reset(l->lyt);
+	for (int i = 0; i < n; i++)
+		if (anims[i] >= 0 && anims[i] < l->nanim)
+			lytanim_apply(l->anim[anims[i]], l->lyt, frames[i]);
+}
+
+void layout_pose1(Layout *l, int anim, float frame)
+{
+	layout_pose(l, 1, &anim, &frame);
+}
+
+// ------------------------------------------------------------ drawing
+
+static inline u8 b8(float v)
+{
+	return (u8)(v < 0 ? 0 : v > 255 ? 255 : v + 0.5f);
+}
+
+static inline float clamp255(float v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+// A texture with the material's black colour baked in: black + (white - black) * texel.
+static LTex *baked_tex(Layout *l, int tex, const LytMat *m)
+{
+	u8 bl[3], wh[3];
+	for (int c = 0; c < 3; c++) {
+		bl[c] = b8(m->black[c]) & 0xF8;
+		wh[c] = b8(m->white[c]) & 0xF8;
+	}
+	Baked *oldest = &l->baked[0];
+	for (int i = 0; i < MAX_BAKED; i++) {
+		Baked *b = &l->baked[i];
+		if (b->t.ok && b->src == tex && !memcmp(b->black, bl, 3) && !memcmp(b->white, wh, 3)) {
+			b->stamp = ++l->stamp;
+			return &b->t;
+		}
+		if (!b->t.ok || b->stamp < oldest->stamp)
+			oldest = b;
+	}
+	int w, h;
+	u32 *lin = decode_tpl(l, l->lyt->tex_name[tex], &w, &h);
+	if (!lin)
+		return NULL;
+	for (int i = 0; i < w * h; i++) {
+		u32 p = lin[i];
+		unsigned ch[3] = { p >> 24, (p >> 16) & 255, (p >> 8) & 255 };
+		for (int c = 0; c < 3; c++)
+			ch[c] = (unsigned)(bl[c] + ((int)wh[c] - (int)bl[c]) * (int)ch[c] / 255) & 255;
+		lin[i] = ch[0] << 24 | ch[1] << 16 | ch[2] << 8 | (p & 255);
+	}
+	free_tex(&oldest->t);
+	bool ok = upload(&oldest->t, lin, w, h, l->want_repeat[tex]);
+	free(lin);
+	if (!ok)
+		return NULL;
+	oldest->src = tex;
+	memcpy(oldest->black, bl, 3);
+	memcpy(oldest->white, wh, 3);
+	oldest->stamp = ++l->stamp;
+	return &oldest->t;
+}
+
+static bool needs_bake(const LytMat *m)
+{
+	return m->black[0] > 4 || m->black[1] > 4 || m->black[2] > 4;
+}
+
+typedef struct {
+	float alpha;          // pane world alpha
+	float flip_u, flip_v; // frame flips
+} DrawCtx;
+
+static GPU_TEXTURE_WRAP_PARAM wrap_mode(int w)
+{
+	return w == 1 ? GPU_REPEAT : w == 2 ? GPU_MIRRORED_REPEAT : GPU_CLAMP_TO_EDGE;
+}
+
+// Material colour for a corner: white register * vertex colour * alpha.
+static u32 corner_color(const LytMat *m, const float *vc, float alpha)
+{
+	float r = m->white[0] * vc[0] / 255.0f, g = m->white[1] * vc[1] / 255.0f,
+	      b = m->white[2] * vc[2] / 255.0f;
+	float a = (m->white[3] / 255.0f) * (vc[3] / 255.0f) * alpha * 255.0f;
+	return C2D_Color32(b8(clamp255(r)), b8(clamp255(g)), b8(clamp255(b)), b8(clamp255(a)));
+}
+
+static void set_blend(const LytMat *m, bool on)
+{
+	if (!m->has_blend || m->blend_dst != 1)   // only additive blending is special
+		return;
+	C2D_Flush();
+	if (on)
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE,
+		               GPU_SRC_ALPHA, GPU_ONE);
+	else
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+		               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+
+// Draw a rectangle (x, y, w, h in pane units, y down) textured from the
+// material's first texture over image-space uv corners TL TR BL BR.
+static void draw_rect(Layout *l, const LytMat *m, float x, float y, float w, float h,
+                      const float uv[4][2], const float (*vcol)[4], float alpha)
+{
+	if (w <= 0 || h <= 0)
+		return;
+	u32 col[4];
+	for (int k = 0; k < 4; k++)
+		col[k] = corner_color(m, vcol[k], alpha);
+	LTex *t = NULL;
+	int ti = m->ntexmap > 0 ? m->tm[0].tex : -1;
+	if (ti >= 0 && ti < l->lyt->ntex) {
+		t = &l->tex[ti];
+		if (!t->ok)
+			t = NULL;
+		else if (needs_bake(m)) {
+			LTex *b = baked_tex(l, ti, m);
+			if (b)
+				t = b;
+		}
+	}
+	set_blend(m, true);
+	if (!t) {
+		C2D_DrawRectangle(x, y, 0, w, h, col[0], col[1], col[2], col[3]);
+	} else {
+		// texture SRT (translate and scale; rotation of the texture is rare)
+		const LytSRT *s = m->nsrt > 0 ? &m->srt[0] : NULL;
+		float u[4], v[4];
+		for (int k = 0; k < 4; k++) {
+			u[k] = uv[k][0];
+			v[k] = uv[k][1];
+			if (s) {
+				float du = u[k] - 0.5f, dv = v[k] - 0.5f;
+				float c = 1.0f, sn = 0.0f;
+				if (s->rot != 0.0f) {
+					c = cosf(s->rot * (float)M_PI / 180.0f);
+					sn = sinf(s->rot * (float)M_PI / 180.0f);
+				}
+				u[k] = s->sx * c * du - s->sy * sn * dv + s->tx + 0.5f;
+				v[k] = s->sx * sn * du + s->sy * c * dv + s->ty + 0.5f;
+			}
+		}
+		Tex3DS_SubTexture sub;
+		sub.width = (u16)t->w;
+		sub.height = (u16)t->h;
+		float fw = (float)t->w / t->tw, fh = (float)t->h / t->th;
+		// image space (0 top .. 1 bottom) -> texture space; use TL and BR as the
+		// rectangle, flips come from their order
+		sub.left = u[0] * fw;
+		sub.right = u[3] * fw;
+		sub.top = 1.0f - v[0] * fh;
+		sub.bottom = 1.0f - v[3] * fh;
+		C3D_TexSetWrap(&t->tex, wrap_mode(m->tm[0].wrap_s), wrap_mode(m->tm[0].wrap_t));
+		C2D_Image img = { &t->tex, &sub };
+		C2D_ImageTint tint;
+		tint.corners[0].color = col[0]; tint.corners[0].blend = 0;
+		tint.corners[1].color = col[1]; tint.corners[1].blend = 0;
+		tint.corners[2].color = col[2]; tint.corners[2].blend = 0;
+		tint.corners[3].color = col[3]; tint.corners[3].blend = 0;
+		C2D_DrawParams dp = { { x, y, w, h }, { 0, 0 }, 0.0f, 0.0f };
+		C2D_DrawImage(img, &dp, &tint);
+	}
+	set_blend(m, false);
+}
+
+static void draw_picture(Layout *l, const LytPane *p, float alpha)
+{
+	if (p->mat < 0 || p->mat >= l->lyt->nmat)
+		return;
+	float ox = (p->origin % 3) * 0.5f * p->w, oy = (p->origin / 3) * 0.5f * p->h;
+	draw_rect(l, &l->lyt->mat[p->mat], -ox, -oy, p->w, p->h, p->tc, (const float (*)[4])p->vcol, alpha);
+}
+
+// Texture size of a frame material (for window geometry).
+static bool frame_tex_size(Layout *l, int mat, float *w, float *h)
+{
+	if (mat < 0 || mat >= l->lyt->nmat || l->lyt->mat[mat].ntexmap < 1)
+		return false;
+	int ti = l->lyt->mat[mat].tm[0].tex;
+	if (ti < 0 || ti >= l->lyt->ntex || !l->tex[ti].ok)
+		return false;
+	*w = (float)l->tex[ti].w;
+	*h = (float)l->tex[ti].h;
+	return true;
+}
+
+static void draw_window(Layout *l, const LytPane *p, float alpha)
+{
+	float ox = (p->origin % 3) * 0.5f * p->w, oy = (p->origin / 3) * 0.5f * p->h;
+	float W = p->w, H = p->h;
+	float fw[8] = { 0 }, fh[8] = { 0 };
+	bool have[8] = { 0 };
+	for (int i = 0; i < p->nframes && i < 8; i++)
+		have[i] = frame_tex_size(l, p->frame[i].mat, &fw[i], &fh[i]);
+	// frame thickness: widest left / right pieces, tallest top / bottom pieces
+	float fl = 0, fr = 0, ft = 0, fb = 0;
+	if (p->nframes >= 8) {
+		fl = have[4] ? fw[4] : 0; fr = have[5] ? fw[5] : 0;
+		ft = have[6] ? fh[6] : 0; fb = have[7] ? fh[7] : 0;
+	} else if (p->nframes >= 4) {
+		fl = have[0] ? fw[0] : 0; fr = have[1] ? fw[1] : 0;
+		ft = have[0] ? fh[0] : 0; fb = have[2] ? fh[2] : 0;
+	}
+	if (p->content_mat >= 0 && p->content_mat < l->lyt->nmat) {
+		float cx0 = fl - p->inflate[0], cy0 = ft - p->inflate[2];
+		float cx1 = W - fr + p->inflate[1], cy1 = H - fb + p->inflate[3];
+		draw_rect(l, &l->lyt->mat[p->content_mat], -ox + cx0, -oy + cy0, cx1 - cx0, cy1 - cy0,
+		          p->tc, (const float (*)[4])p->vcol, alpha);
+	}
+	// frame pieces: LT RT LB RB L R T B
+	static const float white[4][4] = { {255,255,255,255}, {255,255,255,255}, {255,255,255,255}, {255,255,255,255} };
+	for (int i = 0; i < p->nframes && i < 8; i++) {
+		if (!have[i])
+			continue;
+		float x = 0, y = 0, w = fw[i], h = fh[i];
+		switch (i) {
+		case 0: break;
+		case 1: x = W - fw[i]; break;
+		case 2: y = H - fh[i]; break;
+		case 3: x = W - fw[i]; y = H - fh[i]; break;
+		case 4: y = have[0] ? fh[0] : 0; h = H - y - (have[2] ? fh[2] : 0); break;
+		case 5: x = W - fw[i]; y = have[1] ? fh[1] : 0; h = H - y - (have[3] ? fh[3] : 0); break;
+		case 6: x = have[0] ? fw[0] : 0; w = W - x - (have[1] ? fw[1] : 0); break;
+		case 7: x = have[2] ? fw[2] : 0; y = H - fh[i]; w = W - x - (have[3] ? fw[3] : 0); break;
+		}
+		float uv[4][2] = { {0, 0}, {1, 0}, {0, 1}, {1, 1} };
+		int fl_ = p->frame[i].flip;
+		bool fx = fl_ == 1 || fl_ == 4, fy = fl_ == 2 || fl_ == 4;
+		if (fx) { float t0 = uv[0][0]; uv[0][0] = uv[2][0] = uv[1][0]; uv[1][0] = uv[3][0] = t0; }
+		if (fy) { float t0 = uv[0][1]; uv[0][1] = uv[1][1] = uv[2][1]; uv[2][1] = uv[3][1] = t0; }
+		draw_rect(l, &l->lyt->mat[p->frame[i].mat], -ox + x, -oy + y, w, h, uv, white, alpha);
+	}
+}
+
+static void draw_text(Layout *l, const LytPane *p, float alpha)
+{
+	if (p->font < 0 || p->font >= LYT_MAX_FONTS || !l->font[p->font] || p->text_len == 0)
+		return;
+	if (p->mat < 0 || p->mat >= l->lyt->nmat)
+		return;
+	FontRes *fr = l->font[p->font];
+	const LytMat *m = &l->lyt->mat[p->mat];
+	LytQuad q[LYT_TEXT_MAX];
+	int n = lyt_text_quads(&fr->f, p, q, LYT_TEXT_MAX);
+	float ox = (p->origin % 3) * 0.5f * p->w, oy = (p->origin / 3) * 0.5f * p->h;
+	// the top colour applies to the first line's top, the bottom colour to the last line's bottom
+	float vtop = 0, vbot = p->h;
+	set_blend(m, true);
+	for (int i = 0; i < n; i++) {
+		LTex *t = &fr->sheet[q[i].sheet];
+		if (!t->ok)
+			continue;
+		float f0 = (q[i].y - vtop) / (vbot - vtop > 1 ? vbot - vtop : 1);
+		float f1 = (q[i].y + q[i].h - vtop) / (vbot - vtop > 1 ? vbot - vtop : 1);
+		f0 = f0 < 0 ? 0 : f0 > 1 ? 1 : f0;
+		f1 = f1 < 0 ? 0 : f1 > 1 ? 1 : f1;
+		float cl[2][4];   // colours at the glyph's top and bottom edges
+		for (int c = 0; c < 4; c++) {
+			cl[0][c] = p->vcol[0][c] + (p->vcol[2][c] - p->vcol[0][c]) * f0;
+			cl[1][c] = p->vcol[0][c] + (p->vcol[2][c] - p->vcol[0][c]) * f1;
+		}
+		u32 ct = corner_color(m, cl[0], alpha), cb = corner_color(m, cl[1], alpha);
+		Tex3DS_SubTexture sub;
+		sub.width = (u16)q[i].sw;
+		sub.height = (u16)q[i].sh;
+		sub.left = (float)q[i].sx / t->tw;
+		sub.right = (float)(q[i].sx + q[i].sw) / t->tw;
+		sub.top = 1.0f - (float)q[i].sy / t->th;
+		sub.bottom = 1.0f - (float)(q[i].sy + q[i].sh) / t->th;
+		C2D_Image img = { &t->tex, &sub };
+		C2D_ImageTint tint;
+		tint.corners[0].color = ct; tint.corners[1].color = ct;
+		tint.corners[2].color = cb; tint.corners[3].color = cb;
+		for (int k = 0; k < 4; k++)
+			tint.corners[k].blend = 0;
+		C2D_DrawParams dp = { { -ox + q[i].x, -oy + q[i].y, q[i].w, q[i].h }, { 0, 0 }, 0.0f, 0.0f };
+		C2D_DrawImage(img, &dp, &tint);
+	}
+	set_blend(m, false);
+}
+
+static void draw_pane(Layout *l, int i, float alpha)
+{
+	const Lyt *y = l->lyt;
+	const LytPane *p = &y->pane[i];
+	int chain[40], n = 0;
+	for (int k = i; k >= 0 && n < 40; k = y->pane[k].parent)
 		chain[n++] = k;
 	C3D_Mtx saved;
 	C2D_ViewSave(&saved);
 	for (int k = n - 1; k >= 0; k--) {
-		const Pane *q = &l->pane[chain[k]];
+		const LytPane *q = &y->pane[chain[k]];
 		C2D_ViewTranslate(q->tx, -q->ty);
 		if (q->rz != 0.0f)
 			C2D_ViewRotate(-q->rz * (float)M_PI / 180.0f);
 		C2D_ViewScale(q->sx, q->sy);
 	}
-	if (p->mat >= 0 && p->mat < l->nmat) {
-		int t = l->mat[p->mat].tex;
-		if (t >= 0 && t < l->ntex && l->tex[t].ok) {
-			C2D_Image img = { (C3D_Tex *)&l->tex[t].tex, &l->tex[t].sub };
-			float ox = (p->origin % 3) * 0.5f * p->w;   // left/centre/right
-			float oy = (p->origin / 3) * 0.5f * p->h;   // top/centre/bottom
-			C2D_DrawParams dp = {
-				{ -ox, -oy, p->w, p->h },
-				{ 0, 0 }, 0.0f, 0.0f
-			};
-			C2D_ImageTint tint;
-			for (int c = 0; c < 4; c++) {
-				tint.corners[c].color = C2D_Color32(255, 255, 255,
-					(u8)(alpha * p->vcol_a[c]));
-				tint.corners[c].blend = 0.0f;
-			}
-			C2D_DrawImage(img, &dp, &tint);
-		}
+	switch (p->kind) {
+	case LYT_PICTURE: draw_picture(l, p, alpha); break;
+	case LYT_WINDOW:  draw_window(l, p, alpha); break;
+	case LYT_TEXT:    draw_text(l, p, alpha); break;
 	}
 	C2D_ViewRestore(&saved);
+}
+
+static void draw_all(Layout *l, float cx, float cy, float sx, float sy)
+{
+	const Lyt *y = l->lyt;
+	if (!y || y->width <= 0 || y->height <= 0)
+		return;
+	C2D_SetTintMode(C2D_TintMult);
+	C3D_Mtx saved;
+	C2D_ViewSave(&saved);
+	C2D_ViewTranslate(cx, cy);
+	C2D_ViewScale(sx, sy);
+	for (int i = 0; i < y->npane; i++) {
+		float a;
+		int kind = y->pane[i].kind;
+		if ((kind == LYT_PICTURE || kind == LYT_WINDOW || kind == LYT_TEXT) &&
+		    lyt_pane_shown(y, i, &a))
+			draw_pane(l, i, a);
+	}
+	C2D_ViewRestore(&saved);
+	C2D_SetTintMode(C2D_TintSolid);
 }
 
 void layout_draw(Layout *l, float cx, float cy, float w, float h)
 {
-	if (!l || l->width <= 0 || l->height <= 0)
+	if (!l || !l->lyt || l->lyt->width <= 0)
 		return;
-	float s = fminf(w / l->width, h / l->height);
-	C3D_Mtx saved;
-	C2D_ViewSave(&saved);
-	C2D_ViewTranslate(cx, cy);
-	C2D_ViewScale(s, s);
-	for (int i = 0; i < l->npane; i++) {
-		float a;
-		if (l->pane[i].kind == 1 && pane_shown(l, i, &a))
-			draw_pane(l, i, a);
-	}
-	C2D_ViewRestore(&saved);
+	float s = fminf(w / l->lyt->width, h / l->lyt->height);
+	draw_all(l, cx, cy, s, s);
+}
+
+void layout_draw_fill(Layout *l, float cx, float cy, float w, float h)
+{
+	if (!l || !l->lyt || l->lyt->width <= 0)
+		return;
+	draw_all(l, cx, cy, w / l->lyt->width, h / l->lyt->height);
 }
 
 void layout_info(const Layout *l, char *out, int n)
 {
-	int pics = 0, shown = 0, tok = 0;
-	for (int i = 0; i < l->npane; i++) {
-		float a;
-		if (l->pane[i].kind == 1) {
-			pics++;
-			if (pane_shown(l, i, &a))
-				shown++;
-		}
+	const Lyt *y = l->lyt;
+	int pics = 0, texts = 0, wins = 0, tok = 0;
+	for (int i = 0; i < y->npane; i++) {
+		pics += y->pane[i].kind == LYT_PICTURE;
+		texts += y->pane[i].kind == LYT_TEXT;
+		wins += y->pane[i].kind == LYT_WINDOW;
 	}
-	for (int i = 0; i < l->ntex; i++)
+	for (int i = 0; i < y->ntex; i++)
 		tok += l->tex[i].ok;
-	snprintf(out, n, "layout %.0fx%.0f: %d panes, %d pics (%d shown), tex %d/%d",
-	         l->width, l->height, l->npane, pics, shown, tok, l->ntex);
+	snprintf(out, n, "layout %.0fx%.0f: %d pic %d txt %d wnd, tex %d/%d", y->width, y->height,
+	         pics, texts, wins, tok, y->ntex);
 }

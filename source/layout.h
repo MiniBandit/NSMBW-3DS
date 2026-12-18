@@ -1,10 +1,13 @@
 #pragma once
 #include <stdbool.h>
+#include "lytcore.h"
 
-// Runtime player for the game's own menu layouts (BRLYT inside a U8 .arc),
-// read from the user's disc dump on the SD card and drawn with citro2d.
-// Picture panes are drawn with their material's first texture; text boxes
-// and window frames are skipped for now (fonts come next).
+// Runtime player for the game's own menu layouts (BRLYT + BRLAN + BRFNT inside
+// U8 .arc files), read from the user's disc dump on the SD card and drawn
+// with citro2d. See lytcore.h for the parsing; this file owns the textures
+// and does the drawing: pictures, windows (frame + content), text with the
+// game's fonts, material black/white colour effects, texture scrolling and
+// texture-pattern animation, additive blending.
 
 typedef struct Layout Layout;
 
@@ -12,13 +15,36 @@ typedef struct Layout Layout;
 Layout *layout_load(const char *arc_path, const char *blyt);
 void layout_free(Layout *l);
 
+// The parsed layout (panes, materials). Edit base_pane / base_mat to change
+// what lyt_reset restores.
+Lyt *layout_data(Layout *l);
+
+// --- panes
+int layout_pane(Layout *l, const char *name);                 // index or -1
+bool layout_set_visible(Layout *l, const char *pane, bool visible);   // persistent
+bool layout_set_text(Layout *l, const char *pane, const char *text);  // persistent
+bool layout_set_alpha(Layout *l, const char *pane, float alpha);     // persistent, 0..1
+// Move a pane (persistent): offsets from the file's own position.
+bool layout_nudge(Layout *l, const char *pane, float dx, float dy);
+
+// --- animations (arc/anim/*.brlan)
+// First animation whose file name contains `part`, or -1.
+int layout_anim(Layout *l, const char *part);
+int layout_anim_frames(Layout *l, int anim);
+const char *layout_anim_name(Layout *l, int anim);
+// Restore the file's values, then apply the listed animations at their frames.
+void layout_pose(Layout *l, int n, const int *anims, const float *frames);
+void layout_pose1(Layout *l, int anim, float frame);
+
 // Draw centred at (cx, cy) on the current target, fitted into w x h.
 void layout_draw(Layout *l, float cx, float cy, float w, float h);
-
-// Show or hide a pane (and its children) by name. Returns false if not found.
-bool layout_set_visible(Layout *l, const char *pane, bool visible);
+// As layout_draw but stretched to fill w x h (no aspect correction).
+void layout_draw_fill(Layout *l, float cx, float cy, float w, float h);
 
 const char *layout_error(void);
 
-// One-line summary for debugging: size, panes, pictures, textures loaded.
+// One-line summary for debugging.
 void layout_info(const Layout *l, char *out, int n);
+
+// Release shared fonts (call at exit).
+void layout_shutdown(void);
