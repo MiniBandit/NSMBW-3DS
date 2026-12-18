@@ -19,7 +19,7 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/menus.c source/hud.c
+SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/menus.c source/hud.c source/brres.c source/r3d.c source/act3d.c
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/sprites.o
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
@@ -100,6 +100,19 @@ $(BUILD)/enemies.o: source/enemies.h source/player.h
 
 $(BUILD):
 	mkdir -p $(BUILD)
+
+# Model shader: picasso -> .shbin -> C array (embedded in r3d.c)
+$(GEN)/r3d.shbin: source/r3d.v.pica | $(BUILD)
+	mkdir -p $(GEN)
+	$(TOOLS)/picasso -o $@ $<
+
+$(GEN)/r3d_shbin.h: $(GEN)/r3d.shbin tools/shbin2h.py
+	$(PY) tools/shbin2h.py $< $@ r3d_shbin
+
+$(BUILD)/r3d.o: $(GEN)/r3d_shbin.h source/r3d.h source/brres.h source/gxtex.h source/u8arc.h source/layout.h
+$(BUILD)/act3d.o: source/act3d.h source/r3d.h source/player.h
+$(BUILD)/enemies.o: source/act3d.h
+$(BUILD)/main.o: source/act3d.h source/r3d.h
 
 $(BUILD)/%.o: source/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@

@@ -69,5 +69,11 @@ bool branim_loops(const BrAnim *a);
 // skinned vertices into out.
 void brmodel_pose(const BrModel *m, const BrAnim *a, float frame, BrVert *out);
 
+// Like brmodel_pose, with bone 0 placed at root34 (3x4, row-major) instead of
+// its own pose: how a head model sits on a body bone.
+void brmodel_pose_at(const BrModel *m, const BrAnim *a, float frame, const float *root34, BrVert *out);
+// World matrix (3x4, row-major) of the named bone; false if the model has none.
+bool brmodel_bone_world(const BrModel *m, const BrAnim *a, float frame, const char *bone, float out34[12]);
+
 // A TEX0 by name; px points into the BRRES data (GX format, see gxtex.h).
 bool brres_texture(const Brres *b, const char *name, int *fmt, int *w, int *h, const uint8_t **px);

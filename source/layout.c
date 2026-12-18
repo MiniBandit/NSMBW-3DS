@@ -257,6 +257,8 @@ done:
 	return out;
 }
 
+unsigned char *layout_unlz(unsigned char *in, unsigned *size) { return unlz(in, size); }
+
 // ------------------------------------------------------------ fonts
 
 static FontRes *get_font(Layout *l, const char *name)

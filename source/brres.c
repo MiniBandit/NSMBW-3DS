@@ -770,16 +770,42 @@ static void local_for(const BrBone *bn, const BrAnim *a, float f, M34 *out)
 	*out = m34_srt(s, r, t);
 }
 
-void brmodel_pose(const BrModel *m, const BrAnim *a, float frame, BrVert *out)
+static int world_mats(const BrModel *m, const BrAnim *a, float frame, const float *root34, M34 *W)
 {
-	M34 W[MAX_BONES];
 	int nb = m->nbones < MAX_BONES ? m->nbones : MAX_BONES;
 	for (int i = 0; i < nb; i++) {
 		M34 L;
 		local_for(&m->bones[i], a, frame, &L);
 		int par = m->bones[i].parent;
-		W[i] = par >= 0 && par < i ? m34_mul(&W[par], &L) : L;
+		if (i == 0 && root34)
+			memcpy(W[0].m, root34, sizeof W[0].m);
+		else
+			W[i] = par >= 0 && par < i ? m34_mul(&W[par], &L) : L;
 	}
+	return nb;
+}
+
+bool brmodel_bone_world(const BrModel *m, const BrAnim *a, float frame, const char *bone, float out34[12])
+{
+	M34 W[MAX_BONES];
+	int nb = world_mats(m, a, frame, NULL, W);
+	for (int i = 0; i < nb; i++)
+		if (!strcmp(m->bones[i].name, bone)) {
+			memcpy(out34, W[i].m, sizeof W[i].m);
+			return true;
+		}
+	return false;
+}
+
+void brmodel_pose(const BrModel *m, const BrAnim *a, float frame, BrVert *out)
+{
+	brmodel_pose_at(m, a, frame, NULL, out);
+}
+
+void brmodel_pose_at(const BrModel *m, const BrAnim *a, float frame, const float *root34, BrVert *out)
+{
+	M34 W[MAX_BONES];
+	int nb = world_mats(m, a, frame, root34, W);
 	// skin matrices
 	M34 *sk = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof(M34));
 	for (int s = 0; s < m->nskin; s++) {

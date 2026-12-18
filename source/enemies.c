@@ -11,6 +11,7 @@
 #include <citro2d.h>
 #include "enemies.h"
 #include "spr.h"
+#include "act3d.h"
 
 #define E_HALF_W   9.0f
 #define E_HEIGHT  18.0f
@@ -223,7 +224,8 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 		if (x < -40 || x > 440 || y < -8 || y > 300)
 			continue;
 		if (!e->alive) {
-			spr_draw(SPR_E_SQUASH, x, y, false);
+			if (!(e->kind == EK_GOOMBA && act3d_goomba(x, y, e->vx < 0, e->anim, true)))
+				spr_draw(SPR_E_SQUASH, x, y, false);
 		} else if (e->kind == EK_DRYBONES) {
 			if (e->down > 0)
 				spr_draw(SPR_DRYBONES_DOWN, x, y, false);
@@ -237,7 +239,8 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 			int f = fabsf(e->vx) > 1.0f ? (e->anim / 3) % SPR_BUZZY_SHELL_N : 0;
 			spr_draw(SPR_BUZZY_SHELL + f, x, y, false);
 		} else if (e->kind == EK_GOOMBA) {
-			spr_draw(SPR_E_WALK + (e->anim / 8) % SPR_E_WALK_N, x, y, e->vx < 0);
+			if (!act3d_goomba(x, y, e->vx < 0, e->anim, false))
+				spr_draw(SPR_E_WALK + (e->anim / 8) % SPR_E_WALK_N, x, y, e->vx < 0);
 		} else if (e->kind == EK_KOOPA) {
 			spr_draw(SPR_KOOPA_WALK + (e->anim / 8) % SPR_KOOPA_WALK_N, x, y, e->vx < 0);
 		} else {

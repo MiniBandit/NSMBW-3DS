@@ -24,6 +24,8 @@
 #include "menus.h"
 #include "save.h"
 #include "hud.h"
+#include "r3d.h"
+#include "act3d.h"
 
 #define SCREEN_W 400   // top screen
 #define SCREEN_H 240
@@ -45,6 +47,8 @@ static void draw_player(const Player *p, float camX, float camY)
 {
 	static float phase;
 	float x = p->x - camX, y = p->y - camY;
+	if (act3d_player(p, x, y))
+		return;
 	float speed = fabsf(p->vx);
 	int cell;
 	// frame sets: small, big, fire
@@ -207,6 +211,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 		return false;
 	}
 	G.area = area;
+	act3d_set_background(G.lv.bga, G.lv.bgb);
 	G.cm = (CollMap){ G.lv.coll, G.lv.heights, G.lv.w, G.lv.h };
 	sprites_init(&G.spr, (const unsigned short *)G.lv.spr, G.lv.nspr,
 	             sizeof(LvSprite) / 2);
@@ -623,14 +628,18 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	C2D_TargetClear(top, rgba_to_c2d(lv->bg_color));
 	C2D_SceneBegin(top);
 
-	// background: tiled sideways, slow parallax, settles near the bottom
-	if (lv->bg_sheet) {
-		const Tex3DS_SubTexture *st = lv->bg_img.subtex;
-		float bw = st->width, bh = st->height;
-		float bottom_cam = (float)(lv->h * LV_TILE - SCREEN_H);
+	r3d_state_2d();   // 2D never writes depth, so the models' depth stays clean
+	// background: the game's own models when they load (both layers, tiled
+	// sideways with parallax), else the pre-rendered picture
+	float bottom_cam = (float)(lv->h * LV_TILE - SCREEN_H);
+	{
 		const LvZone *z = level_zone_at(lv, G.pl.x, G.pl.y);
 		if (z)
 			bottom_cam = (float)(z->y + z->h - SCREEN_H);
+	}
+	if (!act3d_background(G.camX, G.camY, bottom_cam) && lv->bg_sheet) {
+		const Tex3DS_SubTexture *st = lv->bg_img.subtex;
+		float bw = st->width, bh = st->height;
 		float by = SCREEN_H - bh * 0.55f - (G.camY - bottom_cam) * 0.15f;
 		float bx = -fmodf(G.camX * 0.3f, bw);
 		for (float x = bx; x < SCREEN_W; x += bw)
@@ -760,7 +769,8 @@ static void draw_bottom_play(C3D_RenderTarget *bot, C2D_TextBuf buf)
 		else
 			C2D_DrawCircleSolid(x, 172, 0, 20, C2D_Color32(0x30, 0x40, 0x70, 0xFF));
 	}
-	text(buf, "START pause   SELECT restart", 160, 218, 0.45f, soft, C2D_AlignCenter);
+	text(buf, act3d_status(), 160, 196, 0.4f, soft, C2D_AlignCenter);
+	text(buf, "START pause   SELECT restart   L: 3D on/off", 160, 218, 0.4f, soft, C2D_AlignCenter);
 	if (g_msg[0])
 		text(buf, g_msg, 160, 36, 0.45f, C2D_Color32(0xFF, 0x80, 0x80, 0xFF), C2D_AlignCenter);
 }
@@ -783,6 +793,7 @@ int main(void)
 	g_goal_pole = C2D_SpriteSheetLoad("romfs:/lv/goal_pole.t3x");
 	g_goal_fort = C2D_SpriteSheetLoad("romfs:/lv/goal_fort.t3x");
 	audio_init();
+	act3d_init();
 	build_course_list();
 	save_set_courses((const char (*)[8])g_courses, g_ncourses);
 	save_load(0);
@@ -875,6 +886,10 @@ int main(void)
 			menu_open(MN_PAUSE, &md);
 			continue;
 		}
+		if (down & KEY_L) {
+			act3d_toggle();
+			snprintf(g_msg, sizeof g_msg, "%s", act3d_status());
+		}
 		if (down & KEY_SELECT)
 			start_course(G.course, true);
 
@@ -892,6 +907,7 @@ int main(void)
 		C3D_FrameEnd(0);
 	}
 done:
+	act3d_exit();
 	hud_exit();
 	menus_exit();
 	audio_exit();

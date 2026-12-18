@@ -100,6 +100,20 @@ const unsigned char *u8_find(const U8Arc *a, const char *path, unsigned *size)
 	return NULL;
 }
 
+// First file node with this exact name, wherever it sits in the archive.
+const unsigned char *u8_find_name(const U8Arc *a, const char *name, unsigned *size)
+{
+	for (int i = 1; i < a->count; i++) {
+		const unsigned char *n = a->nodes + i * 12;
+		if (n[0] == 0 && strcmp(node_name(a, i), name) == 0) {
+			if (size)
+				*size = be32(n + 8);
+			return a->buf + be32(n + 4);
+		}
+	}
+	return NULL;
+}
+
 // Calls fn for every file whose path starts with prefix (e.g. "arc/timg/").
 void u8_each(const U8Arc *a, const char *prefix,
              void (*fn)(const char *path, const unsigned char *data, unsigned size, void *ud), void *ud)

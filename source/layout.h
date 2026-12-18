@@ -45,6 +45,10 @@ void layout_draw_fill(Layout *l, float cx, float cy, float w, float h);
 // Find <name>.arc anywhere under sdmc:/nsmbw/files (depth 4). Returns false if absent.
 bool layout_find_arc(const char *name, char *out, size_t n);
 
+// LZ10/LZ11 decompression (returns `in` untouched if it is not compressed;
+// otherwise frees `in` and returns the new buffer). Shared with the 3D loader.
+unsigned char *layout_unlz(unsigned char *in, unsigned *size);
+
 const char *layout_error(void);
 
 // One-line summary for debugging.
