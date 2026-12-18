@@ -206,8 +206,6 @@ static void layer(R3DModel *m, float cam_x, float cam_y, float bottom_cam, float
 	if (bw < 8 || bh < 8)
 		return;
 	float by = 240.0f - bh * 0.55f - (cam_y - bottom_cam) * py;
-	if (by > 0.0f)   // the model's top edge must not leave a gap above the sky
-		by = 0.0f;
 	float bx = -fmodf(cam_x * px, bw);
 	for (float x = bx; x < 400.0f; x += bw) {
 		R3DPlace pl = { .x = x - lo[0] * K, .y = by + hi[1] * K, .scale = K, .yaw = 0,
