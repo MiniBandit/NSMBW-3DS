@@ -124,6 +124,13 @@ bool act3d_player(const Player *p, float x, float y)
 		air_t += 1.0f;
 		const BrAnim *a = r3d_anim(g_pa, name);
 		frame = fminf(air_t * 0.8f, frames_of(a) - 1.0f);
+	} else if (speed > 1.6f && ((p->vx > 0) == p->facing_left)) {
+		// sliding against the facing direction: the disc's own "turn" animation
+		air_t = 0;
+		name = "turn";
+		const BrAnim *a = r3d_anim(g_pa, name);
+		phase += 0.4f;
+		frame = fminf(phase, frames_of(a) - 1.0f);
 	} else if (speed > 0.1f) {
 		air_t = 0;
 		bool run = speed > 2.9f;
