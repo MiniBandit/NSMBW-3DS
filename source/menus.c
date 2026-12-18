@@ -9,6 +9,7 @@
 #include "save.h"
 #include "spr.h"
 #include "audio.h"
+#include "worldmap.h"
 
 #define TOP_W 400
 #define TOP_H 240
@@ -30,6 +31,7 @@ static int g_course_sel;        // selected course index (course select / debug)
 static int g_clear_shown;       // time bonus counted so far (clear)
 static Layout *g_title;
 static char g_title_msg[96];
+static WorldMap g_wm;           // course select: the current world's map
 
 // layout inspector
 static char g_arcs[MAX_ARCS][160];
@@ -177,6 +179,20 @@ MenuId menu_current(void) { return g_id; }
 void menu_close(void) { g_id = MN_NONE; }
 int menu_selected_course(void) { return g_course_sel; }
 
+static int world_start(const MenuData *d, int i);
+static int world_end(const MenuData *d, int i);
+
+// Build the map of the world that holds course `course` and stand on it.
+static void open_world(const MenuData *d, int course)
+{
+	wm_build(&g_wm, d->courses, d->ncourses, atoi(d->courses[course]));
+	if (!wm_select_course(&g_wm, course) && g_wm.count) {
+		wm_select_course(&g_wm, g_wm.n[0].course);
+		course = g_wm.n[0].course;
+	}
+	g_course_sel = course;
+}
+
 void menu_open(MenuId id, const MenuData *d)
 {
 	g_id = id;
@@ -193,6 +209,8 @@ void menu_open(MenuId id, const MenuData *d)
 	case MN_DEBUG:
 		if (g_course_sel >= d->ncourses)
 			g_course_sel = 0;
+		if (id == MN_COURSE && d->ncourses > 0)
+			open_world(d, g_course_sel);
 		break;
 	case MN_INSPECT:
 		g_narcs = 0;
@@ -273,21 +291,28 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 	case MN_COURSE: {
 		if (d->ncourses == 0)
 			break;
-		int a = world_start(d, g_course_sel), b = world_end(d, g_course_sel);
-		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_course_sel + 1 < b) g_course_sel++;
-		if ((down & (KEY_UP | KEY_CPAD_UP)) && g_course_sel > a) g_course_sel--;
-		if (down & (KEY_RIGHT | KEY_R)) {   // next world
-			if (b < d->ncourses)
-				g_course_sel = b;
+		wm_update(&g_wm);
+		if (wm_idle(&g_wm)) {
+			int dx = 0, dy = 0;
+			if (down & (KEY_LEFT | KEY_CPAD_LEFT)) dx = -1;
+			if (down & (KEY_RIGHT | KEY_CPAD_RIGHT)) dx = 1;
+			if (down & (KEY_UP | KEY_CPAD_UP)) dy = -1;
+			if (down & (KEY_DOWN | KEY_CPAD_DOWN)) dy = 1;
+			if ((dx || dy) && wm_move(&g_wm, dx, dy, d->progress))
+				audio_sfx(SFX_COIN);
+			int c = wm_course(&g_wm);
+			if (c >= 0)
+				g_course_sel = c;
+			int a = world_start(d, g_course_sel), b = world_end(d, g_course_sel);
+			if ((down & KEY_R) && b < d->ncourses)
+				open_world(d, b);
+			if ((down & KEY_L) && a > 0)
+				open_world(d, world_start(d, a - 1));
+			if (down & KEY_A)
+				return R(MA_PLAY, g_course_sel);
+			if (down & KEY_B)
+				menu_open(MN_FILE, d);
 		}
-		if (down & (KEY_LEFT | KEY_L)) {    // previous world
-			if (a > 0)
-				g_course_sel = world_start(d, a - 1);
-		}
-		if (down & KEY_A)
-			return R(MA_PLAY, g_course_sel);
-		if (down & KEY_B)
-			menu_open(MN_FILE, d);
 		break;
 	}
 
@@ -413,39 +438,71 @@ static void top_file(const MenuData *d)
 	}
 }
 
+static u32 kind_color(WmKind k, bool cleared)
+{
+	switch (k) {
+	case WK_LEVEL:   return cleared ? COL(0x60, 0xD0, 0x60, 255) : COL(0xE0, 0x30, 0x30, 255);
+	case WK_GHOST:   return COL(0x90, 0x60, 0xC0, 255);
+	case WK_TOWER:   return COL(0x80, 0x80, 0x90, 255);
+	case WK_CASTLE:  return COL(0x90, 0x58, 0x30, 255);
+	case WK_TOAD:    return COL(0xF0, 0xC0, 0x30, 255);
+	default:         return COL(0xB0, 0x20, 0x60, 255);
+	}
+}
+
 static void top_course(const MenuData *d)
 {
 	sky(TOP_W, TOP_H);
-	if (d->ncourses == 0) {
+	if (d->ncourses == 0 || g_wm.count == 0) {
 		txt(0, "No courses found", 200, 110, 0.9f, col_white(), C2D_AlignCenter);
 		return;
 	}
-	int a = world_start(d, g_course_sel), b = world_end(d, g_course_sel);
 	char line[64];
-	snprintf(line, sizeof line, "WORLD %d", world_of(d->courses[g_course_sel]));
-	box(110, 8, 180, 34, COL(0x20, 0x50, 0xA0, 235), col_gold());
-	txt(0, line, 200, 12, 0.9f, col_white(), C2D_AlignCenter);
-	const int rows = 6;
-	int first = g_course_sel - a - rows / 2;
-	if (first > b - a - rows) first = b - a - rows;
-	if (first < 0) first = 0;
-	for (int r = 0; r < rows && a + first + r < b; r++) {
-		int i = a + first + r;
-		float y = 52 + r * 31;
-		bool sel = i == g_course_sel;
-		box(40, y, 320, 27, sel ? COL(0x20, 0x50, 0xA0, 235) : COL(0x18, 0x30, 0x60, 190),
-		    sel ? col_gold() : COL(255, 255, 255, 220));
-		course_label(d->courses[i], line, sizeof line);
-		txt(0, line, 52, y + 3, 0.62f, sel ? col_gold() : col_white(), 0);
-		u8 pg = d->progress ? d->progress[i] : 0;
-		if (pg & 1)
-			txt(0, "CLEAR", 270, y + 4, 0.5f, COL(0x80, 0xFF, 0x80, 255), C2D_AlignRight);
-		for (int k = 0; k < 3; k++)
-			C2D_DrawCircleSolid(290 + k * 22, y + 14, 0, 7,
-			                    (pg & (2 << k)) ? col_gold() : COL(0x30, 0x40, 0x70, 255));
-		if (sel)
-			txt(0, ">", 24 + bounce(), y + 1, 0.8f, col_gold(), 0);
+	// ground
+	C2D_DrawRectSolid(0, 70, 0, TOP_W, 170, COL(0x58, 0xB0, 0x48, 255));
+	C2D_DrawRectSolid(0, 70, 0, TOP_W, 8, COL(0x80, 0xD8, 0x68, 255));
+	// paths
+	for (int i = 0; i < g_wm.count; i++) {
+		const WmNode *a = &g_wm.n[i];
+		for (int k = 0; k < a->nlink; k++) {
+			int j = a->link[k];
+			if (j < i)
+				continue;
+			const WmNode *b = &g_wm.n[j];
+			bool open = wm_unlocked(&g_wm, j, d->progress);
+			u32 c = open ? COL(0xF0, 0xE0, 0xA0, 255) : COL(0x90, 0x80, 0x60, 255);
+			C2D_DrawLine(a->x, a->y, c, b->x, b->y, c, 5, 0);
+		}
 	}
+	// stops
+	for (int i = 0; i < g_wm.count; i++) {
+		const WmNode *n = &g_wm.n[i];
+		bool cleared = d->progress && (d->progress[n->course] & 1);
+		bool open = wm_unlocked(&g_wm, i, d->progress);
+		u32 c = open ? kind_color(n->kind, cleared) : COL(0x60, 0x60, 0x60, 255);
+		if (n->kind == WK_CASTLE || n->kind == WK_TOWER)
+			C2D_DrawRectSolid(n->x - 10, n->y - 10, 0, 20, 20, COL(0, 0, 0, 255)),
+			C2D_DrawRectSolid(n->x - 8, n->y - 8, 0, 16, 16, c);
+		else
+			C2D_DrawCircleSolid(n->x, n->y, 0, 11, COL(0, 0, 0, 255)),
+			C2D_DrawCircleSolid(n->x, n->y, 0, 9, c);
+		if (n->kind == WK_LEVEL) {
+			snprintf(line, sizeof line, "%d", atoi(d->courses[n->course] + 3));
+			txt(0, line, n->x, n->y - 8, 0.45f, col_white(), C2D_AlignCenter);
+		}
+	}
+	// Mario's marker
+	float hop = wm_idle(&g_wm) ? fabsf(sinf((float)g_t * 0.12f)) * 4.0f : 3.0f;
+	C2D_DrawCircleSolid(g_wm.mx, g_wm.my - 16 - hop, 0, 8, COL(0, 0, 0, 255));
+	C2D_DrawCircleSolid(g_wm.mx, g_wm.my - 16 - hop, 0, 6.5f, COL(0xE0, 0x20, 0x20, 255));
+	txt(0, "M", g_wm.mx, g_wm.my - 25 - hop, 0.5f, col_white(), C2D_AlignCenter);
+	// header and the stop under the marker
+	snprintf(line, sizeof line, "WORLD %d", g_wm.world);
+	box(130, 6, 140, 32, COL(0x20, 0x50, 0xA0, 235), col_gold());
+	txt(0, line, 200, 10, 0.85f, col_white(), C2D_AlignCenter);
+	course_label(d->courses[g_course_sel], line, sizeof line);
+	box(70, 200, 260, 30, COL(0x18, 0x30, 0x60, 225), COL(255, 255, 255, 230));
+	txt(0, line, 200, 205, 0.65f, col_gold(), C2D_AlignCenter);
 }
 
 static void top_debug(const MenuData *d)
@@ -587,7 +644,7 @@ static void bottom(const MenuData *d)
 		course_label(d->courses[g_course_sel], line, sizeof line);
 		txt(1, line, 160, 64, 0.8f, col_gold(), C2D_AlignCenter);
 		stars_row(160, 120, d->progress[g_course_sel] >> 1, 60);
-		txt(1, "up/down: course   L/R: world", 160, 180, 0.45f, col_soft(), C2D_AlignCenter);
+		txt(1, "D-pad: walk the map   L/R: world", 160, 180, 0.45f, col_soft(), C2D_AlignCenter);
 		txt(1, "A: play    B: back", 160, 198, 0.45f, col_soft(), C2D_AlignCenter);
 		txt(1, "in game: A jump, B run / fire, DOWN pipes", 160, 218, 0.4f, col_soft(), C2D_AlignCenter);
 		break;

@@ -31,3 +31,7 @@ for i, (x, y) in enumerate(zip(a, b)):
 print("brres: C matches tools/brres.py on", len(a), "lines")
 PY
 "$OUT/brres_test" "$OUT/sample.brres" truncate
+
+# World map graph: layout order, unlocking and walking
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/worldmap_test" tests/worldmap_test.c source/worldmap.c -lm
+"$OUT/worldmap_test"

@@ -19,7 +19,7 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/menus.c source/hud.c source/brres.c source/r3d.c source/act3d.c
+SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/menus.c source/hud.c source/worldmap.c source/brres.c source/r3d.c source/act3d.c
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/sprites.o
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
