@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """
-mksfx.py - pull sound effects out of the game's sound archive for the 3DS.
+mksfx.py - the game's own sound effects for the 3DS.
 
-NSMBW's effects are sequences (RSEQ) played on instrument banks (RBNK). Many
-are synthesised from tiny looped waveforms with pitch sweeps, which would
-need a full sequencer; the ones listed here play a real recorded sample on
-their first note, so that sample is taken (at the note's pitch and volume)
-and decoded to 16-bit PCM.
+The list of effects is SFX_LIST in source/audio.h. Each is a sequence in the
+disc's sound archive; tools/rseq.py plays it on the archive's instruments, as
+the Wii does, and the result is stored at the volume the archive gives it.
+Nothing is made up here: a sound that cannot be played is reported and left out.
 
-Writes romfs/sfx/<name>.pcm: "PCM1", f32 rate, u32 samples, s16 LE mono.
+Writes romfs/sfx/<sound>.pcm: "PCM1", f32 rate, u32 samples, s16 LE mono.
 
 Usage:
     python3 tools/mksfx.py [--outdir build/romfs/sfx]
+    python3 tools/mksfx.py --find JUMP              # what the archive holds
+    python3 tools/mksfx.py --wav DIR SE_PLY_JUMP    # listen to some on the computer
 """
 import argparse
 import os
+import re
 import struct
 import sys
+import wave
+from concurrent.futures import ProcessPoolExecutor
 
 import brsar
 import brstm
@@ -24,54 +28,32 @@ import rseq
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRSAR = "extracted/files/Sound/wii_mj2d_sound.brsar"
-
-# file name in romfs (keep in sync with source/audio.h) -> sound in the archive
-SFX = [
-    ("coin", "SE_OBJ_GET_COIN"),
-    ("grow", "SE_PLY_CHANGE_BIG"),
-    ("break", "SE_OBJ_BLOCK_BREAK"),
-    ("fire", "SE_PLY_THROW_FIRE"),
-    ("pipe", "SE_PLY_DOKAN_IN_OUT"),
-    ("oneup", "SE_SYS_100COIN_ONE_UP"),
-    ("pow", "SE_OBJ_POW_BLOCK_QUAKE"),
-    ("pound", "SE_PLY_HIP_ATTACK"),
-]
-
-# Effects played by the sequencer (tools/rseq.py): file name -> sound names to
-# try, first one the archive has (the archive's names are not documented here;
-# `--find JUMP` lists what it holds, `--name jump=SE_...` overrides).
-SEQUENCED = [
-    ("jump", ["SE_PLY_JUMP", "SE_PLY_JUMP_S", "SE_PLY_JUMP_SMALL", "SE_PLY_JUMP_BIG"]),
-    ("stomp", ["SE_EMY_FUMU_1", "SE_EMY_FUMU", "SE_PLY_FUMU", "SE_EMY_DOWN"]),
-]
+QUIET = 60          # a tail below this level (of 32767) is cut off
+_arc = None
 
 
-def find_sound(b, cands):
-    for c in cands:
-        if c in b.sounds:
-            return c
-    for c in cands:   # a prefix match (SE_PLY_JUMP -> SE_PLY_JUMP_xxx), sequences only
-        for n in sorted(b.sounds):
-            if n.startswith(c) and n in b.seq_bank:
-                return n
-    return None
+def wanted():
+    with open(os.path.join(ROOT, "source", "audio.h")) as f:
+        return re.findall(r'X\(\w+,\s*"(\w+)"\)', f.read())
 
 
-def render_sequence(b, name):
+def convert(name):
+    """-> (rate, pcm, notes, commands not played)"""
+    global _arc
+    b = _arc = _arc or brsar.Brsar(BRSAR)
+    if name not in b.seq_bank:
+        raise ValueError("not a sequence in the archive")
     bank, d, base, start = brsar.seq_info(b, name)
-    notes, tempos = rseq.parse(d, base, start)
-    memo = {}
+    cache, regions = {}, {}
 
     def region(prg, key):
         k = (prg, key)
-        if k not in memo:
-            memo[k] = brsar.bank_region(b, bank, prg, key)
-        return memo[k]
-
-    cache = {}
+        if k not in regions:
+            regions[k] = brsar.bank_region(b, bank, prg, key)
+        return regions[k]
 
     def decode(w):
-        k = (len(w["data"]), w["data"][:16])
+        k = id(w)
         if k not in cache:
             if w.get("pcm16"):
                 cache[k] = list(struct.unpack(">%dh" % (len(w["data"]) // 2), w["data"]))
@@ -79,63 +61,62 @@ def render_sequence(b, name):
                 cache[k] = brstm.decode_dsp(w["data"], w["coefs"], w["nsamples"])
         return cache[k]
 
-    rate, pcm = rseq.render(notes, tempos, region, decode)
-    while pcm and abs(pcm[-1]) < 8:   # trim the silent tail
-        pcm.pop()
-    return rate, pcm, len(notes)
+    p = rseq.Player(d, base, start, region, decode)
+    out = p.play()
+    n = len(out)
+    while n and abs(out[n - 1]) < QUIET:
+        n -= 1
+    pcm = rseq.to_pcm(out[:n], b.volume[name] / 127.0, fade=rseq.RATE // 100)
+    if not pcm:
+        raise ValueError("made no sound")
+    return rseq.RATE, pcm, len(p.notes), sorted(p.odd)
+
+
+def work(name):
+    try:
+        return name, convert(name), None
+    except Exception as e:
+        return name, None, f"{type(e).__name__}: {e}"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--outdir", default=None)
-    ap.add_argument("--find", default=None, help="list sounds whose name contains this and exit")
-    ap.add_argument("--name", action="append", default=[], metavar="FILE=SOUND",
-                    help="use this archive sound for a sequenced effect (jump, stomp)")
+    ap.add_argument("--find", default=None, help="list the archive's sounds with this in their name")
+    ap.add_argument("--wav", default=None, metavar="DIR", help="write WAV files there instead")
+    ap.add_argument("names", nargs="*")
     args = ap.parse_args()
     os.chdir(ROOT)
-    outdir = args.outdir or os.path.join(ROOT, "build", "romfs", "sfx")
-    os.makedirs(outdir, exist_ok=True)
-    b = brsar.Brsar(BRSAR)
     if args.find:
-        for n in sorted(b.sounds):
-            if args.find in n:
-                print(n, "(sequence)" if n in b.seq_bank else "")
+        b = brsar.Brsar(BRSAR)
+        print("\n".join(n for n in sorted(b.sounds) if args.find in n))
         return 0
-    over = dict(a.split("=", 1) for a in args.name)
-    for fname, cands in SEQUENCED:
-        name = over.get(fname) or find_sound(b, cands)
-        if not name or name not in b.seq_bank:
-            print(f"sfx {fname}: no sequence found (tried {', '.join(cands)}); "
-                  f"see --find and --name {fname}=SOUND")
-            continue
-        try:
-            rate, pcm, nn = render_sequence(b, name)
-            if not pcm:
-                print(f"sfx {fname}: {name}: sequence made no sound ({nn} notes)")
+    outdir = args.wav or args.outdir or os.path.join(ROOT, "build", "romfs", "sfx")
+    os.makedirs(outdir, exist_ok=True)
+    names = args.names or wanted()
+    if not args.wav:
+        for f in os.listdir(outdir):          # effects no longer in the list
+            if f.endswith(".pcm") and f[:-4] not in names:
+                os.remove(os.path.join(outdir, f))
+    bad = 0
+    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+        for name, r, err in ex.map(work, names):
+            if err:
+                bad += 1
+                print(f"sfx {name}: left out: {err}")
                 continue
-            with open(os.path.join(outdir, fname + ".pcm"), "wb") as f:
-                f.write(b"PCM1" + struct.pack("<fI", rate, len(pcm)))
-                f.write(struct.pack(f"<{len(pcm)}h", *pcm))
-            print(f"sfx {fname}: {name} sequenced, {nn} notes, {len(pcm) / rate:.2f}s")
-        except Exception as e:
-            print(f"sfx {fname}: {name}: {e}")
-    for fname, name in SFX:
-        try:
-            bank, prg, key, vel = brsar.seq_first_note(b, name)
-            w, orig = brsar.bank_wave(b, bank, prg, key)
-            pcm = brstm.decode_dsp(w["data"], w["coefs"], w["nsamples"])
-            rate = w["rate"] * 2 ** ((key - orig) / 12.0)
-            gain = vel / 127.0
-            pcm = [max(-32768, min(32767, int(v * gain))) for v in pcm]
-            while rate > 48000:   # keep the DSP's playback ratio sane
-                pcm = [(pcm[i] + pcm[i + 1]) // 2 for i in range(0, len(pcm) - 1, 2)]
-                rate /= 2
-            with open(os.path.join(outdir, fname + ".pcm"), "wb") as f:
-                f.write(b"PCM1" + struct.pack("<fI", rate, len(pcm)))
-                f.write(struct.pack(f"<{len(pcm)}h", *pcm))
-            print(f"sfx {fname}: {name} {len(pcm) / rate:.2f}s at {rate:.0f} Hz")
-        except Exception as e:
-            print(f"sfx {fname}: {name}: {e}")
+            rate, pcm, notes, odd = r
+            data = struct.pack(f"<{len(pcm)}h", *pcm)
+            if args.wav:
+                with wave.open(os.path.join(outdir, name + ".wav"), "wb") as w:
+                    w.setparams((1, 2, rate, 0, "NONE", ""))
+                    w.writeframes(data)
+            else:
+                with open(os.path.join(outdir, name + ".pcm"), "wb") as f:
+                    f.write(b"PCM1" + struct.pack("<fI", rate, len(pcm)) + data)
+            note = f"  (not played: {', '.join(hex(o) for o in odd)})" if odd else ""
+            print(f"sfx {name}: {notes} notes, {len(pcm) / rate:.2f}s{note}")
+    print(f"{len(names) - bad} of {len(names)} effects")
     return 0
 
 

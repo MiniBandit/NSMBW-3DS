@@ -1,0 +1,5 @@
+numpy
+Pillow
+pycryptodome
+# RVZ disc images: Python 3.14 has zstd built in
+zstandard; python_version < "3.14"

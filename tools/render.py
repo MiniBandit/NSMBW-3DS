@@ -22,7 +22,7 @@ class TexCache:
             for br in self.brs:
                 g = br.groups.get("Textures(NW4R)", {})
                 if name in g:
-                    img = decode_tex0(br.d, g[name])[2]
+                    img = decode_tex0(br.d, g[name], br.groups.get("Palettes(NW4R)", {}).get(name))[2]
                     fmt = int.from_bytes(br.d[g[name] + 0x20:g[name] + 0x24], "big")
                     if fmt <= 3 and self.lift_grey:
                         # intensity textures (clouds, fog) are tinted by the

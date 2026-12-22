@@ -41,6 +41,7 @@ class Brsar:
         files = self.ref(b, b + 0x18)
         groups = self.ref(b, b + 0x20)
         self.sounds = {}
+        self.volume = {}      # sound -> 0..127
         self.seq_bank = {}
         banks = self.ref(b, b + 8)
         self.bank_file = []
@@ -55,6 +56,7 @@ class Brsar:
             idx = u32(d, det) if det else 0
             name = self.names[sid] if sid < len(self.names) else f"#{i}"
             self.sounds[name] = (fid, stype, idx)
+            self.volume[name] = d[o + 0x14]
             if stype == 1 and det:
                 self.seq_bank[name] = u32(d, det + 4)
         self.items = {}   # file id -> (rwsd offset, size, rwar offset, size)
@@ -266,7 +268,8 @@ def bank_region(b, bank_id, prg, key):
     if w is None:
         return None
     return dict(wave=w, orig_key=d[ip + 0x0C], attack=d[ip + 4], decay=d[ip + 5],
-                sustain=d[ip + 6], release=d[ip + 7], volume=d[ip + 0x0D],
+                sustain=d[ip + 6], release=d[ip + 7], hold=d[ip + 8],
+                no_noteoff=d[ip + 0x0A] == 1, volume=d[ip + 0x0D],
                 pan=d[ip + 0x0E], pitch=struct.unpack_from(">f", d, ip + 0x10)[0])
 
 

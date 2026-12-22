@@ -10,3 +10,7 @@ NSMBW/
 __pycache__/
 *.pyc
 *.nkit
+tools/bin/
+# the builder
+.venv/
+build-log.txt

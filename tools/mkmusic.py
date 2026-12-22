@@ -93,6 +93,18 @@ MUSIC_IDS = {
     91: "couse_clear_lr.n.32",       # course clear
     92: "BGM_TORIDE_CLEAR.32",       # tower boss beaten
     93: "BGM_SIRO_CLEAR.32",         # castle boss beaten
+    94: "title_lr.ry.32",
+    95: "STRM_BGM_MENU",             # file select
+    # the world maps, 100 + world
+    101: "select_map01_nohara_lr.n.32",
+    102: "select_map02_sabaku.ry.32",
+    103: "select_map03_yuki.ry.32",
+    104: "select_map04_umii.ry.32",
+    105: "BGM_MAP_W5.32",
+    106: "select_map06_cliff_lr.n.32",
+    107: "BGM_MAP_W7.32",
+    108: "BGM_MAP_W8.32",
+    109: "select_map09_rainbow_lr.n.32",
 }
 
 

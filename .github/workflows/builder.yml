@@ -1,0 +1,29 @@
+# Checks the builder on Windows, macOS and Linux: the disc reader on made-up images, the
+# launchers' scripts, and the compiler settings. No game data. Run by hand (Actions tab).
+name: Builder check
+on: workflow_dispatch
+jobs:
+  host:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - run: python tests/disc_test.py
+      - run: python -m compileall -q tools
+      - name: Windows setup script parses
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $errors = $null
+          [void][Management.Automation.Language.Parser]::ParseFile("$PWD\tools\windows_setup.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { $errors; exit 1 }
+      - name: Launcher parses
+        if: runner.os != 'Windows'
+        run: bash -n "Build NSMBW CIA.command"

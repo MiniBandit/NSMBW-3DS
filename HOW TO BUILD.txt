@@ -1,0 +1,41 @@
+HOW TO BUILD NSMBW 3DS
+======================
+by MiniBandit - github.com/MiniBandit/NSMBW-3DS
+
+YOU NEED
+  - Your own New Super Mario Bros. Wii disc image, USA version.
+    ISO, WBFS, RVZ and NKit all work. No game files come with this.
+  - A Windows PC or a Mac (Linux works too) with about 5 GB free,
+    and an internet connection the first time.
+  - A 3DS or 2DS with custom firmware and FBI, and 1 GB free on its SD card.
+
+WINDOWS
+  1. Unzip this folder somewhere simple, like C:\NSMBW-3DS.
+  2. Double-click "Build NSMBW CIA.bat".
+     If Windows says it protected your PC, click "More info", then "Run anyway".
+  3. If Python or devkitPro is missing it offers to install them. Press Enter to agree.
+     In devkitPro's installer make sure "3DS Development" is ticked.
+  4. Drag your disc image into the window and press Enter.
+
+MAC
+  1. Install devkitPro: https://devkitpro.org/wiki/Getting_Started
+     then in Terminal:  sudo dkp-pacman -S 3ds-dev
+     Install Python if you don't have it: https://www.python.org/downloads/
+  2. Right-click "Build NSMBW CIA.command" and choose Open.
+     If the Mac refuses: System Settings > Privacy & Security > Open Anyway.
+  3. Drag your disc image into the window and press Return.
+
+LINUX
+  Install devkitPro with 3ds-dev, then:  bash "Build NSMBW CIA.command"
+
+THEN
+  The game is build/nsmbw3ds.cia. Copy it to your SD card and install it with FBI.
+  It holds files from your disc: don't share it.
+
+UPDATING LATER
+  You don't need to build again. Get NSMBW-3DS-Update.cia from the newest release and
+  install it with FBI over the game. Your saves stay. If a release needs a full build,
+  its page says so.
+
+IF IT STOPS
+  Start it again: finished steps are kept. build-log.txt says what went wrong.

@@ -204,7 +204,7 @@ def main():
                                 yaws=(0,)))
     add("ITEM_STAR", obj_frames("I_star.arc", "I_star.brres", "I_star", 1.15,
                                 yaws=(0, 30, 0, -30)))
-    add("SPRING", obj_frames("jump_step.arc", "jump_step.brres", "jump_step", 1.2,
+    add("SPRING", obj_frames("jump_step.arc", "jump_step.brres", "jump_step", 1.5,
                              yaws=(0,)))
     add("SPRING_BLOCK", obj_frames("block_jump.arc", "block_jump.brres", "block_jumpA", 1.5,
                                    yaws=(0,)))
@@ -214,13 +214,13 @@ def main():
                                yaws=(65,), anim="walk", nframes=4))
     add("DRYBONES_DOWN", obj_frames("karon.arc", "karon.brres", "karon", 1.15,
                                     yaws=(65,), anim="down", nframes=1))
-    add("DOOR", obj_frames("obj_door.arc", "obj_door.brres", "obj_doorA", 1.25, yaws=(0,)))
+    add("DOOR", obj_frames("obj_door.arc", "obj_door.brres", "obj_doorA", 1.5, yaws=(0,)))
     add("DOOR_TOWER", obj_frames("obj_door_torideboss.arc", "obj_door_torideboss.brres",
-                                 "obj_door_torideboss", 1.05, yaws=(0,)))
+                                 "obj_door_torideboss", 1.5, yaws=(0,)))
     add("DOOR_CASTLE", obj_frames("obj_door_shiroboss.arc", "obj_door_shiroboss.brres",
-                                  "obj_door_shiroboss", 1.05, yaws=(0,)))
+                                  "obj_door_shiroboss", 1.5, yaws=(0,)))
     add("DOOR_GHOST", obj_frames("obj_door_obake.arc", "obj_door_obake.brres",
-                                 "obj_obake_door", 1.25, yaws=(0,)))
+                                 "obj_obake_door", 1.5, yaws=(0,)))
     add("RED_RING", obj_frames("red_ring.arc", "red_ring.brres", "red_ring", 1.4,
                                yaws=(0, 30, 60, 30)))
     add("CHEEP", obj_frames("pukupuku.arc", "pukupuku.brres", "pukupuku", 1.4,

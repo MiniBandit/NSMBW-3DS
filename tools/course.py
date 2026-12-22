@@ -58,6 +58,49 @@ def parse_bgdat(d):
     return records, terminated
 
 
+# Background scroll rates, by the index stored in a course (Reggie's table).
+# 1.0 moves with the course, 0 stays still on the screen.
+BG_RATES = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0, 0.0, 1.2, 1.5, 2.0, 4.0]
+BG_NONE = 0xFFFF
+BG_EMPTY = 0x000A   # the id the editor writes for "no background"
+
+
+# How much of a camera zoom a layer follows, by its index.
+BG_ZOOM = [1.0, 0.75, 0.5, 0.25]
+
+
+def parse_backgrounds(d, block):
+    """Block 4 (bgA, near) or 5 (bgB, far): {entry id: (models, x rate, y rate, x, y, zoom)}.
+
+    24-byte records: u8 id at 1, s16 x/y scroll index at 2/4, s16 y and x offset at
+    6/8, three u16 model ids (top, middle and bottom row) at 10/12/14, u16 zoom at 18."""
+    off, size = struct.unpack_from(">II", d, block * 8)
+    out = {}
+
+    def rate(k):
+        return BG_RATES[k] if 0 <= k < len(BG_RATES) else 0.0
+    for i in range(off, off + size - 23, 24):
+        xi, yi, y, x = struct.unpack_from(">hhhh", d, i + 2)
+        models = struct.unpack_from(">HHH", d, i + 10)
+        zoom, = struct.unpack_from(">H", d, i + 18)
+        out.setdefault(d[i + 1], (models, rate(xi), rate(yi), x, y, BG_ZOOM[zoom] if zoom < 4 else 0.0))
+    return out
+
+
+def zone_backgrounds(d):
+    """For each zone (block 9), its (bgA, bgB) as parse_backgrounds gives them."""
+    a, b = parse_backgrounds(d, 4), parse_backgrounds(d, 5)
+    none = ((BG_NONE,) * 3, 0.0, 0.0, 0, 0, 1.0)
+    off, size = struct.unpack_from(">II", d, 9 * 8)
+    return [(a.get(d[i + 18], none), b.get(d[i + 19], none))
+            for i in range(off, off + size - 23, 24)]
+
+
+def shown_model(models):
+    """The first model that is not the empty one."""
+    return next((m for m in models if m not in (0, BG_EMPTY)), BG_NONE)
+
+
 def slot_of(type_val):
     return (type_val >> 12) & 0xF
 

@@ -23,6 +23,7 @@ Usage:
 
 import argparse
 import math
+from concurrent.futures import ProcessPoolExecutor
 import os
 import re
 import struct
@@ -32,20 +33,22 @@ import numpy as np
 
 from u8 import read_archive
 from lz11 import decompress
-from course import parse_bgdat, slot_of, obj_of
+import rails
+from course import parse_bgdat, slot_of, obj_of, zone_backgrounds, shown_model
 from render_bg import (tileset_names, load_objects, is_slope, expand,
                        expand_slope, STAGE_DIR, TEX_DIR, CELL, TILE, BORDER,
                        ATLAS_W, ATLAS_H)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EMPTY = 0xFFFF
-MAGIC = b"NLV2"
+MAGIC = b"NLV5"
 
 # collision types (keep in sync with source/player.h)
-C_EMPTY, C_SOLID, C_ONEWAY, C_SLOPE, C_COIN, C_QBLOCK, C_BRICK = range(7)
+C_EMPTY, C_SOLID, C_ONEWAY, C_SLOPE, C_COIN, C_QBLOCK, C_BRICK, C_HARD, C_SPIKE, C_FENCE, C_RAIL = range(11)
 NO_SURFACE = 24
 
-# Pa1_nohara bush/flower tiles sit on an opaque dark background in the atlas
+# bush/flower tiles of the grassland tilesets (Pa1_nohara and its relatives) sit
+# on an opaque dark grey background in the atlas
 BUSH_TILES = set(range(0x1A0, 0x1A5)) | set(range(0x1B0, 0x1B5)) | \
     set(range(0x1C0, 0x1C5))
 
@@ -115,11 +118,28 @@ def get_tileset(name):
     return _tilesets[name]
 
 
-def key_background(tile):
-    """Flood-fill the most common edge colour from the edges to transparent."""
+def key_bush(tile):
+    """Clear the dark grey backing of a bush/flower tile, in place. Only for the
+    grassland tilesets: elsewhere these cells are brickwork with grey in it."""
+    if (tile[..., 3] < 255).any():
+        return
+    for _ in range(3):          # the backing can have a second shade at one edge
+        edge = np.concatenate([tile[0], tile[-1], tile[:, 0], tile[:, -1]])
+        rgb = edge[edge[:, 3] > 0][:, :3].astype(int)
+        grey = (np.ptp(rgb, axis=1) <= 20) & (rgb.max(1) <= 130) if len(rgb) else np.zeros(0, bool)
+        if grey.sum() < 6:
+            return
+        key_background(tile, rgb[grey])
+
+
+def key_background(tile, among=None):
+    """Flood-fill the most common edge colour (of the given edge pixels) from
+    the edges to transparent."""
     from collections import Counter
     edge = np.concatenate([tile[0], tile[-1], tile[:, 0], tile[:, -1]])
-    q = Counter(tuple(int(c) // 16 for c in px[:3]) for px in edge if px[3])
+    if among is None:
+        among = [px[:3] for px in edge if px[3]]
+    q = Counter(tuple(int(c) // 16 for c in px) for px in among)
     if not q:
         return
     bg = np.array([c * 16 + 8 for c in q.most_common(1)[0][0]])
@@ -154,10 +174,16 @@ def classify(entry):
         return C_BRICK
     if b3 & 0x20:
         return C_SLOPE
-    if b3 & (0x01 | 0x40):
+    if b3 & 0x08:                   # stone and wooden blocks
+        return C_HARD
+    if b2 & 0x10:
+        return C_SPIKE
+    if b3 & (0x01 | 0x40) or b2 & 0x08:     # (the last: blocks with a corner missing)
         return C_SOLID
     if b2 & 0x80:
         return C_ONEWAY
+    if b2 & 0x04 and not b3:
+        return C_FENCE
     return C_EMPTY
 
 
@@ -221,8 +247,18 @@ HILLS = [("hill_S", "circle_ground", "circle_ground_S"),
          ("hill_M", "circle_ground", "circle_ground_M"),
          ("hill_L", "circle_ground", "circle_ground_L"),
          ("hill_D", "circle_ground_holeD", "circle_ground_holeD"),
-         ("hill_D8", "circle_ground_holeD8", "circle_ground_holeD8")]
-HILL_PX = 512           # rolling hill textures: model diameter -> this many px
+         ("hill_D8", "circle_ground_holeD8", "circle_ground_holeD8"),
+         # the volcano and underground tilesets have their own (HILL_THEMES)
+         ("hill_S_koopa", "circle_ground_koopa", "circle_ground_koopa_S"),
+         ("hill_M_koopa", "circle_ground_koopa", "circle_ground_koopa_M"),
+         ("hill_L_koopa", "circle_ground_koopa", "circle_ground_koopa_L"),
+         ("hill_L_chika", "circle_ground_chika", "circle_ground_chika"),
+         ("hill_D_chika", "circle_ground_holeD_chika", "circle_ground_holeD_chika")]
+# by the course's main tileset; the numbers are Level.theme in source/level.h
+HILL_THEMES = {"Pa1_koopa_out": 1, "Pa1_chika": 2}
+HILL_PX = 1024          # rolling hill textures: the big ones fill the screen several times over
+HILL_PX_S = 512         # the small one is never drawn larger than this
+HILL_EDGE = 4           # clear pixels around the hill, or its picture's edge shows as a line
 
 
 def render_hills(pngdir):
@@ -232,6 +268,7 @@ def render_hills(pngdir):
     from PIL import Image
     for out, arcname, model in HILLS:
         path = os.path.join(pngdir, out + ".png")
+        px = HILL_PX_S if out.startswith("hill_S") else HILL_PX
         if os.path.exists(path) and os.path.getmtime(path) > os.path.getmtime(__file__):
             continue
         try:
@@ -241,8 +278,8 @@ def render_hills(pngdir):
             tris = list(m.triangles(m.world_mats()))
             P = np.array([v[0][:2] for _, vs, _ in tris for v in vs])
             r = float(np.abs(P).max())
-            img = render([(tris, m.mat_tex, None, m.mat_wrap)], TexCache([br]), (HILL_PX, HILL_PX),
-                         HILL_PX / (2 * r), (0.0, 0.0), light=False)
+            img = render([(tris, m.mat_tex, None, m.mat_wrap)], TexCache([br]), (px, px),
+                         (px - 2 * HILL_EDGE) / (2 * r), (0.0, 0.0), light=False)
             Image.fromarray(img).save(path)
             print(f"  {out}: radius {r:.0f}")
         except Exception as e:
@@ -292,11 +329,16 @@ def blocks(d):
     return [struct.unpack_from(">II", d, i * 8) for i in range(14)]
 
 
+# Tiles of Pa0_jyotyu for sprite 191's kinds 0-4 (table at 0x809f91b8 in the game,
+# looked up through 0x802ef9b8); None: nothing.
+EVENT_TILES = (0x037, 0x030, None, 0x034, 0x033)
+
+
 def build_area(arc, blob, course, area, outdir, pngdir):
     cdata = arc.get(f"course{area}.bin").read(blob)
     blk = blocks(cdata)
     names = tileset_names(cdata)
-    sets = [get_tileset(n) for n in names]
+    sets = [get_tileset(n) if n else None for n in names]
 
     layers = {}
     for L in (0, 1, 2):
@@ -341,6 +383,7 @@ def build_area(arc, blob, course, area, outdir, pngdir):
     coll = np.zeros((H, W), np.uint16)
     heights = [bytes(TILE)]
     height_id = {}
+    rail_kinds = {}
     for (ty, tx), idx in np.ndenumerate(main):
         if idx < 0:
             continue
@@ -350,6 +393,11 @@ def build_area(arc, blob, course, area, outdir, pngdir):
         hid = 0
         if typ == C_QBLOCK and e[2] & 0x20:
             hid = min(e[7] + 1, 255)
+        elif typ in (C_HARD, C_SPIKE, C_FENCE):
+            hid = e[7]              # stone or wood; which way it points; which part of the net
+        elif typ == C_EMPTY and e[7] and "rail" in names[idx >> 8]:
+            typ, hid = C_RAIL, e[7]     # which line or arc
+            rail_kinds[tx, ty] = e[7]
         if typ in (C_SLOPE, C_ONEWAY):
             if idx not in height_id:
                 if len(heights) < 255:
@@ -358,12 +406,17 @@ def build_area(arc, blob, course, area, outdir, pngdir):
                 else:
                     height_id[idx] = 0
             hid = height_id[idx]
-        coll[ty, tx] = typ | (hid << 8)
+        ground = e[5] & 15 if typ in (C_SOLID, C_SLOPE, C_ONEWAY) else 0     # ice, sand, belts...
+        coll[ty, tx] = typ | (ground << 4) | (hid << 8)
 
     # dotted coin outlines (Pa0 0x3D) are not shown in a normal game
     for cv in cvs.values():
         cv[cv == 0x03D] = -1
     # ? blocks holding items show the plain animated ? block
+    # A run of blocks an event puts there or takes away (sprite 191) is drawn with
+    # one of these tiles, in the order of its settings
+    o, s = blk[7]
+    has_event = any(struct.unpack_from(">H", cdata, i)[0] == 191 for i in range(o, o + s - 15, 16))
     for cv in cvs.values():
         m = (cv >= 0x003) & (cv <= 0x00D)
         cv[m] = 0x031
@@ -375,13 +428,14 @@ def build_area(arc, blob, course, area, outdir, pngdir):
     # block sprites (? block, brick) are drawn with the Pa0 block tiles, and
     # a hit ? block turns into the used block: always pack these three
     if pa0 is not None and names[0].startswith("Pa0_jyotyu"):
-        used = sorted(set(used) | {0x030, 0x031, 0x032})
+        used = sorted(set(used) | {0x030, 0x031, 0x032} |
+                      (set(t for t in EVENT_TILES if t) if has_event else set()))
 
     tiles = []
     for idx in used:
         t = sets[idx >> 8].tile(idx & 0xFF)
-        if idx in BUSH_TILES and names[1:2] == ["Pa1_nohara"]:
-            key_background(t)
+        if idx in BUSH_TILES and "".join(names[1:2]).startswith(("Pa1_nohara", "Pa1_daishizen")):
+            key_bush(t)
         tiles.append(t)
     cell_of = {idx: i for i, idx in enumerate(used)}
 
@@ -395,6 +449,24 @@ def build_area(arc, blob, course, area, outdir, pngdir):
                 continue
             anims.append((cell_of[cell], len(tiles), len(fr), speed))
             tiles += fr
+
+    # the rails: pictures of the tiles they cross, over what is there already
+    rail_cells, seen = {}, {}
+    if rail_kinds:
+        theme = next(n for n in names if n and "rail" in n)
+        for (tx, ty), img in sorted(rails.overlay(ROOT, rail_kinds, theme).items()):
+            if not (0 <= tx < W and 0 <= ty < H):
+                continue
+            under = main[ty, tx]
+            if int(under) in (c for _, c, _, _ in ANIMS):
+                continue                # it has to go on turning or shining
+            if under >= 0:
+                img = rails.over(tiles[cell_of[int(under)]], img)
+            key = img.tobytes()
+            if key not in seen:
+                seen[key] = len(tiles)
+                tiles.append(img)
+            rail_cells[ty, tx] = seen[key]
 
     n = len(tiles)
     cols = 1024 // TILE                    # 42 tiles per row at most
@@ -419,6 +491,8 @@ def build_area(arc, blob, course, area, outdir, pngdir):
         return out
 
     maps = {L: remap(cvs[L]) for L in (0, 1, 2)}
+    for at, c in rail_cells.items():
+        maps[1][at] = c
 
     # --- script blocks
     o, s = blk[1]
@@ -438,7 +512,8 @@ def build_area(arc, blob, course, area, outdir, pngdir):
         if st == 0xFFFF:
             break
         sprites.append((st, min(sx * 3 // 2, 65535), min(sy * 3 // 2, 65535),
-                        cdata[i + 6:i + 12]))
+                        cdata[i + 6:i + 12], cdata[i + 12]))
+
     def bg_id(b):
         o, s = blk[b]
         if s >= 16:
@@ -478,19 +553,76 @@ def build_area(arc, blob, course, area, outdir, pngdir):
         body += maps[L].astype("<u2").tobytes()
     body += coll.astype("<u2").tobytes()
     body += hb
-    for st, sx, sy, raw in sprites:
-        body += struct.pack("<HHH6s", st, sx, sy, raw)
+    for st, sx, sy, raw, zone in sprites:
+        body += struct.pack("<HHH6sBB", st, sx, sy, raw, zone, 0)
     for eid, darea, dent, etype, x, y, flags, zone in ents:
         body += struct.pack("<BBBBHHHBB", eid, darea, dent, etype, x, y, flags, zone, 0)
     for zx, zy, zw, zh, zid, music in zones:
         body += struct.pack("<HHHHBB", zx, zy, zw, zh, zid, music)
     body += struct.pack("<HHHH", bga, bgb, cell_of.get(0x031, 0xFFFF),
                         cell_of.get(0x030, 0xFFFF))
+    # each zone's own backgrounds: three model ids, x and y scroll rate, x and y
+    # offset in game units, the share of a zoom it follows (rates in 1/1000)
+    zbgs = zone_backgrounds(cdata)
+    for pair in zbgs:
+        for models, rx, ry, ox, oy, zoom in pair:
+            body += struct.pack("<HHHHHhhH", *models, round(rx * 1000), round(ry * 1000), ox, oy, round(zoom * 1000))
+    # the course's named areas (block 10): a liquid can be limited to one
+    o, s = blk[10]
+    locs = [(cdata[i + 8],) + tuple(v * 3 // 2 for v in struct.unpack_from(">HHHH", cdata, i))
+            for i in range(o, o + s - 11, 12)]
+    body += struct.pack("<H", len(locs))
+    for loc in locs:
+        body += struct.pack("<HHHHH", *loc)
+    body += struct.pack("<H", HILL_THEMES.get("".join(names[1:2]), 0))
+    # event tiles, then the course's paths (blocks 12 and 13): the camera and some
+    # platforms follow them. Speeds stay in game units per frame, scaled like the rest.
+    body += struct.pack("<H", len(EVENT_TILES))
+    for t in EVENT_TILES:
+        body += struct.pack("<H", cell_of.get(t, 0xFFFF) if t else 0xFFFF)
+    o, s = blk[12]
+    no = blk[13][0]
+    body += struct.pack("<H", s // 8)
+    for i in range(o, o + s - 7, 8):
+        first, count, flags = struct.unpack_from(">HHH", cdata, i + 2)
+        body += struct.pack("<HHH", cdata[i], count, flags)
+        for k in range(first, first + count):
+            x, y, sp, acc, wait = struct.unpack_from(">HHffh", cdata, no + 16 * k)
+            body += struct.pack("<HHffHH", x * 3 // 2, y * 3 // 2, sp * 1.5, acc * 1.5, max(wait, 0), 0)
     with open(os.path.join(outdir, tag + ".lvl"), "wb") as f:
         f.write(head + body)
-    if bga != 0xFFFF:
-        render_bg_layer("bgA", bga, pngdir)
+    for model in sorted({bga} | {shown_model(p[0][0]) for p in zbgs}):
+        if model != 0xFFFF:
+            render_bg_layer("bgA", model, pngdir)
     return (tag, W, H, n, len(sprites), len(ents), names)
+
+
+def build_course(job):
+    c, force, outdir, pngdir = job
+    os.chdir(ROOT)
+    src = os.path.join(STAGE_DIR, c + ".arc")
+    arc, blob = read_archive(src)
+    tags, lines = [], []
+    for area in range(1, 5):
+        if arc.get(f"course{area}.bin") is None:
+            continue
+        tag = f"{c}-{area}"
+        lvl = os.path.join(outdir, tag + ".lvl")
+        if (not force and os.path.exists(lvl)
+                and os.path.getmtime(lvl) > os.path.getmtime(src)
+                and os.path.getmtime(lvl) > os.path.getmtime(__file__)):
+            tags.append(tag)
+            continue
+        try:
+            r = build_area(arc, blob, c, area, outdir, pngdir)
+        except Exception as e:
+            lines.append(f"  {tag}: failed: {e}")
+            r = None
+        if r:
+            tags.append(tag)
+            lines.append(f"{tag}: {r[1]}x{r[2]} tiles, {r[3]} sheet tiles, "
+                         f"{r[4]} sprites, {r[5]} entrances  {r[6]}")
+    return tags, lines
 
 
 def main():
@@ -513,28 +645,12 @@ def main():
     render_hills(pngdir)
     render_goal(pngdir)
     index = []
-    for c in courses:
-        arc, blob = read_archive(os.path.join(STAGE_DIR, c + ".arc"))
-        for area in range(1, 5):
-            if arc.get(f"course{area}.bin") is None:
-                continue
-            tag = f"{c}-{area}"
-            lvl = os.path.join(outdir, tag + ".lvl")
-            src = os.path.join(STAGE_DIR, c + ".arc")
-            if (not args.force and os.path.exists(lvl)
-                    and os.path.getmtime(lvl) > os.path.getmtime(src)
-                    and os.path.getmtime(lvl) > os.path.getmtime(__file__)):
-                index.append(tag)
-                continue
-            try:
-                r = build_area(arc, blob, c, area, outdir, pngdir)
-            except Exception as e:
-                print(f"  {tag}: failed: {e}")
-                r = None
-            if r:
-                index.append(tag)
-                print(f"{tag}: {r[1]}x{r[2]} tiles, {r[3]} sheet tiles, "
-                      f"{r[4]} sprites, {r[5]} entrances  {r[6]}")
+    # four courses at a time: each one is on its own
+    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        for tags, lines in pool.map(build_course, [(c, args.force, outdir, pngdir) for c in courses]):
+            index += tags
+            for line in lines:
+                print(line)
     with open(os.path.join(outdir, "index.txt"), "w") as f:
         f.write("\n".join(index) + "\n")
     print(f"{len(index)} areas")

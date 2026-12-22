@@ -48,7 +48,7 @@ from mk3dtex import load_atlas_pixels
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # collision types (keep in sync with source/player.h)
-C_EMPTY, C_SOLID, C_ONEWAY, C_SLOPE, C_COIN, C_QBLOCK, C_BRICK = range(7)
+C_EMPTY, C_SOLID, C_ONEWAY, C_SLOPE, C_COIN, C_QBLOCK, C_BRICK, C_HARD, C_SPIKE, C_FENCE = range(10)
 NO_SURFACE = 24
 
 
@@ -62,10 +62,16 @@ def classify(entry):
         return C_BRICK
     if b3 & 0x20:
         return C_SLOPE
-    if b3 & (0x01 | 0x40):
+    if b3 & 0x08:                   # stone and wooden blocks
+        return C_HARD
+    if b2 & 0x10:
+        return C_SPIKE
+    if b3 & (0x01 | 0x40) or b2 & 0x08:     # (the last: blocks with a corner missing)
         return C_SOLID
     if b2 & 0x80:
         return C_ONEWAY
+    if b2 & 0x04 and not b3:
+        return C_FENCE
     return C_EMPTY
 
 

@@ -42,9 +42,9 @@ def tileset_names(d):
     names = []
     for s in range(0, size, 32):
         nm = blk[s:s + 32].split(b"\x00")[0].decode("ascii", "replace")
-        if not nm:
-            break
         names.append(nm)
+    while names and not names[-1]:      # a slot in the middle may be empty: it keeps its place
+        names.pop()
     return names
 
 

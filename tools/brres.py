@@ -54,13 +54,39 @@ def _rgb565(v):
     return ((v >> 11) & 31) * 255 // 31, ((v >> 5) & 63) * 255 // 63, (v & 31) * 255 // 31
 
 
-def decode_tex0(d, off):
-    """Return (w, h, RGBA uint8 array HxWx4) for a TEX0 at off."""
+def decode_tex0(d, off, pal=None):
+    """Return (w, h, RGBA uint8 array HxWx4) for a TEX0 at off. pal: offset of
+    the PLT0 for the palette formats (8 C4, 9 C8)."""
     data_off = s32(d, off + 0x10)
     w, h = u16(d, off + 0x1C), u16(d, off + 0x1E)
     fmt = u32(d, off + 0x20)
     src = off + data_off
     out = np.zeros((h, w, 4), np.uint8)
+    if fmt in (8, 9):
+        if pal is None:
+            return w, h, np.full((h, w, 4), 255, np.uint8)
+        n, pf, po = u16(d, pal + 0x1C), u32(d, pal + 0x18), pal + u32(d, pal + 0x10)
+        cols = []
+        for i in range(n):
+            v = u16(d, po + 2 * i)
+            if pf == 0:
+                cols.append((v & 255,) * 3 + (v >> 8,))
+            elif pf == 1:
+                cols.append(_rgb565(v) + (255,))
+            elif v & 0x8000:
+                cols.append(tuple(((v >> s) & 31) * 255 // 31 for s in (10, 5, 0)) + (255,))
+            else:
+                cols.append(tuple(((v >> s) & 15) * 17 for s in (8, 4, 0)) + ((v >> 12) * 255 // 7,))
+        cols += [(0, 0, 0, 0)] * (256 - len(cols))
+        bh, pos = (8 if fmt == 8 else 4), src
+        for by in range(0, h, bh):
+            for bx in range(0, w, 8):
+                for i in range(8 * bh):
+                    k = d[pos + i] if fmt == 9 else (d[pos + i // 2] >> (0 if i & 1 else 4)) & 15
+                    if by + i // 8 < h and bx + i % 8 < w:
+                        out[by + i // 8, bx + i % 8] = cols[k]
+                pos += 32
+        return w, h, out
     # block sizes per format
     bw, bh = {0: (8, 8), 1: (8, 4), 2: (8, 4), 3: (4, 4), 4: (4, 4), 5: (4, 4),
               6: (4, 4), 14: (8, 8)}[fmt]
@@ -299,8 +325,9 @@ class Model:
 
     # -------------------------------------------------- geometry
 
-    def triangles(self, W):
-        """Yield (material name, [(pos3, uv2)]*3) for every triangle."""
+    def triangles(self, W, normals=False):
+        """Yield (material name, [(pos3, uv2)]*3) for every triangle; with
+        normals=True each vertex is (pos3, uv2, unit normal)."""
         d = self.d
         for mat_i, obj_i, bone_i, xlu in self.draw:
             oname, o = self.objects[obj_i]
@@ -311,6 +338,7 @@ class Model:
             prim_off = o + 0x24 + s32(d, o + 0x2C)
             pos_i = s16(d, o + 0x48)
             uv_i = s16(d, o + 0x50)
+            nrm_i = s16(d, o + 0x4A)
             # attribute layout from the VCD
             attrs = []
             if vcd_lo & 1:
@@ -389,7 +417,14 @@ class Model:
                                 M = self.matrix_for_id(slot_mtx[v["pnmtx"] // 3], W)
                             pp = M @ np.array([pos[0], pos[1], pos[2] if len(pos) > 2 else 0.0, 1.0])
                             uv = self.uv[uv_i][v["uv0"]] if ("uv0" in v and uv_i >= 0) else (0, 0)
-                            out.append((pp[:3], uv))
+                            if normals:
+                                n = np.array([0.0, 0.0, 1.0])
+                                if "nrm" in v and 0 <= nrm_i < len(self.nrm):
+                                    n = self.nrm[nrm_i][v["nrm"]]
+                                n = np.asarray(M)[:3, :3] @ n
+                                out.append((pp[:3], uv, n / max(np.linalg.norm(n), 1e-9)))
+                            else:
+                                out.append((pp[:3], uv))
                         yield mname, out, xlu
                     continue
                 raise ValueError(f"display list op {op:#x} in {oname}")
