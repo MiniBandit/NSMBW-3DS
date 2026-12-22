@@ -1,8 +1,7 @@
 // NSMBW-3DS - character sprite sheet.
 #include "spr.h"
 
-extern const unsigned char spr_t3x[];
-extern const unsigned char spr_t3x_end[];
+#include "gamefiles.h"
 
 #define SPR_ROWS (SPR_SHEET_H / SPR_CELL)
 #include "spr_offs.h"   // per-cell horizontal centre (tools/mkoffs.py)
@@ -14,12 +13,14 @@ static Tex3DS_SubTexture g_sub[SPR_COLS * SPR_ROWS];
 
 bool spr_init(void)
 {
-	g_sheet = C2D_SpriteSheetLoadFromMem(spr_t3x, (size_t)(spr_t3x_end - spr_t3x));
+	char where[128];
+	g_sheet = C2D_SpriteSheetLoad(data_path("romfs:/spr.t3x", where, sizeof where));   // never in the program: it is the game's art
 	if (!g_sheet)
 		return false;
 	C2D_Image img = C2D_SpriteSheetGetImage(g_sheet, 0);
 	g_tex = img.tex;
-	C3D_TexSetFilter(g_tex, GPU_LINEAR, GPU_NEAREST);
+	// smoothing would mix in the empty pixels around a piece: lines between the pieces of a lift
+	C3D_TexSetFilter(g_tex, GPU_NEAREST, GPU_NEAREST);
 	for (int i = 0; i < SPR_COLS * SPR_ROWS; i++) {
 		int cx = i % SPR_COLS, cy = i / SPR_COLS;
 		Tex3DS_SubTexture *s = &g_sub[i];

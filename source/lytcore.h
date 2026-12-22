@@ -16,7 +16,7 @@
 #define LYT_MAX_MATS  160
 #define LYT_MAX_TEXS  80
 #define LYT_MAX_FONTS 8
-#define LYT_TEXT_MAX  96        // UTF-16 code units kept per text pane
+#define LYT_TEXT_MAX  128       // UTF-16 code units kept per text pane
 #define LYT_NAME      24
 
 enum { LYT_PANE, LYT_PICTURE, LYT_TEXT, LYT_WINDOW, LYT_BOUNDING };

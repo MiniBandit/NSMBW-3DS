@@ -1,5 +1,6 @@
 // World map graph from the game's RouteInfo CSVs. See wmgraph.h.
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include "wmgraph.h"
 
@@ -266,6 +267,23 @@ void wg_add_points(WgGraph *g, const char *text, int len)
 	}
 }
 
+int wg_last_course(int w)
+{
+	return w == 4 || w == 6 ? 38 : 24;       // these two end with an airship
+}
+
+bool wg_world_open(const char (*courses)[8], int n, const unsigned char *progress, int w)
+{
+	if (w <= 1)
+		return true;
+	for (int i = 0; i < n; i++) {
+		int cw = atoi(courses[i]), no = atoi(courses[i] + 3);
+		if ((progress[i] & WG_CLEARED) && (cw == w || (cw == w - 1 && no == wg_last_course(cw))))
+			return true;
+	}
+	return false;
+}
+
 bool wg_is_stop(const WgGraph *g, int i)
 {
 	return g->p[i].kind != WG_WAY;
@@ -280,9 +298,10 @@ void wg_state(const WgGraph *g, const bool *cleared, const bool *secret, bool *o
 		avail[i] = g->p[i].kind == WG_START, listed[i] = false;
 	for (int i = 0; i < g->np; i++) {
 		const WgPoint *p = &g->p[i];
-		if (!(p->kind == WG_START || (cleared && cleared[i])))
+		bool normal = p->kind == WG_START || (cleared && cleared[i]);
+		if (!normal && !(secret && secret[i]))
 			continue;
-		for (int k = 0; k < p->nopens; k++)
+		for (int k = 0; normal && k < p->nopens; k++)
 			open[p->opens[k]] = true;
 		if (secret && secret[i])
 			for (int k = 0; k < p->nopens2; k++)
@@ -338,4 +357,19 @@ int wg_ways(const WgGraph *g, int from, const bool *open, WgWay *out, int max)
 		}
 	}
 	return n;
+}
+
+bool wg_building(const char *bone, char *model, int n, float *yaw)
+{
+	int l = (int)strlen(bone);
+	if (strncmp(bone, "cob", 3))
+		return false;
+	while (l > 3 && bone[l - 1] >= '0' && bone[l - 1] <= '9')
+		l--;
+	if (l == 3 || l >= n)
+		return false;
+	memcpy(model, bone, (size_t)l);
+	model[l] = 0;
+	*yaw = !strcmp(model, "cobKoopaShip") ? (float)atoi(bone + l) : 0.0f;
+	return true;
 }

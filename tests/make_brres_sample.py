@@ -62,7 +62,7 @@ def build():
     buf.put(0x0C, "H", root)
 
     G = {k: reserve(buf, n) for k, n in (("top", 3), ("models", 1), ("bones", 3), ("defs", 3),
-                                         ("vtx", 2), ("uv", 1), ("mat", 2), ("obj", 4),
+                                         ("vtx", 2), ("nrm", 2), ("uv", 1), ("mat", 2), ("obj", 4),
                                          ("tex", 1), ("chr", 1))}
 
     # ---------------- bones
@@ -131,6 +131,23 @@ def build():
     for i, v in enumerate([(0, 0, 0), (40, 0, 8), (0, 40, 8), (40, 40, 0)]):
         buf.put(pb + 0x20 + i * 6, "3h", *v)
     vtx_group = group(buf, [("pos0", pa), ("pos1", pb)], G["vtx"])
+    # normals: floats, and s8 with 6 fraction bits as most game models use
+    nrm = [(0, 0, 1), (1, 0, 0), (0, 1, 0), (0, 0.6, 0.8), (-0.6, 0, 0.8), (0, 0, -1)]
+    na = buf.alloc(0x20 + len(nrm) * 12)
+    buf.put(na + 8, "I", 0x20)
+    buf.put(na + 0x14, "II", 0, 4)
+    buf.b[na + 0x1D] = 12
+    buf.put(na + 0x1E, "H", len(nrm))
+    nb = buf.alloc(0x20 + len(nrm) * 3)
+    buf.put(nb + 8, "I", 0x20)
+    buf.put(nb + 0x14, "II", 0, 1)
+    buf.b[nb + 0x1C] = 6
+    buf.b[nb + 0x1D] = 3
+    buf.put(nb + 0x1E, "H", len(nrm))
+    for i, v in enumerate(nrm):
+        buf.put(na + 0x20 + i * 12, "3f", *v)
+        buf.put(nb + 0x20 + i * 3, "3b", *[round(c * 64) for c in v])
+    nrm_group = group(buf, [("nrm0", na), ("nrm1", nb)], G["nrm"])
     uvd = [(0, 0), (1, 0), (0, 1), (1, 1), (0.5, 0.5), (0.25, 0.75)]
     ua = buf.alloc(0x20 + len(uvd) * 8)
     buf.put(ua + 8, "I", 0x20)
@@ -164,7 +181,7 @@ def build():
             out += bytes([v]) if k in (1, 2) else struct.pack(">H", v)
         return bytes(out)
 
-    def obj(single, vcd_lo, vcd_hi, dl, pos_i, uv_i):
+    def obj(single, vcd_lo, vcd_hi, dl, pos_i, uv_i, nrm_i=-1):
         o = buf.alloc(0x60)
         dl_off = buf.alloc(len(dl))
         buf.b[dl_off:dl_off + len(dl)] = dl
@@ -172,7 +189,7 @@ def build():
         buf.put(o + 0x0C, "II", vcd_lo, vcd_hi)
         buf.put(o + 0x24, "I", len(dl))
         buf.put(o + 0x2C, "i", dl_off - (o + 0x24))
-        buf.put(o + 0x48, "h", pos_i)
+        buf.put(o + 0x48, "hh", pos_i, nrm_i)
         buf.put(o + 0x50, "h", uv_i)
         return o
 
@@ -191,14 +208,14 @@ def build():
     dl += bytes([0x20]) + struct.pack(">HH", 3, 0x0000 + 0 * 12)
     dl += bytes([0x98]) + struct.pack(">H", 5)
     for pi in (0, 1, 2, 3, 4):
-        dl += bytes([0, pi, pi])          # pnmtx 0, pos, uv
+        dl += bytes([0, pi, pi, pi])      # pnmtx 0, pos, normal, uv
     dl += bytes([0xA0]) + struct.pack(">H", 4)
     for pi in (0, 3, 4, 5):
-        dl += bytes([0, pi, pi])
-    o1 = obj(-1, 1 | (2 << 9), 2, bytes(dl), 0, 0)
+        dl += bytes([0, pi, pi, pi])
+    o1 = obj(-1, 1 | (2 << 9) | (2 << 11), 2, bytes(dl), 0, 0, 0)
     # object 2: rigid on node 1, fixed-point positions
-    dl = bytes([0x90]) + struct.pack(">H", 3) + b"".join(bytes([pi, pi]) for pi in (0, 1, 2))
-    o2 = obj(1, 2 << 9, 2, dl, 1, 0)
+    dl = bytes([0x90]) + struct.pack(">H", 3) + b"".join(bytes([pi, pi + 2, pi]) for pi in (0, 1, 2))
+    o2 = obj(1, (2 << 9) | (2 << 11), 2, dl, 1, 0, 1)
     # object 3 (xlu): rigid on node 0, one triangle
     dl = bytes([0x90]) + struct.pack(">H", 3) + b"".join(bytes([pi, pi]) for pi in (1, 3, 4))
     o3 = obj(0, 2 << 9, 2, dl, 0, 0)
@@ -215,7 +232,7 @@ def build():
     for i in range(3):
         buf.put(mtx_tab + 4 + 4 * i, "i", i)
     buf.put(hdr + 0x24, "I", mtx_tab - hdr)
-    for idx, g in ((0, defs), (1, bone_group), (2, vtx_group), (5, uv_group),
+    for idx, g in ((0, defs), (1, bone_group), (2, vtx_group), (3, nrm_group), (5, uv_group),
                    (8, mat_group), (10, obj_group)):
         buf.put(mdl + 0x10 + 4 * idx, "i", g - mdl)
 

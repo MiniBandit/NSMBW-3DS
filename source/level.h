@@ -11,6 +11,7 @@
 typedef struct {
 	u16 type, x, y;         // pixels, top-left of the sprite's 24 px tile
 	u8 settings[6];
+	u8 zone, pad;           // id of the zone it belongs to (it may stand just outside)
 } LvSprite;
 
 typedef struct {
@@ -25,6 +26,32 @@ typedef struct {
 	u8 id, music;
 } __attribute__((packed)) LvZone;
 
+// A zone's background layer: its models for the top, the middle and the bottom row
+// (0x000A: empty, 0xFFFF: no layer), how fast it scrolls in 1/1000 of the camera's
+// movement, its offset in game units (y up), the share of a zoom it follows.
+typedef struct {
+	u16 id[3], xrate, yrate;
+	s16 xoff, yoff;
+	u16 zoom;
+} __attribute__((packed)) LvBg;
+
+// A named rectangle in the course.
+typedef struct {
+	u16 id, x, y, w, h;      // pixels
+} __attribute__((packed)) LvLoc;
+
+// A path: the camera or a platform goes from node to node.
+typedef struct {
+	u16 x, y;                // pixels
+	float speed, accel;      // pixels per frame, and per frame squared
+	u16 wait, pad;           // frames to stay there
+} LvNode;
+
+typedef struct {
+	u16 id, count, flags;    // flags 2: round and round
+	const LvNode *node;
+} LvPath;
+
 typedef struct {
 	u16 base, first, frames, speed;
 } LvAnim;
@@ -32,6 +59,7 @@ typedef struct {
 // entrance types (Reggie's names)
 enum {
 	ENT_NORMAL = 0, ENT_NORMAL1 = 1, ENT_DOOR = 2,
+	ENT_LEAP = 20, ENT_VINE = 21, ENT_LEAP2 = 23, ENT_LEAP_LEFT = 24,   // the last two in boss rooms
 	ENT_PIPE_UP = 3, ENT_PIPE_DOWN = 4, ENT_PIPE_LEFT = 5, ENT_PIPE_RIGHT = 6,
 };
 
@@ -53,6 +81,11 @@ typedef struct {
 	const LvSprite *spr; int nspr;
 	const LvEntrance *ent; int nent;
 	const LvZone *zone; int nzone;
+	const LvBg (*zone_bg)[2]; // per zone: bgA (near), bgB (far); NULL in old packages
+	const LvLoc *loc; int nloc;
+	u16 event_cell[5];          // tiles for blocks an event brings (0xFFFF none)
+	LvPath path[16]; int npath;
+	int theme;                  // which rolling hills: 0 grass, 1 volcano, 2 underground
 
 	int bga, bgb;            // background ids (0xFFFF none)
 	int qblock_cell, brick_cell;   // sheet cells for block sprites (-1 none)
@@ -75,7 +108,10 @@ void level_reset(Level *lv);
 u16 level_anim_cell(const Level *lv, u16 c, u32 frame);
 const LvEntrance *level_entrance(const Level *lv, int id);
 // Zone containing the point, or NULL.
+const LvLoc *level_loc(const Level *lv, int id);
+const LvPath *level_path(const Level *lv, int id);
 const LvZone *level_zone_at(const Level *lv, float x, float y);
+const LvZone *level_zone(const Level *lv, int id);
 
 // romfs:/lv/index.txt
 int level_list(char names[][16], int max);

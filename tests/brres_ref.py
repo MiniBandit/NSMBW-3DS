@@ -15,9 +15,10 @@ m = B.Model(br, "M")
 a = B.Chr0(br, "A")
 for f in [None] + FRAMES:
     W = m.world_mats(a.local(m, f) if f is not None else None)
-    tris = list(m.triangles(W))
+    tris = list(m.triangles(W, normals=True))
     print(f"frame {'bind' if f is None else f} tris {len(tris)}")
     for mname, verts, xlu in tris:
         print("mat", mname, int(xlu))
-        for pos, uv in verts:
+        for pos, uv, n in verts:
             print("%.4f %.4f %.4f %.4f %.4f" % (pos[0], pos[1], pos[2], uv[0], uv[1]))
+            print("n %.3f %.3f %.3f" % tuple(n))

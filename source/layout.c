@@ -9,6 +9,7 @@
 #include "layout.h"
 #include "u8arc.h"
 #include "gxtex.h"
+#include "gamefiles.h"
 
 #define MAX_ANIMS 48
 #define MAX_BAKED 8
@@ -35,6 +36,7 @@ typedef struct {
 	u8 *file;
 	LytFont f;
 	LTex sheet[MAX_SHEETS];
+	LTex inv[MAX_SHEETS];        // light and dark swapped, for text whose outline has the colour
 } FontRes;
 
 struct Layout {
@@ -92,11 +94,25 @@ static bool upload(LTex *t, u32 *lin, int w, int h, bool stretch)
 			t->resampled = true;
 		}
 	}
+	int iw = w, ih = h;
+	if (!tmp && (tw > w || th > h)) {        // the edge goes on for a pixel, or it would fade into nothing
+		iw = tw > w ? w + 1 : w;
+		ih = th > h ? h + 1 : h;
+		tmp = malloc((size_t)iw * ih * 4);
+		if (tmp) {
+			for (int y = 0; y < ih; y++)
+				for (int x = 0; x < iw; x++)
+					tmp[y * iw + x] = lin[(y < h ? y : h - 1) * w + (x < w ? x : w - 1)];
+			src = tmp;
+		} else {
+			iw = w, ih = h;
+		}
+	}
 	if (!C3D_TexInit(&t->tex, tw, th, GPU_RGBA8)) {
 		free(tmp);
 		return false;
 	}
-	c3d_swizzle_rgba8(src, w, h, (u32 *)t->tex.data, tw, th);
+	c3d_swizzle_rgba8(src, tmp && !t->resampled ? iw : w, tmp && !t->resampled ? ih : h, (u32 *)t->tex.data, tw, th);
 	free(tmp);
 	GSPGPU_FlushDataCache(t->tex.data, t->tex.size);
 	C3D_TexSetFilter(&t->tex, GPU_LINEAR, GPU_LINEAR);
@@ -121,6 +137,8 @@ static u32 *decode_tpl(const Layout *l, const char *name, int *w, int *h)
 	snprintf(path, sizeof path, "arc/timg/%s", name);
 	unsigned size;
 	const u8 *d = u8_find(&l->arc, path, &size);
+	if (!d)
+		d = u8_find_name(&l->arc, name, &size);
 	int fmt;
 	const u8 *px;
 	if (!d || !tpl_image(d, size, 0, &fmt, w, h, &px))
@@ -141,9 +159,37 @@ static bool load_tex(Layout *l, int i)
 	u32 *lin = decode_tpl(l, l->lyt->tex_name[i], &w, &h);
 	if (!lin)
 		return false;
+	if (!strncmp(l->lyt->tex_name[i], "im_wipe", 7)) {   // full-screen masks: half size is plenty here
+		for (int y = 0; y < h / 2; y++)
+			for (int x = 0; x < w / 2; x++)
+				lin[y * (w / 2) + x] = lin[y * 2 * w + x * 2];
+		w /= 2;
+		h /= 2;
+	}
 	bool ok = upload(&l->tex[i], lin, w, h, l->want_repeat[i]);
 	free(lin);
 	return ok;
+}
+
+bool layout_swap_texture(Layout *l, const char *mat, const char *arc_path, const char *tpl)
+{
+	int i = l->lyt->ntex;
+	U8Arc own = l->arc;
+	if (i >= LYT_MAX_TEXS || !u8_open_file(&l->arc, arc_path)) {
+		l->arc = own;
+		return false;
+	}
+	snprintf(l->lyt->tex_name[i], sizeof l->lyt->tex_name[i], "%s", tpl);
+	bool ok = load_tex(l, i);
+	u8_close(&l->arc);
+	l->arc = own;
+	if (!ok)
+		return false;
+	l->lyt->ntex++;
+	for (int m = 0; m < l->lyt->nmat; m++)
+		if (!strncmp(l->lyt->mat[m].name, mat, strlen(mat)) && l->lyt->mat[m].ntexmap > 0)
+			l->lyt->mat[m].tm[0].tex = l->lyt->base_mat[m].tm[0].tex = i;
+	return true;
 }
 
 // ------------------------------------------------------------ files
@@ -171,16 +217,23 @@ static bool find_file(const char *dir, const char *name, int depth, char *out, s
 	return found;
 }
 
+// On the card first, then inside the app.
+static bool find_game_file(const char *name, char *out, size_t n)
+{
+	return find_file(GAME_FILES, name, 4, out, n) || find_file(GAME_FILES_INSIDE, name, 4, out, n) ||
+	       find_file(GAME_FILES_COPIED, name, 4, out, n);
+}
+
 bool layout_find_arc(const char *name, char *out, size_t n)
 {
 	char file[96];
 	snprintf(file, sizeof file, "%s.arc", name);
-	return find_file("sdmc:/nsmbw/files", file, 4, out, n);
+	return find_game_file(file, out, n);
 }
 
 static u8 *read_file(const char *path, unsigned *size)
 {
-	FILE *f = fopen(path, "rb");
+	FILE *f = game_fopen(path);
 	if (!f)
 		return NULL;
 	fseek(f, 0, SEEK_END);
@@ -261,6 +314,23 @@ unsigned char *layout_unlz(unsigned char *in, unsigned *size) { return unlz(in, 
 
 // ------------------------------------------------------------ fonts
 
+// The sheet with light and dark swapped, made the first time a text needs it.
+static LTex *inverted_sheet(FontRes *fr, int s)
+{
+	LTex *t = &fr->inv[s];
+	if (t->ok)
+		return t;
+	const u8 *px = lytfont_sheet(&fr->f, s);
+	u32 *lin = malloc((size_t)fr->f.sheet_w * fr->f.sheet_h * 4);
+	if (lin && px && gx_decode(fr->f.sheet_fmt, px, fr->f.sheet_w, fr->f.sheet_h, lin)) {
+		for (int i = 0; i < fr->f.sheet_w * fr->f.sheet_h; i++)
+			lin[i] ^= 0xFFFFFF00u;       // alpha stays
+		upload(t, lin, fr->f.sheet_w, fr->f.sheet_h, false);
+	}
+	free(lin);
+	return t->ok ? t : &fr->sheet[s];
+}
+
 static FontRes *get_font(Layout *l, const char *name)
 {
 	for (int i = 0; i < g_nfonts; i++)
@@ -280,7 +350,7 @@ static FontRes *get_font(Layout *l, const char *name)
 		memcpy(data, inarc, size);
 	if (!data) {
 		char found[256];
-		if (find_file("sdmc:/nsmbw/files", name, 4, found, sizeof found))
+		if (find_game_file(name, found, sizeof found))
 			data = read_file(found, &size);
 	}
 	if (!data)
@@ -308,8 +378,10 @@ static FontRes *get_font(Layout *l, const char *name)
 void layout_shutdown(void)
 {
 	for (int i = 0; i < g_nfonts; i++) {
-		for (int s = 0; s < MAX_SHEETS; s++)
+		for (int s = 0; s < MAX_SHEETS; s++) {
 			free_tex(&g_fonts[i].sheet[s]);
+			free_tex(&g_fonts[i].inv[s]);
+		}
 		free(g_fonts[i].file);
 	}
 	memset(g_fonts, 0, sizeof g_fonts);
@@ -389,6 +461,17 @@ Lyt *layout_data(Layout *l) { return l->lyt; }
 // ------------------------------------------------------------ panes
 
 int layout_pane(Layout *l, const char *name) { return lyt_find_pane(l->lyt, name); }
+
+bool layout_image(Layout *l, const char *tex, C2D_Image *out, Tex3DS_SubTexture *sub)
+{
+	int i = lyt_find_tex(l->lyt, tex);
+	if (i < 0 || !l->tex[i].ok)
+		return false;
+	LTex *t = &l->tex[i];
+	*sub = (Tex3DS_SubTexture){ (u16)t->w, (u16)t->h, 0.0f, 1.0f, (float)t->w / t->tw, 1.0f - (float)t->h / t->th };
+	*out = (C2D_Image){ &t->tex, sub };
+	return true;
+}
 
 bool layout_set_visible(Layout *l, const char *name, bool v)
 {
@@ -639,8 +722,9 @@ static void draw_rect(Layout *l, const LytMat *m, float x, float y, float w, flo
 		// rectangle, flips come from their order
 		sub.left = u[0] * fw;
 		sub.right = u[3] * fw;
-		sub.top = 1.0f - v[0] * fh;
-		sub.bottom = 1.0f - v[3] * fh;
+		bool over = v[0] > v[3];       // upside down: citro2d takes that from the height's sign
+		sub.top = 1.0f - v[over ? 3 : 0] * fh;
+		sub.bottom = 1.0f - v[over ? 0 : 3] * fh;
 		C3D_TexSetWrap(&t->tex, wrap_mode(m->tm[0].wrap_s), wrap_mode(m->tm[0].wrap_t));
 		C2D_Image img = { &t->tex, &sub };
 		C2D_ImageTint tint;
@@ -648,7 +732,7 @@ static void draw_rect(Layout *l, const LytMat *m, float x, float y, float w, flo
 		tint.corners[1].color = col[1]; tint.corners[1].blend = 1.0f;
 		tint.corners[2].color = col[2]; tint.corners[2].blend = 1.0f;
 		tint.corners[3].color = col[3]; tint.corners[3].blend = 1.0f;
-		C2D_DrawParams dp = { { x, y, w, h }, { 0, 0 }, 0.0f, 0.0f };
+		C2D_DrawParams dp = { { x, y, w, over ? -h : h }, { 0, 0 }, 0.0f, 0.0f };
 		C2D_DrawImage(img, &dp, &tint);
 	}
 	set_blend(m, false);
@@ -683,12 +767,16 @@ static void draw_window(Layout *l, const LytPane *p, float alpha)
 	bool have[8] = { 0 };
 	for (int i = 0; i < p->nframes && i < 8; i++)
 		have[i] = frame_tex_size(l, p->frame[i].mat, &fw[i], &fh[i]);
+	if (p->nframes == 1 && have[0]) {     // one corner, mirrored to the other three
+		for (int i = 1; i < 4; i++)
+			have[i] = true, fw[i] = fw[0], fh[i] = fh[0];
+	}
 	// frame thickness: widest left / right pieces, tallest top / bottom pieces
 	float fl = 0, fr = 0, ft = 0, fb = 0;
 	if (p->nframes >= 8) {
 		fl = have[4] ? fw[4] : 0; fr = have[5] ? fw[5] : 0;
 		ft = have[6] ? fh[6] : 0; fb = have[7] ? fh[7] : 0;
-	} else if (p->nframes >= 4) {
+	} else if (p->nframes >= 4 || p->nframes == 1) {
 		fl = have[0] ? fw[0] : 0; fr = have[1] ? fw[1] : 0;
 		ft = have[0] ? fh[0] : 0; fb = have[2] ? fh[2] : 0;
 	}
@@ -700,7 +788,8 @@ static void draw_window(Layout *l, const LytPane *p, float alpha)
 	}
 	// frame pieces: LT RT LB RB L R T B
 	static const float white[4][4] = { {255,255,255,255}, {255,255,255,255}, {255,255,255,255}, {255,255,255,255} };
-	for (int i = 0; i < p->nframes && i < 8; i++) {
+	int pieces = p->nframes == 1 ? 4 : p->nframes;
+	for (int i = 0; i < pieces && i < 8; i++) {
 		if (!have[i])
 			continue;
 		float x = 0, y = 0, w = fw[i], h = fh[i];
@@ -715,11 +804,35 @@ static void draw_window(Layout *l, const LytPane *p, float alpha)
 		case 7: x = have[2] ? fw[2] : 0; y = H - fh[i]; w = W - x - (have[3] ? fw[3] : 0); break;
 		}
 		float uv[4][2] = { {0, 0}, {1, 0}, {0, 1}, {1, 1} };
-		int fl_ = p->frame[i].flip;
+		static const u8 MIRROR[4] = { 0, 1, 2, 4 };
+		const int src = p->nframes == 1 ? 0 : i;
+		int fl_ = p->nframes == 1 ? MIRROR[i] : p->frame[i].flip;
 		bool fx = fl_ == 1 || fl_ == 4, fy = fl_ == 2 || fl_ == 4;
 		if (fx) { float t0 = uv[0][0]; uv[0][0] = uv[2][0] = uv[1][0]; uv[1][0] = uv[3][0] = t0; }
 		if (fy) { float t0 = uv[0][1]; uv[0][1] = uv[1][1] = uv[2][1]; uv[2][1] = uv[3][1] = t0; }
-		draw_rect(l, &l->lyt->mat[p->frame[i].mat], -ox + x, -oy + y, w, h, uv, white, alpha);
+		const LytMat *fm = &l->lyt->mat[p->frame[src].mat];
+		draw_rect(l, fm, -ox + x, -oy + y, w, h, uv, white, alpha);
+		if (p->nframes >= 8)
+			continue;
+		// with four corners or one, each also makes the side that follows it: its last
+		// row or column of pixels goes on to the next corner
+		const int c1[4][2] = { { 1, 3 }, { 2, 3 }, { 0, 1 }, { 0, 2 } };    // the inner side's corners
+		const int c0[4][2] = { { 0, 2 }, { 0, 1 }, { 2, 3 }, { 1, 3 } };
+		bool across = i == 0 || i == 3;
+		float sx = x, sy = y, sw = w, sh = h, half = 0.5f / (across ? w : h);
+		if (i == 0) sx = x + w, sw = W - fw[1] - sx;
+		else if (i == 1) sy = y + h, sh = H - fh[3] - sy;
+		else if (i == 2) sy = fh[0], sh = y - sy;
+		else sx = fw[2], sw = x - sx;
+		float e[4][2];
+		for (int k = 0; k < 4; k++)
+			e[k][0] = uv[k][0], e[k][1] = uv[k][1];
+		int ax = across ? 0 : 1;
+		for (int k = 0; k < 2; k++) {
+			float in = uv[c1[i][k]][ax], v = in + (uv[c0[i][k]][ax] - in) * half;
+			e[c1[i][k]][ax] = e[c0[i][k]][ax] = v;
+		}
+		draw_rect(l, fm, -ox + sx, -oy + sy, sw, sh, e, white, alpha);
 	}
 }
 
@@ -731,6 +844,15 @@ static void draw_text(Layout *l, const LytPane *p, float alpha)
 		return;
 	FontRes *fr = l->font[p->font];
 	const LytMat *m = &l->lyt->mat[p->mat];
+	// a glyph runs from the black register (dark) to the white one (light)
+	bool swapped = m->black[0] + m->black[1] + m->black[2] > m->white[0] + m->white[1] + m->white[2];
+	LytMat sm;
+	if (swapped) {
+		sm = *m;
+		for (int c = 0; c < 3; c++)
+			sm.white[c] = m->black[c];
+		m = &sm;
+	}
 	LytQuad q[LYT_TEXT_MAX];
 	int n = lyt_text_quads(&fr->f, p, q, LYT_TEXT_MAX);
 	float ox = (p->origin % 3) * 0.5f * p->w, oy = (p->origin / 3) * 0.5f * p->h;
@@ -738,7 +860,7 @@ static void draw_text(Layout *l, const LytPane *p, float alpha)
 	float vtop = 0, vbot = p->h;
 	set_blend(m, true);
 	for (int i = 0; i < n; i++) {
-		LTex *t = &fr->sheet[q[i].sheet];
+		LTex *t = swapped ? inverted_sheet(fr, q[i].sheet) : &fr->sheet[q[i].sheet];
 		if (!t->ok)
 			continue;
 		float f0 = (q[i].y - vtop) / (vbot - vtop > 1 ? vbot - vtop : 1);

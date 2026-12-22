@@ -17,9 +17,11 @@
 #define E_HEIGHT  18.0f
 #define K_HEIGHT  26.0f
 #define S_HEIGHT  16.0f
-#define E_SPEED    0.6f
-#define SHELL_SPEED 5.0f
-#define E_GRAVITY  0.45f
+// speeds are the game's, 1.5 of our pixels to its unit: walk 0.5, shell 2.5,
+// gravity 0.1875, falling 4
+#define E_SPEED    0.75f
+#define SHELL_SPEED 3.75f
+#define E_GRAVITY  0.28125f
 #define E_FALL_MAX 6.0f
 #define WAKE_DIST  (400.0f + 48.0f)
 
@@ -43,13 +45,17 @@ static bool is_shell(const Enemy *e)
 void sprites_init(Sprites *s, const unsigned short *raw, int n, int stride)
 {
 	s->count = 0;
-	s->goal_x = -1.0f;
+	s->ngoal = 0;
 	for (int i = 0; i < n; i++) {
 		const unsigned short *r = raw + i * stride;
 		int type = r[0], x = r[1], y = r[2];
 		const u8 *set = (const u8 *)(r + 3);
 		if (type == TYPE_GOAL) {
-			s->goal_x = (float)x;
+			if (s->ngoal < MAX_GOALS) {
+				s->goal[s->ngoal].x = (float)x + 12.0f;
+				s->goal[s->ngoal].y = (float)y;
+				s->goal[s->ngoal++].secret = (set[2] >> 4) != 0;
+			}
 			continue;
 		}
 		if ((type != TYPE_GOOMBA && type != TYPE_KOOPA && type != TYPE_PARATROOPA &&
@@ -82,14 +88,49 @@ void sprites_init(Sprites *s, const unsigned short *raw, int n, int stride)
 		} else if (type == TYPE_PARATROOPA) {
 			e->kind = EK_KOOPA;
 			e->hops = true;
+			e->vx = -0.6875f * 1.5f;
 		}
 	}
 }
 
+#define SHELL_SLEEP 511          // 0x8003ae40
+
 static void kick(Enemy *e, const Player *p)
 {
+	e->sleep = 0;
 	e->vx = p->x < e->x ? SHELL_SPEED : -SHELL_SPEED;
 	e->grace = 12;
+}
+
+// In his hands: goes where they go, and flies off on the throw's fifth frame, faster
+// if he runs that way (0x8003b200, 0x8003a240). Ducking he only puts it down.
+static void carried(Enemy *e, Player *p)
+{
+	player_hands(p, &e->x, &e->y);
+	e->vx = e->vy = 0;
+	e->grace = 12;
+	if (p->dead || p->in_water || p->climb) {
+		e->held = p->carry = false;
+	} else if (p->throw_t >= THROW_LEAVES) {
+		float dir = p->facing_left ? -1.0f : 1.0f;
+		e->held = p->carry = false;
+		e->sleep = 0;
+		e->vx = dir * SHELL_SPEED + (p->vx * dir > 0 ? 0.35f * p->vx : 0);
+	}
+}
+
+// A winged Goomba on the ground: three small hops, a high one, then it walks for
+// 80 frames (0x80c1f620 in the game).
+static float goomba_hop(Enemy *e)
+{
+	if (e->hop_wait > 0) {
+		e->hop_wait--;
+		return 0;
+	}
+	e->hop = (e->hop + 1) & 3;
+	if (e->hop == 0)
+		e->hop_wait = 80;
+	return (e->hop ? -1.25f : -3.0f) * 1.5f;
 }
 
 u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
@@ -108,6 +149,17 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 			else
 				continue;
 		}
+		if (e->sleep > 0 && --e->sleep == 0) {      // wakes up and walks on
+			e->kind = e->kind == EK_SHELL ? EK_KOOPA : EK_BUZZY;
+			e->vx = p->x < e->x ? -E_SPEED : E_SPEED;
+			if (e->held)
+				e->held = p->carry = false;
+		}
+		if (e->held) {
+			carried(e, p);
+			if (e->held || !e->vx)
+				continue;
+		}
 		if (e->grace > 0)
 			e->grace--;
 		if (e->down > 0) {   // dry bones in a heap: stays put, then gets up
@@ -117,6 +169,8 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 				continue;
 		}
 		float H = height_of(e);
+		if (e->vy >= 0 && e->vy <= 1.0f)
+			coll_carry(m, &e->x, &e->y, E_HALF_W, H);
 
 		// walk, turn at walls
 		float nx = e->x + e->vx;
@@ -127,13 +181,13 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 		e->x = nx;
 
 		// fall / land (paratroopas hop)
-		e->vy += E_GRAVITY;
+		e->vy += !e->hops ? E_GRAVITY : e->kind == EK_GOOMBA ? 0.1875f : 0.2109375f;
 		if (e->vy > E_FALL_MAX) e->vy = E_FALL_MAX;
 		float ny = e->y + e->vy;
-		float g = coll_ground(m, e->x, e->y, ny + 4.0f);
+		float g = e->vy < 0 ? -1.0f : coll_ground(m, e->x, e->y, ny + (e->hops ? 0.0f : 4.0f));
 		if (g >= 0) {
 			e->y = g;
-			e->vy = e->hops ? -6.0f : 0;
+			e->vy = e->hops && e->kind == EK_KOOPA ? -3.5625f * 1.5f : e->hops ? goomba_hop(e) : 0;
 		} else {
 			e->y = ny;
 		}
@@ -173,7 +227,8 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 		}
 		bool stomp = p->vy > 0.5f && p->y < e->y - H * 0.4f;
 		if (stomp) {
-			p->vy = (p->jump_held ? -6.8f : -4.2f);  // bounce
+			if (p->pound != POUND_FALL)       // a ground pound goes straight on down
+				player_bounce(p);
 			p->on_ground = false;
 			ev |= PLAYER_EV_STOMP;
 			if (e->kind == EK_SPINY) {        // spikes: stomping hurts
@@ -183,6 +238,7 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 			} else if (e->kind == EK_BUZZY) {
 				e->kind = EK_BUZZY_SHELL;
 				e->vx = 0;
+				e->sleep = SHELL_SLEEP;
 			} else if (e->kind == EK_GOOMBA && e->hops) {
 				e->hops = false;              // paragoomba loses its wings
 			} else if (e->kind == EK_GOOMBA) {
@@ -194,18 +250,23 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 			} else if (e->kind == EK_KOOPA) {
 				if (e->hops) {
 					e->hops = false;          // loses its wings
+					e->vx = e->vx < 0 ? -E_SPEED : E_SPEED;
 				} else {
 					e->kind = EK_SHELL;       // leaves its shell
 					e->vx = 0;
+					e->sleep = SHELL_SLEEP;
 				}
 			} else if (is_shell(e)) {         // shell: stop or kick
 				if (fabsf(e->vx) > 1.0f)
-					e->vx = 0;
+					e->vx = 0, e->sleep = SHELL_SLEEP;
 				else
 					kick(e, p);
 			}
 		} else if (is_shell(e) && fabsf(e->vx) <= 1.0f) {
-			kick(e, p);                       // walk into a still shell
+			if (p->dash && !p->carry && !p->throw_t && !p->in_water && !p->climb && !p->pound && e->grace == 0)
+				e->held = p->carry = true;    // running: picks it up
+			else if (!p->carry && e->grace == 0)
+				kick(e, p);                   // walk into a still shell
 		} else if (p->invuln == 0 && e->grace == 0) {
 			ev |= PLAYER_EV_HURT;
 		}
@@ -213,7 +274,21 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 	return ev;
 }
 
-// Enemies are rendered offline from the game's own models.
+void sprites_preload(const Sprites *s)
+{
+	for (int i = 0; i < s->count; i++)
+		switch (s->e[i].kind) {
+		case EK_KOOPA: act3d_enemy_preload(EN_KOOPA); act3d_prop_preload(A3_SHELL); break;
+		case EK_SHELL: act3d_prop_preload(A3_SHELL); break;
+		case EK_BUZZY: act3d_enemy_preload(EN_BUZZY); act3d_prop_preload(A3_BUZZY_SHELL); break;
+		case EK_BUZZY_SHELL: act3d_prop_preload(A3_BUZZY_SHELL); break;
+		case EK_SPINY: act3d_enemy_preload(EN_SPINY); break;
+		case EK_DRYBONES: act3d_enemy_preload(EN_DRYBONES); act3d_prop_preload(A3_DRYBONES_DOWN); break;
+		default: break;
+		}
+}
+
+// The game's own models; the sprites (rendered offline from them) are the fallback.
 void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 {
 	for (int i = 0; i < s->count; i++) {
@@ -227,9 +302,10 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 			if (!(e->kind == EK_GOOMBA && act3d_goomba(x, y, e->vx < 0, e->anim, true)))
 				spr_draw(SPR_E_SQUASH, x, y, false);
 		} else if (e->kind == EK_DRYBONES) {
-			if (e->down > 0)
-				spr_draw(SPR_DRYBONES_DOWN, x, y, false);
-			else if (!act3d_enemy(EN_DRYBONES, x, y, e->vx < 0, e->anim))
+			if (e->down > 0) {
+				if (!act3d_prop(A3_DRYBONES_DOWN, x, y, e->vx < 0, 240 - e->down))
+					spr_draw(SPR_DRYBONES_DOWN, x, y, false);
+			} else if (!act3d_enemy(EN_DRYBONES, x, y, e->vx < 0, e->anim))
 				spr_draw(SPR_DRYBONES + (e->anim / 8) % SPR_DRYBONES_N, x, y, e->vx < 0);
 		} else if (e->kind == EK_SPINY) {
 			if (!act3d_enemy(EN_SPINY, x, y, e->vx < 0, e->anim))
@@ -238,8 +314,10 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 			if (!act3d_enemy(EN_BUZZY, x, y, e->vx < 0, e->anim))
 				spr_draw(SPR_BUZZY + (e->anim / 8) % SPR_BUZZY_N, x, y, e->vx < 0);
 		} else if (e->kind == EK_BUZZY_SHELL) {
-			int f = fabsf(e->vx) > 1.0f ? (e->anim / 3) % SPR_BUZZY_SHELL_N : 0;
-			spr_draw(SPR_BUZZY_SHELL + f, x, y, false);
+			bool slide = fabsf(e->vx) > 1.0f;
+			int f = slide ? (e->anim / 3) % SPR_BUZZY_SHELL_N : 0;
+			if (!act3d_prop(A3_BUZZY_SHELL, x, y, false, slide ? e->anim : 0))
+				spr_draw(SPR_BUZZY_SHELL + f, x, y, false);
 		} else if (e->kind == EK_GOOMBA) {
 			if (!act3d_goomba(x, y, e->vx < 0, e->anim, false))
 				spr_draw(SPR_E_WALK + (e->anim / 8) % SPR_E_WALK_N, x, y, e->vx < 0);
@@ -247,8 +325,10 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 			if (!act3d_enemy(EN_KOOPA, x, y, e->vx < 0, e->anim))
 				spr_draw(SPR_KOOPA_WALK + (e->anim / 8) % SPR_KOOPA_WALK_N, x, y, e->vx < 0);
 		} else {
-			int f = fabsf(e->vx) > 1.0f ? (e->anim / 3) % SPR_SHELL_N : 0;
-			spr_draw(SPR_SHELL + f, x, y, false);
+			bool slide = fabsf(e->vx) > 1.0f;
+			int f = slide ? (e->anim / 3) % SPR_SHELL_N : 0;
+			if (!act3d_prop(A3_SHELL, x, y, false, slide ? e->anim : 0))
+				spr_draw(SPR_SHELL + f, x, y, false);
 		}
 	}
 }

@@ -1,30 +1,80 @@
-// NSMBW-3DS - player (placeholder) movement and tile collision.
+// NSMBW-3DS - player movement and tile collision.
 //
 // World units are pixels, 24 px per tile, y grows downwards. The player is a
 // box PLAYER_HALF_W*2 wide and PLAYER_HEIGHT tall standing on the point (x, y).
-// Tuned for a 60 Hz step.
+// One step is one of the game's 60 frames a second.
 
 #include <math.h>
+#include <stddef.h>
 #include "player.h"
 
-#define WALK_MAX   2.2f
-#define RUN_MAX    3.6f
-#define ACCEL_WALK 0.10f
-#define ACCEL_RUN  0.15f
-#define FRICTION   0.12f
-#define SKID       0.28f
-#define AIR_CTRL   0.75f
+// Movement, read out of the game's program (US disc). The game counts 16 units
+// to a tile and 60 steps a second, y upwards; U turns its units into our pixels.
+#define U 1.5f
 
-#define GRAVITY      0.55f
-#define GRAVITY_HOLD 0.22f   // while rising with A held: variable jump height
-#define JUMP_VY      6.6f
-#define JUMP_RUN_BONUS 0.35f
-#define FALL_MAX     6.5f
+typedef struct {
+	float walk, mid, run;    // speeds: walking, half way, dashing
+	float ground[9];         // acceleration on the ground, see ground_accel()
+	float air[7];            // and in the air, see air_accel()
+	float skid;              // turning round at speed
+	float ice[9];            // as ground, on ice
+	float ice_skid[2];       // up to mid, and faster
+} MoveTable;
 
-#define SWIM_MAX      1.6f
-#define SWIM_GRAVITY  0.07f
-#define SWIM_FALL_MAX 1.4f
-#define SWIM_STROKE   2.6f
+static const MoveTable MOVE[2] = {
+	{ 1.5f, 2.25f, 3.0f,                                      // 0x802eeef0
+	  { 0.035f, 0.05f, 0.07f, 0.1f, 0.1f, 0.03f, 0.06f, 0.029f, 0.021f },
+	  { 0.0f, 0.08f, 0.03f, 0.06f, 0.029f, 0.021f, 0.09f },   // 0x802f5580
+	  0.12f,
+	  { 0.013f, 0.015f, 0.018f, 0.021f, 0.02f, 0.03f, 0.06f, 0.028f, 0.02f }, { 0.028f, 0.032f } },
+	{ 2.0f, 3.25f, 4.0f,                                      // with a star
+	  { 0.035f, 0.05f, 0.07f, 0.13f, 0.13f, 0.04f, 0.078f, 0.039f, 0.027f },
+	  { 0.0f, 0.11f, 0.04f, 0.078f, 0.039f, 0.027f, 0.12f },
+	  0.12f,
+	  { 0.013f, 0.015f, 0.0245f, 0.027f, 0.06f, 0.04f, 0.078f, 0.038f, 0.026f }, { 0.038f, 0.042f } },
+};
+
+// Gravity by how fast he is rising: the first band whose limit he is above, else
+// the last value (0x802eefe0).
+static const float GRAV_LIMIT[5] = { 2.5f, 1.5f, 0.3f, -0.12f, -3.0f };
+static const float GRAV_FREE[6]  = { -0.34f, -0.34f, -0.34f, -0.25f, -0.34f, -0.34f };
+static const float GRAV_HELD[6]  = { -0.06f, -0.25f, -0.34f, -0.08f, -0.31f, -0.34f };
+#define FALL_MAX      4.0f
+
+#define JUMP_SPEED    3.628f
+#define JUMP_THIRD    1.05f      // the third of three jumps in a row
+#define CHAIN_FRAMES  8          // to jump again after landing
+#define BOUNCE_HELD   4.128f     // off an enemy, holding jump
+#define SKID_SPEED    2.5f       // from this fast, turning round is a skid
+
+#define SLIDE_MAX     2.0f       // down a wall
+#define SLIDE_LET_GO  15         // frames of pushing away before he lets go
+#define KICK_VX       2.25f      // wall jump
+#define KICK_VY       3.5f
+#define KICK_LOCK_VY  0.75f      // he can't steer until he is slower than this
+#define KICK_AGAIN    16         // frames before he can take hold of a wall again
+
+#define POUND_HOLD    4          // frames Down has to be held in the air
+#define POUND_UP_T    10         // he winds up, rising a unit a frame (the pose's length)
+#define POUND_HANG_T  5
+#define POUND_SPEED   6.0f
+#define POUND_STEER   0.3f
+#define POUND_LAND_T  20         // on the ground with Down held; 6 without
+#define POUND_RISE_T  20
+
+#define SPIN_JUMP     3.228f     // 0x80129460
+#define TWIRL_T       13         // a turn at 5120 / 65536 a frame
+#define TWIRL_AGAIN   30
+#define BOLT_T         30               // one turn on a bolt (0x80129330)
+
+#define SWIM_WALK     0.5625f
+#define SWIM_SPEED    1.125f
+#define SWIM_STROKE   1.0f       // each stroke adds this
+#define SWIM_RISE     1.8f       // up to this
+#define SWIM_KICKOFF  1.25f      // off the bottom
+#define SWIM_SINK     1.5f
+#define SWIM_SINK_HELD 0.5f
+#define SWIM_LEAP     3.5f       // out of the water
 
 #define STEP_UP   6.0f      // edges this small are walked over
 #define SNAP_DOWN 8.0f      // stick to the ground when walking down slopes
@@ -35,12 +85,51 @@ int coll_type(const CollMap *m, int tx, int ty)
 {
 	if (tx < 0 || tx >= m->w || ty < 0 || ty >= m->h)
 		return C_EMPTY;
-	return m->cells[ty * m->w + tx] & 0xFF;
+	int t = m->cells[ty * m->w + tx] & 0x0F;
+	return t == C_RAIL ? C_EMPTY : t;
+}
+
+// What he stands on is made of, 0 for nothing special.
+static int ground_kind(const CollMap *m, const Player *p)
+{
+	int ty = fdiv24(p->y + 2.0f);
+	for (int i = 0; i < 3; i++) {
+		int tx = fdiv24(p->x + (i == 0 ? 0.0f : i == 1 ? -PLAYER_HALF_W : PLAYER_HALF_W)), t = coll_type(m, tx, ty);
+		if (t == C_SOLID || t == C_SLOPE || t == C_ONEWAY)
+			return m->cells[ty * m->w + tx] >> 4 & 15;
+		if (t != C_EMPTY && t != C_COIN)
+			return 0;
+	}
+	return 0;
+}
+
+static const NetBox *moving_net(const CollMap *m, float x, float y)
+{
+	for (int i = 0; i < m->nnets; i++)
+		if (fabsf(x - m->nets[i].x) < m->nets[i].hw && fabsf(y - m->nets[i].y) < m->nets[i].hh)
+			return &m->nets[i];
+	return NULL;
+}
+
+static bool net_at(const CollMap *m, float x, float y)
+{
+	return moving_net(m, x, y) || coll_type(m, fdiv24(x), fdiv24(y)) == C_FENCE;
+}
+
+static bool vine_at(const CollMap *m, float x, float y)
+{
+	return fabsf(x - m->vine_x) < 12.0f && y > m->vine_top && y < m->vine_bottom;
+}
+
+static bool spike(const CollMap *m, float x, float y, int way)
+{
+	int tx = fdiv24(x), ty = fdiv24(y);
+	return coll_type(m, tx, ty) == C_SPIKE && m->cells[ty * m->w + tx] >> 8 == way;
 }
 
 static inline bool is_wall(int t)
 {
-	return t == C_SOLID || t == C_QBLOCK || t == C_BRICK;
+	return t == C_SOLID || t == C_QBLOCK || t == C_BRICK || t == C_HARD || t == C_SPIKE;
 }
 
 // Surface y of tile (tx, ty) under world column px, or -1 if it has none.
@@ -63,6 +152,86 @@ static float tile_surface(const CollMap *m, int tx, int ty, float px, int *type_
 	return -1.0f;
 }
 
+Mover mover_tilted(float cx, float cy, float hw, float hh, float ang, float dx, float dy, float dang)
+{
+	float c = fabsf(cosf(ang)), s = fabsf(sinf(ang));
+	float ex = hw * c + hh * s, ey = hw * s + hh * c;
+	return (Mover){ .solid = true, .tilt = true, .cx = cx, .cy = cy, .hw = hw, .hh = hh, .ang = ang,
+	                .dang = dang, .dx = dx, .dy = dy,
+	                .x0 = cx - ex, .x1 = cx + ex, .top = cy - ey, .bottom = cy + ey };
+}
+
+// Where column px goes into a tilted box and out of it again. walk: only if the
+// face it goes in through is flat enough to stand on (50 degrees).
+static bool tilt_span(const Mover *v, float px, float *top, float *bottom, bool walk)
+{
+	float c = cosf(v->ang), s = sinf(v->ang), lo = 1e9f, hi = -1e9f, steep = 0;
+	float kx[4], ky[4];
+	for (int i = 0; i < 4; i++) {
+		float a = (i == 0 || i == 3) ? -v->hw : v->hw, b = i < 2 ? -v->hh : v->hh;
+		kx[i] = v->cx + a * c - b * s;
+		ky[i] = v->cy + a * s + b * c;
+	}
+	for (int i = 0; i < 4; i++) {
+		int j = (i + 1) & 3;
+		float w = kx[j] - kx[i];
+		if (fabsf(w) < 0.01f || (px - kx[i]) * (px - kx[j]) > 0)
+			continue;
+		float m = (ky[j] - ky[i]) / w, y = ky[i] + (px - kx[i]) * m;
+		if (y < lo) {
+			lo = y;
+			steep = fabsf(m);
+		}
+		if (y > hi)
+			hi = y;
+	}
+	if (hi < lo || (walk && steep > 1.19f))
+		return false;
+	*top = lo;
+	if (bottom)
+		*bottom = hi;
+	return true;
+}
+
+// How far a tilted box reaches to each side between rows y0 and y1.
+static bool tilt_sides(const Mover *v, float y0, float y1, float *left, float *right)
+{
+	Mover t = *v;                    // the same with x and y changed over
+	t.cx = v->cy;
+	t.cy = v->cx;
+	t.ang = -v->ang;
+	t.hw = v->hh;
+	t.hh = v->hw;
+	bool any = false;
+	for (int i = 0; i <= 4; i++) {
+		float l, r;
+		if (!tilt_span(&t, y0 + (y1 - y0) * (float)i / 4, &l, &r, false))
+			continue;
+		if (!any || l < *left) *left = l;
+		if (!any || r > *right) *right = r;
+		any = true;
+	}
+	return any;
+}
+
+// Height of a mover's top at column px; false if it does not reach there.
+static bool mover_top(const Mover *v, float px, float *top)
+{
+	if (v->round) {
+		float dx = px - v->cx;
+		if (fabsf(dx) > v->r * 0.9f)     // too steep to stand on
+			return false;
+		*top = v->cy - sqrtf(v->r * v->r - dx * dx);
+		return true;
+	}
+	if (v->tilt)
+		return tilt_span(v, px, top, NULL, true);
+	*top = v->top;
+	return px >= v->x0 && px <= v->x1;
+}
+
+static bool map_box_wall(const CollMap *m, float x, float y, float half_w, float height);
+
 // Highest ground surface for column px between from_y (feet before the
 // move) and to_y (feet after the move). One-way and slope surfaces only
 // count if the feet were at or above them before the move.
@@ -84,7 +253,97 @@ float coll_ground(const CollMap *m, float px, float from_y, float to_y)
 		if (best < 0 || s < best)
 			best = s;
 	}
+	for (int i = 0; i < m->nmv; i++) {
+		const Mover *v = &m->mv[i];
+		float top;
+		if (!mover_top(v, px, &top) || to_y < top - 0.01f)
+			continue;
+		// from above only: compare with where it was before it moved, too
+		float was = top - v->dy, lim = (was > top ? was : top) + (v->round ? 8.0f : v->tilt ? 8.0f + fabsf(v->dang) * v->hw : 4.0f);
+		if (from_y <= lim && (best < 0 || top < best))
+			best = top;
+	}
 	return best;
+}
+
+bool coll_carry(const CollMap *m, float *x, float *y, float half_w, float height)
+{
+	for (int i = 0; i < m->nmv; i++) {
+		const Mover *v = &m->mv[i];
+		float nx = *x, ny = *y, top;
+		if (v->round) {
+			if (!mover_top(v, *x, &top) || fabsf(*y - top) > 3.0f)
+				continue;
+			nx = *x + v->omega * (v->cy - *y);
+			if (mover_top(v, nx, &top))
+				ny = top;
+		} else if (v->tilt) {                  // as it was, then turned with it
+			Mover was = mover_tilted(v->cx - v->dx, v->cy - v->dy, v->hw, v->hh, v->ang - v->dang, 0, 0, 0);
+			if (!mover_top(&was, *x, &top) || fabsf(*y - top) > 3.0f)
+				continue;
+			float rx = *x - was.cx, ry = *y - was.cy, c = cosf(v->dang), sn = sinf(v->dang);
+			nx = v->cx + rx * c - ry * sn;
+			ny = v->cy + rx * sn + ry * c;
+			if (mover_top(v, nx, &top))
+				ny = top;
+		} else {
+			if (*x + half_w <= v->x0 - v->dx || *x - half_w >= v->x1 - v->dx ||
+			    fabsf(*y - (v->top - v->dy)) > 1.5f)
+				continue;
+			nx = *x + v->dx;
+			ny = v->top;
+		}
+		*y = ny;
+		if (!map_box_wall(m, nx, ny, half_w, height))   // not into a wall
+			*x = nx;
+		return true;
+	}
+	return false;
+}
+
+bool coll_push(const CollMap *m, float *x, float *y, float half_w, float height)
+{
+	for (int i = 0; i < m->nmv; i++) {
+		const Mover *v = &m->mv[i];
+		if (!v->solid || *x + half_w <= v->x0 || *x - half_w >= v->x1 || *y <= v->top + STEP_UP ||
+		    *y - height >= v->bottom)
+			continue;
+		if (v->tilt) {
+			float top, bot, l, r;
+			if (mover_top(v, *x, &top) && *y <= top + STEP_UP)
+				continue;                    // stands on it
+			if (!tilt_sides(v, *y - height, *y - STEP_UP, &l, &r) || *x + half_w <= l || *x - half_w >= r)
+				continue;
+			bool over = tilt_span(v, *x, &top, &bot, false);
+			if (over && bot - (*y - height) < 12.0f && bot > *y - height) {    // on the head
+				float feet = bot + height;
+				float g = coll_ground(&(CollMap){ m->cells, m->heights, m->w, m->h, NULL, 0 }, *x, *y, feet);
+				if (g >= 0 && g < feet - STEP_UP)
+					return true;
+				*y = feet;
+			} else {
+				float nx = *x + half_w - l < r - (*x - half_w) ? l - half_w - 0.01f : r + half_w + 0.01f;
+				if (map_box_wall(m, nx, *y, half_w, height))
+					return true;
+				*x = nx;
+			}
+			continue;
+		}
+		float left = *x + half_w - v->x0, right = v->x1 - (*x - half_w), up = v->bottom - (*y - height);
+		if (v->dy > 0 && up <= left && up <= right) {        // it came down on the head
+			float feet = v->bottom + height;
+			float g = coll_ground(&(CollMap){ m->cells, m->heights, m->w, m->h, NULL, 0 }, *x, *y, feet);
+			if (g >= 0 && g < feet - STEP_UP)
+				return true;
+			*y = feet;
+		} else {
+			float nx = left < right ? v->x0 - half_w - 0.01f : v->x1 + half_w + 0.01f;
+			if (map_box_wall(m, nx, *y, half_w, height))
+				return true;
+			*x = nx;
+		}
+	}
+	return false;
 }
 
 void player_init(Player *p, float x, float y)
@@ -120,7 +379,7 @@ void coll_find_spawn(const CollMap *m, float *x, float *y)
 	*y = 0.0f;
 }
 
-bool coll_box_wall(const CollMap *m, float x, float y, float half_w, float height)
+static bool map_box_wall(const CollMap *m, float x, float y, float half_w, float height)
 {
 	int tx0 = fdiv24(x - half_w);
 	int tx1 = fdiv24(x + half_w - 0.01f);
@@ -133,97 +392,467 @@ bool coll_box_wall(const CollMap *m, float x, float y, float half_w, float heigh
 	return false;
 }
 
+bool coll_box_wall(const CollMap *m, float x, float y, float half_w, float height)
+{
+	for (int i = 0; i < m->nmv; i++) {
+		const Mover *v = &m->mv[i];
+		if (!v->solid || x + half_w <= v->x0 || x - half_w >= v->x1 || y - STEP_UP <= v->top ||
+		    y - height >= v->bottom)
+			continue;
+		float top, l, r;
+		if (!v->tilt)
+			return true;
+		if (!(mover_top(v, x, &top) && y <= top + STEP_UP + 2.0f) &&
+		    tilt_sides(v, y - height, y - STEP_UP, &l, &r) && x + half_w > l && x - half_w < r)
+			return true;
+	}
+	return map_box_wall(m, x, y, half_w, height);
+}
+
+static float chase(float v, float target, float step)
+{
+	return v < target ? fminf(v + step, target) : fmaxf(v - step, target);
+}
+
+// The ground's slope under his feet, as the game sorts it: how much of his speed
+// is left walking up it or down it (0x802ee978).
+static float slope_factor(const CollMap *m, const Player *p, int dir)
+{
+	static const float down[5] = { 1.0f, 1.25f, 1.25f, 1.44f, 1.62f };
+	static const float up[5]   = { 1.0f, 0.688f, 0.688f, 0.5f, 0.3f };
+	float l = coll_ground(m, p->x - 4.0f, p->y - 2.0f, p->y + 8.0f);
+	float r = coll_ground(m, p->x + 4.0f, p->y - 2.0f, p->y + 8.0f);
+	if (l < 0 || r < 0)
+		return 1.0f;
+	float t = fabsf(r - l) / 8.0f;             // tan 7, 20.3, 35.8, 54.2 degrees
+	int k = t < 0.123f ? 0 : t < 0.370f ? 1 : t < 0.721f ? 2 : t < 1.387f ? 3 : 4;
+	return (r - l) * (float)dir > 0 ? down[k] : up[k];
+}
+
+// How fast his speed changes on the ground (0x8004bc80), v in the game's units.
+static float ground_accel(const MoveTable *t, float v, float target, int dir, bool dash, bool ice)
+{
+	const float *a = ice ? t->ice : t->ground;
+	float s = fabsf(v);
+	if (ice && dir == 0 && s < 0.5f)
+		return 0.004f;
+	if (s > t->run)
+		return 0.75f;
+	if (dir == 0)
+		return s < t->walk ? a[1] : a[0];
+	if (v * (float)dir < 0)
+		return a[3];
+	if (s < 0.5f)
+		return a[4];
+	if (s < t->walk)
+		return dash ? a[6] : a[5];
+	if (s < t->mid)
+		return fabsf(target) < t->mid ? a[0] : a[7];
+	return fabsf(target) < t->mid ? a[0] : a[8];
+}
+
+// The same in the air (0x8004c310): letting go keeps all of his speed.
+static float air_accel(const MoveTable *t, float v, int dir, bool dash)
+{
+	const float *a = t->air;
+	float s = fabsf(v);
+	if (dir == 0)
+		return a[0];
+	if (v * (float)dir < 0)
+		return a[6];
+	if (s < 0.5f)
+		return a[1];
+	if (s < t->walk)
+		return dash ? a[3] : a[2];
+	return s < t->mid ? a[4] : a[5];
+}
+
+static float gravity(float vy, bool held)
+{
+	const float *g = held ? GRAV_HELD : GRAV_FREE;
+	for (int i = 0; i < 5; i++)
+		if (vy > GRAV_LIMIT[i])
+			return g[i];
+	return g[5];
+}
+
+bool player_leap_in(Player *p)
+{
+	float up = -p->vy / U;
+	up += gravity(up, true);
+	p->vy = -up * U;
+	p->x += p->vx;
+	p->y += p->vy;
+	return up > 0;
+}
+
+static void take_off(Player *p, float speed)
+{
+	p->spin = false;
+	p->pound = POUND_NONE;
+	p->twirl = p->down_t = 0;
+	p->vy = -speed * U;
+	p->on_ground = false;
+	p->jumped = true;
+	p->skid = false;
+}
+
+void player_bounce(Player *p)
+{
+	take_off(p, p->jump_btn ? BOUNCE_HELD : JUMP_SPEED);
+	p->chain = 0;
+	p->wall_dir = 0;
+	p->wall_lock = false;
+}
+
+// Is there a wall at column px beside him? His sides reach from 4 units above his
+// feet to 19 (11 when small); what is higher or lower does not stop him.
+static bool side_hit(const CollMap *m, const Player *p, float px, float *left, float *right)
+{
+	float y1 = p->y - 4.0f * U - 0.01f, y0 = p->y - (p->big ? 19.0f : 11.0f) * U;
+	int tx = fdiv24(px);
+	for (int ty = fdiv24(y0); ty <= fdiv24(y1); ty++)
+		if (is_wall(coll_type(m, tx, ty))) {
+			*left = (float)(tx * TILE_PX);
+			*right = *left + TILE_PX;
+			return true;
+		}
+	for (int i = 0; i < m->nmv; i++) {
+		const Mover *v = &m->mv[i];
+		if (v->tilt && px > v->x0 && px < v->x1 && y1 > v->top && y0 < v->bottom) {
+			float top;
+			if ((mover_top(v, p->x, &top) && p->y <= top + 8.0f) || !tilt_sides(v, y0, y1, left, right) ||
+			    px <= *left || px >= *right)
+				continue;
+			return true;
+		}
+		if (v->solid && !v->tilt && px > v->x0 && px < v->x1 && y1 > v->top && y0 < v->bottom) {
+			*left = v->x0;
+			*right = v->x1;
+			return true;
+		}
+	}
+	return false;
+}
+
+// On a net or a vine (0x80132a80): both ways on a net, a vine is slow to the side.
+static void climb(Player *p, const CollMap *m, u32 held, int dir, bool dash)
+{
+	bool vine = p->climb == CLIMB_VINE;
+	bool up = held & (KEY_UP | KEY_CPAD_UP), down = held & (KEY_DOWN | KEY_CPAD_DOWN);
+	float y = vine ? (dash ? 1.5f : 1.0f) : dash ? 0.625f : 0.5f;
+	float x = vine ? (up || down ? 0 : dash ? 0.7f : 0.5f) : dash ? 0.625f : 0.5f;
+	p->vy = 0;
+	if (up && (vine ? vine_at(m, p->x, p->y - p->height) : net_at(m, p->x, p->y - p->height)))        // no further than the hands reach
+		p->vy = -y * U;
+	else if (down && !up)
+		p->vy = y * U;
+	p->vx = (float)dir * x * U;
+	p->wall_dir = 0;
+	p->skid = false;
+}
+
+void player_hands(const Player *p, float *x, float *y)
+{
+	float s = p->big ? 1.2f : 0.9f;          // the model's size on screen
+	*x = p->x + (p->facing_left ? -7.5f : 7.5f) * s;
+	*y = p->y - 16.6f * s;
+}
+
+// Ducking, and up again where there is room.
+static void set_crouch(Player *p, const CollMap *m, bool on)
+{
+	float tall = p->big ? PLAYER_HEIGHT_BIG : PLAYER_HEIGHT;
+	if (!on && p->crouch && coll_box_wall(m, p->x, p->y, PLAYER_HALF_W * 0.5f, tall))
+		return;
+	p->crouch = on;
+	p->height = !on ? tall : p->big ? PLAYER_CROUCH_BIG : PLAYER_CROUCH;
+}
+
+// The ground pound (0x80049050 to 0x80049880): up a little, a moment's rest, then
+// straight down. Down has to be pressed in the air and held; Up calls it off.
+static u32 pound(Player *p, u32 held)
+{
+	bool down = held & (KEY_DOWN | KEY_CPAD_DOWN);
+	p->pound_t++;
+	switch (p->pound) {
+	case POUND_UP:
+		if (p->pound_t >= POUND_UP_T)
+			p->pound = POUND_HANG, p->pound_t = 0;
+		break;
+	case POUND_HANG:
+		if (p->pound_t >= POUND_HANG_T)
+			p->pound = POUND_FALL, p->pound_t = 0;
+		break;
+	case POUND_FALL:
+		if (held & (KEY_UP | KEY_CPAD_UP))
+			p->pound = POUND_NONE;
+		else if (p->on_ground) {
+			p->pound = POUND_DOWN;
+			p->pound_t = 0;
+			return PLAYER_EV_LAND;
+		}
+		break;
+	case POUND_DOWN:
+		if (p->pound_t >= POUND_LAND_T && down)
+			p->pound = POUND_NONE;       // stays down
+		else if (p->pound_t >= 6 && !down)
+			p->pound = POUND_RISE, p->pound_t = 0;
+		break;
+	case POUND_RISE:
+		if (p->pound_t >= POUND_RISE_T)
+			p->pound = POUND_NONE;
+		break;
+	}
+	if (p->pound >= POUND_DOWN && !p->on_ground)
+		p->pound = POUND_NONE;
+	return 0;
+}
+
 u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 {
 	u32 ev = 0;
+	p->bumped_mover = p->pounded_mover = 0;
 	if (p->dead)
 		return 0;
 
-	// --- horizontal input ---
-	bool run = (held & (KEY_B | KEY_Y)) != 0;
-	float maxv = p->in_water ? SWIM_MAX : (run ? RUN_MAX : WALK_MAX);
-	float acc = (run ? ACCEL_RUN : ACCEL_WALK) * (p->on_ground ? 1.0f : AIR_CTRL);
+	const MoveTable *t = &MOVE[p->star > 0];
+	bool dash = (held & (KEY_B | KEY_Y)) != 0;
+	p->dash = dash;
+	if (p->throw_t > 0 && ++p->throw_t > THROW_FRAMES)
+		p->throw_t = 0;
+	if (p->carry && !dash && p->throw_t == 0)
+		p->throw_t = 1;
+	bool btn = (held & (KEY_A | KEY_X)) != 0, press = (down & (KEY_A | KEY_X)) != 0;
 	int dir = 0;
 	if (held & (KEY_LEFT | KEY_CPAD_LEFT)) dir -= 1;
 	if (held & (KEY_RIGHT | KEY_CPAD_RIGHT)) dir += 1;
+	p->jump_btn = btn;
+	float v = p->vx / U;               // the game's units from here on
+	float belt = 0;                    // carried along by what he stands on
+	int kind = p->on_ground ? ground_kind(m, p) : 0;
 
-	if (dir != 0) {
-		if (p->vx * dir < 0)
-			p->vx += dir * SKID;          // turning round
-		else if (p->vx * dir < maxv)
-			p->vx = (dir > 0) ? fminf(p->vx + acc, maxv) : fmaxf(p->vx - acc, -maxv);
-		else                              // over the cap (let go of B): ease down
-			p->vx = (dir > 0) ? fmaxf(maxv, p->vx - FRICTION) : fminf(-maxv, p->vx + FRICTION);
-		p->facing_left = dir < 0;
-	} else if (p->on_ground) {
-		if (p->vx > 0) p->vx = fmaxf(0, p->vx - FRICTION);
-		else if (p->vx < 0) p->vx = fminf(0, p->vx + FRICTION);
+	if (p->chain_timer > 0)
+		p->chain_timer--;
+	if (p->wall_wait > 0)
+		p->wall_wait--;
+	if (p->on_ground || p->in_water || -p->vy / U < KICK_LOCK_VY)
+		p->wall_lock = false;
+
+	// --- nets ---
+	if (p->climb == CLIMB_NET) {
+		const NetBox *n = moving_net(m, p->x, p->y - p->height * 0.5f);
+		if (n) {
+			p->x += n->dx;
+			p->y += n->dy;
+		}
+	}
+	bool on_vine = vine_at(m, p->x, p->y - p->height * 0.5f);
+	bool on_net = on_vine || net_at(m, p->x, p->y - p->height * 0.5f);
+	if (p->climb && (!on_net || p->in_water || (p->on_ground && !(held & (KEY_UP | KEY_CPAD_UP)))))
+		p->climb = CLIMB_NONE;
+	if (!p->climb && on_net && !p->in_water && (held & (KEY_UP | KEY_CPAD_UP)) && p->vy >= 0 && !p->wall_dir) {
+		p->climb = on_vine ? CLIMB_VINE : CLIMB_NET;
+		p->jumped = p->wall_lock = false;
+		p->chain = 0;
 	}
 
-	// --- swim: every press of A is a stroke upwards; at the surface it
-	// jumps out of the water ---
-	if (p->at_surface && !p->on_ground && (down & (KEY_A | KEY_X))) {
-		p->vy = -JUMP_VY;
-		p->jump_held = true;
-	} else if (p->in_water && (down & (KEY_A | KEY_X))) {
-		p->vy = p->on_ground ? -SWIM_STROKE * 1.3f : -SWIM_STROKE;
-		p->on_ground = false;
-		p->jump_held = false;
+	// --- ground pound, ducking, spins ---
+	const u32 DOWN = KEY_DOWN | KEY_CPAD_DOWN;
+	bool loose = !p->on_ground && !p->in_water && !p->climb && !p->wall_dir;
+	if (!loose)
+		p->down_t = 0;
+	else if (down & DOWN)
+		p->down_t = 1;
+	else if (p->down_t && dir == 0 && (held & DOWN))
+		p->down_t++;
+	else if (!(held & DOWN))
+		p->down_t = 0;
+	if (p->in_water || p->climb || p->wall_dir)
+		p->pound = POUND_NONE, p->spin = false, p->twirl = 0;
+	if (p->pound)
+		ev |= pound(p, held);
+	else if (loose && p->down_t > POUND_HOLD && !p->carry) {
+		p->pound = POUND_UP;
+		p->pound_t = p->twirl = p->down_t = 0;
+		p->spin = p->jumped = p->wall_lock = false;
+		p->chain = 0;
+		ev |= PLAYER_EV_POUND;
 	}
-	// --- wall jump: pressing into a wall while falling, then A ---
-	else if ((down & (KEY_A | KEY_X)) && !p->on_ground && p->wall_dir != 0 && !p->in_water) {
-		p->vy = -JUMP_VY * 0.95f;
-		p->vx = -p->wall_dir * 3.0f;
-		p->facing_left = p->wall_dir > 0;
-		p->jump_held = true;
+	if (p->on_ground) {
+		p->spin = false;
+		p->twirl = 0;
+		set_crouch(p, m, !p->in_water && ((held & DOWN) || (p->pound == POUND_DOWN)));
+	} else if (p->crouch && !(p->jumped && (held & DOWN))) {
+		set_crouch(p, m, false);               // a crouching jump stays low
+	}
+	if (p->crouch && p->on_ground)
+		dir = 0;
+	if (p->twirl > 0)
+		p->twirl--;
+	if (p->twirl_wait > 0)
+		p->twirl_wait--;
+	if ((down & KEY_R) && loose && !p->carry && !p->pound && !p->spin && p->twirl_wait == 0) {
+		p->twirl = TWIRL_T;
+		p->twirl_wait = TWIRL_AGAIN;
+		ev |= PLAYER_EV_TWIRL;
+	}
+	if (p->pound && p->pound < POUND_RISE)
+		press = false;
+
+	// --- jumps ---
+	if (p->bolt_t > 0 && (--p->bolt_t == 0 || !p->on_ground))
+		p->bolt_t = 0;
+	if ((down & KEY_R) && p->on_ground && p->on_bolt && !p->carry && !p->pound) {
+		p->bolt_t = BOLT_T;                    // he turns with it instead of jumping
+		v = 0;
+		ev |= PLAYER_EV_TWIRL;
+	} else if ((down & KEY_R) && p->on_ground && !p->carry && !p->in_water && !p->crouch && !p->pound) {
+		take_off(p, SPIN_JUMP);
+		p->spin = true;
+		p->chain = 0;
+		ev |= PLAYER_EV_SPIN;
+	} else if (p->climb && press) {
+		p->climb = CLIMB_NONE;
+		take_off(p, JUMP_SPEED);
+		v = 0;
+		ev |= PLAYER_EV_JUMP;
+	} else if (p->climb) {
+		;
+	} else if (p->at_surface && !p->on_ground && press) {
+		take_off(p, SWIM_LEAP);
+		ev |= PLAYER_EV_JUMP;
+	} else if (p->in_water) {
+		if (press && p->on_ground) {
+			p->vy = -SWIM_KICKOFF * U;
+			p->on_ground = false;
+			ev |= PLAYER_EV_JUMP;
+		} else if (press) {
+			p->vy = fmaxf(p->vy - SWIM_STROKE * U, -SWIM_RISE * U);
+			ev |= PLAYER_EV_JUMP;
+		}
 		p->wall_dir = 0;
+	} else if (p->wall_dir != 0 && press) {
+		take_off(p, KICK_VY);
+		v = -(float)p->wall_dir * KICK_VX;
+		p->facing_left = p->wall_dir > 0;
+		p->wall_dir = 0;
+		p->wall_lock = true;
+		p->wall_wait = KICK_AGAIN;
+		p->chain = 0;
+		ev |= PLAYER_EV_JUMP;
+	} else if (p->on_ground && press) {
+		// faster running jumps higher (0x80127470); three in a row at full
+		// speed, and the third goes higher still
+		float s = fabsf(v), speed = JUMP_SPEED;
+		speed += s >= t->run ? 0.3f : s < 0.7f ? 0.0f : s < 1.5f ? 0.18f : s < 2.8f ? 0.24f : 0.3f;
+		if (p->chain_timer == 0 || s < 3.0f)
+			p->chain = 0;
+		if (p->chain == 2)
+			speed *= JUMP_THIRD;
+		take_off(p, speed);
 		ev |= PLAYER_EV_JUMP;
 	}
-	// --- jump ---
-	else if ((down & (KEY_A | KEY_X)) && p->on_ground) {
-		p->vy = -(JUMP_VY + fabsf(p->vx) * JUMP_RUN_BONUS);
-		p->on_ground = false;
-		p->jump_held = true;
-		ev |= PLAYER_EV_JUMP;
-	}
-	if (!(held & (KEY_A | KEY_X)))
-		p->jump_held = false;
+	p->jump_held = btn && p->jumped && p->vy < 0;
 
-	// --- gravity ---
-	float g = (p->vy < 0 && p->jump_held) ? GRAVITY_HOLD : GRAVITY;
-	if (p->in_water) {
-		p->vy += SWIM_GRAVITY;
-		if (p->vy > SWIM_FALL_MAX) p->vy = SWIM_FALL_MAX;
-		if (p->vy < -SWIM_STROKE * 1.3f) p->vy = -SWIM_STROKE * 1.3f;
-	} else {
-		p->vy += g;
-		if (p->vy > FALL_MAX) p->vy = FALL_MAX;
+	// --- along the ground, through the air, through water ---
+	if (p->pound) {
+		v = p->pound == POUND_FALL ? chase(v, (float)dir * POUND_STEER, 0.1f) : 0;
+	} else if (p->climb) {
+		climb(p, m, held, dir, dash);
+		v = p->vx / U;
+	} else if (p->wall_dir != 0) {
+		v = (float)p->wall_dir;            // holding on
+		p->wall_away = dir == -p->wall_dir ? p->wall_away + 1 : 0;
+		if (p->wall_away >= SLIDE_LET_GO) {
+			p->wall_dir = 0;
+			v = 0;
+		}
+	} else if (p->in_water) {
+		float target = (float)dir * (p->on_ground ? SWIM_WALK : SWIM_SPEED), acc, s = fabsf(v);
+		if (v * target < 0)
+			acc = 0.017f;
+		else if (s > fabsf(target))
+			acc = p->on_ground ? 0.05f : 0.017f;
+		else
+			acc = 0.025f;
+		v = chase(v, target, acc);
+		if (dir)
+			p->facing_left = dir < 0;
+	} else if (p->on_ground) {
+		if (dir && v * (float)dir < 0 && fabsf(v) >= SKID_SPEED)
+			p->skid = true;
+		if (!dir || v * (float)dir >= 0)
+			p->skid = false;
+		float target = (float)dir * (dash ? t->run : t->walk);
+		if (dir)
+			target *= slope_factor(m, p, dir);
+		bool ice = kind == GROUND_ICE;
+		float skid = !ice ? t->skid : t->ice_skid[fabsf(v) >= t->mid];
+		v = chase(v, target, p->skid ? skid : ground_accel(t, v, target, dir, dash, ice));
+		belt = kind == GROUND_BELT_RIGHT ? 0.5f : kind == GROUND_BELT_LEFT ? -0.5f : 0;
+		if (dir)
+			p->facing_left = dir < 0;
+	} else if (!p->wall_lock) {
+		float s = fabsf(v), target = 0;
+		if (dir)
+			target = (float)dir * (dash || s >= t->run ? t->run : s > t->walk ? s : t->walk);
+		v = chase(v, target, air_accel(t, v, dir, dash));
+		v = fmaxf(-t->run, fminf(t->run, v));
+		if (dir)
+			p->facing_left = dir < 0;
 	}
+	p->vx = v * U;
+
+	// --- up and down ---
+	float up = -p->vy / U;
+	if (p->climb) {
+		;
+	} else if (p->pound == POUND_UP || p->pound == POUND_HANG) {
+		up = p->pound == POUND_UP ? 1.0f : 0.0f;
+	} else if (p->pound == POUND_FALL) {
+		up = -POUND_SPEED;
+	} else if (p->twirl > 0 && up < 0) {   // it holds him up (0x80127c74)
+		up = chase(up, 0, fminf(fmaxf(-0.15f * up, 0.1f), 1.0f));
+	} else if (p->in_water) {
+		if (up < -SWIM_SINK)               // he hits the water
+			up = -SWIM_SINK;
+		float target = btn ? -SWIM_SINK_HELD : -SWIM_SINK;
+		up = chase(up, target, up >= 0 ? 0.0429688f : up >= target ? 0.0273438f : 0.09375f);
+	} else {
+		up += gravity(up, (btn || p->spin) && !p->on_ground);
+		up = fmaxf(up, p->wall_dir ? -SLIDE_MAX : -FALL_MAX);
+	}
+	p->vy = -up * U;
 
 	// --- move X, stop at walls ---
-	float nx = p->x + p->vx;
-	int pushing = dir;
-	if (nx < PLAYER_HALF_W) { nx = PLAYER_HALF_W; p->vx = 0; }
-	if (nx > m->w * TILE_PX - PLAYER_HALF_W) { nx = m->w * TILE_PX - PLAYER_HALF_W; p->vx = 0; }
-	if (coll_box_wall(m, nx, p->y, PLAYER_HALF_W, p->height)) {
-		// slide up to the wall edge
-		if (p->vx > 0)
-			nx = (float)(fdiv24(nx + PLAYER_HALF_W) * TILE_PX) - PLAYER_HALF_W - 0.01f;
-		else if (p->vx < 0)
-			nx = (float)((fdiv24(nx - PLAYER_HALF_W) + 1) * TILE_PX) + PLAYER_HALF_W + 0.01f;
-		if (coll_box_wall(m, nx, p->y, PLAYER_HALF_W, p->height))
-			nx = p->x;
-		p->vx = 0;
+	const float side = 8.0f * U;
+	float nx = p->x + p->vx + belt * U, wl, wr;
+	if (nx < side) { nx = side; p->vx = 0; }
+	if (nx > m->w * TILE_PX - side) { nx = m->w * TILE_PX - side; p->vx = 0; }
+	int touch = 0;
+	if (side_hit(m, p, nx + side, &wl, &wr) && !side_hit(m, p, p->x, &(float){0}, &(float){0})) {
+		nx = wl - side;
+		touch = 1;
+		if (p->vx > 0) p->vx = 0;
+	}
+	if (side_hit(m, p, nx - side - 0.01f, &wl, &wr) && !side_hit(m, p, p->x, &(float){0}, &(float){0})) {
+		nx = wr + side + 0.01f;
+		if (!touch || dir < 0)
+			touch = -1;
+		if (p->vx < 0) p->vx = 0;
 	}
 	p->x = nx;
 
-	// against a wall in the air, pushing into it: slide down it slowly
-	p->wall_dir = 0;
-	if (!p->on_ground && pushing != 0 && !p->in_water &&
-	    coll_box_wall(m, p->x + pushing * 1.5f, p->y - 2.0f, PLAYER_HALF_W, p->height - 4.0f)) {
-		p->wall_dir = pushing;
-		if (p->vy > 2.0f)
-			p->vy = 2.0f;
+	// falling against a wall and pushing into it: he takes hold and slides
+	if (p->wall_dir != 0) {
+		if (touch != p->wall_dir)
+			p->wall_dir = 0;
+	} else if (!p->on_ground && !p->in_water && !p->climb && dir != 0 && touch == dir && p->vy > 0 && p->wall_wait == 0) {
+		p->wall_dir = dir;
+		p->wall_away = 0;
+		p->facing_left = dir < 0;
+		p->vy = fminf(p->vy, SLIDE_MAX * U);
 	}
 
 	// --- move Y ---
@@ -231,15 +860,41 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	if (p->vy >= 0) {
 		float to = ny + (p->on_ground ? SNAP_DOWN : 0.0f);
 		float best = -1.0f;
-		const float probes[3] = { -PLAYER_HALF_W + 2, 0, PLAYER_HALF_W - 2 };
+		const float probes[3] = { -5.0f * U, 0, 4.0f * U };     // his feet
 		for (int i = 0; i < 3; i++) {
 			float s = coll_ground(m, p->x + probes[i], p->y, to);
 			if (s >= 0 && (best < 0 || s < best))
 				best = s;
 		}
+		if (best >= 0 && p->pound == POUND_FALL) {     // what he lands on may give way
+			for (int i = 1; i < 4; i++) {
+				int tx = fdiv24(p->x + probes[i % 3]), ty = fdiv24(best + 2.0f), t = coll_type(m, tx, ty);
+				if ((t == C_QBLOCK || t == C_BRICK) && fabsf(best - (float)(ty * TILE_PX)) < 1.0f) {
+					p->bumped_tx = tx;
+					p->bumped_ty = ty;
+					p->bump_timer = 8;
+					ev |= PLAYER_EV_BUMP;
+					if (t == C_BRICK && p->big)
+						best = -1.0f;          // through it and on
+					break;
+				}
+			}
+		}
+		for (int i = 0; i < m->nmv && best >= 0 && p->pound == POUND_FALL; i++) {
+			float top;
+			for (int k = 0; k < 3; k++)
+				if (mover_top(&m->mv[i], p->x + probes[k], &top) && fabsf(top - best) < 1.0f)
+					p->pounded_mover = m->mv[i].id;
+		}
 		if (best >= 0) {
 			p->y = best;
 			p->vy = 0;
+			if (!p->on_ground && p->jumped) {      // the next jump may follow on
+				p->chain = (p->chain + 1) % 3;
+				p->chain_timer = CHAIN_FRAMES;
+			}
+			p->jumped = false;
+			p->wall_dir = 0;
 			p->on_ground = true;
 		} else {
 			p->y = ny;
@@ -251,8 +906,8 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		float head = ny - p->height;
 		int ty = fdiv24(head);
 		int hit_tx = -1;
-		for (int i = -1; i <= 1; i++) {
-			float px = p->x + i * (PLAYER_HALF_W - 2);
+		for (int i = -1; i <= 1; i++) {        // his head is 3 units wide
+			float px = p->x + (float)i * 1.5f * U;
 			int tx = fdiv24(px);
 			if (is_wall(coll_type(m, tx, ty))) {
 				// prefer the block nearest the centre
@@ -272,6 +927,24 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 			}
 		} else {
 			p->y = ny;
+			for (int i = 0; i < m->nmv; i++) {
+				const Mover *v = &m->mv[i];
+				if (v->tilt) {
+					float top, bot;
+					if (tilt_span(v, p->x, &top, &bot, false) && head < bot && head - p->vy >= bot - 6.0f) {
+						p->y = bot + p->height;
+						p->vy = v->dy > 0 ? v->dy : 0;
+						p->bumped_mover = v->id;
+					}
+					continue;
+				}
+				if (v->solid && p->x + 1.5f * U > v->x0 && p->x - 1.5f * U < v->x1 &&
+				    head < v->bottom && head - p->vy >= v->bottom - 4.0f) {
+					p->y = v->bottom + p->height;
+					p->vy = v->dy > 0 ? v->dy : 0;
+					p->bumped_mover = v->id;
+				}
+			}
 		}
 	}
 
@@ -304,5 +977,10 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		p->dead = true;
 		ev |= PLAYER_EV_FELL;
 	}
+	float mid = p->y - p->height * 0.5f;
+	if ((p->on_ground && (spike(m, p->x - 6.0f, p->y + 2.0f, 2) || spike(m, p->x + 6.0f, p->y + 2.0f, 2))) ||
+	    spike(m, p->x, p->y - p->height - 2.0f, 3) ||
+	    spike(m, p->x + side + 2.0f, mid, 0) || spike(m, p->x - side - 2.0f, mid, 1))
+		ev |= PLAYER_EV_SPIKED;
 	return ev;
 }

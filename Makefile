@@ -4,12 +4,12 @@
 #    make         -> build/nsmbw3ds.elf + build/nsmbw3ds.3dsx
 #    make clean   -> remove build/
 #
-#  Needs devkitPro at /opt/devkitPro (devkitARM + libctru).
+#  Needs devkitPro at /opt/devkitpro (devkitARM + libctru).
 #  Self-contained: libctru ships no Makefile template, so the
 #  rules live here.
 #=============================================================
 
-export DEVKITPRO ?= /opt/devkitPro
+export DEVKITPRO ?= /opt/devkitpro
 DEVKITARM := $(DEVKITPRO)/devkitARM
 TOOLS     := $(DEVKITPRO)/tools/bin
 PY        ?= python3
@@ -19,8 +19,8 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/enemies.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/menus.c source/hud.c source/msgtext.c source/wm3d.c source/wmgraph.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/act3d.c
-OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES)) $(GEN)/sprites.o
+SOURCES := source/main.c source/player.c source/playeranim.c source/enemies.c source/critters.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/gimmick.c source/rail.c source/backdrop.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/config.c source/unpack.c source/menus.c source/screens.c source/hud.c source/msgtext.c source/wm3d.c source/wmgraph.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/stereo.c source/screen.c source/act3d.c source/demo.c
+OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES))
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
 DSXTOOL := $(TOOLS)/3dsxtool
@@ -29,6 +29,10 @@ INCLUDES := -Iinclude -I$(GEN) -I$(DEVKITPRO)/libctru/include
 
 CFLAGS  := -Wall -O2 -g
 CFLAGS  += -D__3DS__
+# make DEMO=1: plays a script and saves screenshots (source/demo.h)
+ifdef DEMO
+CFLAGS  += -DDEMO
+endif
 CFLAGS  += -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS  += $(INCLUDES)
 
@@ -38,7 +42,7 @@ LDLIBS  := -lcitro2d -lcitro3d -lctru -lm
 ELF := $(BUILD)/$(TARGET).elf
 DSX := $(BUILD)/$(TARGET).3dsx
 
-.PHONY: all clean
+.PHONY: all clean sd cia update
 all: $(DSX)
 
 # Generated background assets (gitignored): pack the used tiles of course
@@ -87,12 +91,16 @@ $(BUILD)/spr.o: $(GEN)/spr_offs.h
 $(GEN)/spr.t3x: $(GEN)/spr_sheet.png
 	$(TEX3DS) -o $(GEN)/spr.t3x $(GEN)/spr_sheet.png
 
-$(GEN)/sprites.o: $(GEN)/spr.t3x | $(BUILD)
-	$(CC) $(CFLAGS) -c $(GEN)/sprites.S -o $@
+# in the app's files, never in the program: quick updates carry only the program
+SPRITES := $(BUILD)/romfs/spr.t3x
+$(SPRITES): $(GEN)/spr.t3x
+	mkdir -p $(dir $@)
+	cp $< $@
 
 $(BUILD)/spr.o $(BUILD)/enemies.o $(BUILD)/items.o: $(GEN)/spr.t3x source/spr.h
 
 # main.c includes the generated headers, so generate them first.
+$(OBJECTS): $(wildcard source/*.h)
 $(BUILD)/main.o: source/level.h source/objects.h $(GEN)/spr.t3x source/spr.h source/player.h source/enemies.h source/audio.h source/items.h
 $(BUILD)/items.o: source/items.h source/player.h
 $(BUILD)/player.o: source/player.h
@@ -130,34 +138,77 @@ ROMFS   := $(BUILD)/romfs
 LVSTAMP := $(BUILD)/levels.stamp
 
 # (mklevels.py needs numpy + Pillow: pip3 install numpy pillow)
-$(GEN)/lv.stamp: tools/mklevels.py tools/render_bg.py tools/brres.py tools/render.py | $(BUILD)
+$(GEN)/lv.stamp: tools/mklevels.py tools/rails.py tools/render_bg.py tools/brres.py tools/render.py | $(BUILD)
 	$(PY) tools/mklevels.py --outdir $(ROMFS)/lv --pngdir $(GEN)/lv
 	touch $@
 
-$(LVSTAMP): $(GEN)/lv.stamp
-	for p in $(GEN)/lv/*.png; do \
-		t=$(ROMFS)/lv/$$(basename $$p .png).t3x; \
-		if [ ! -f $$t ] || [ $$p -nt $$t ]; then \
-			$(TEX3DS) -f rgba8 -z auto -o $$t $$p || exit 1; \
-		fi; \
-	done
+$(LVSTAMP): $(GEN)/lv.stamp tools/mksheets.py
+	$(PY) tools/mksheets.py $(TEX3DS) $(GEN)/lv $(ROMFS)/lv
 	touch $@
 
 $(BUILD)/level.o: source/level.h
 $(BUILD)/objects.o: source/objects.h source/level.h source/spr.h $(GEN)/spr.t3x
 
-# Sound effects with a real sample on their first note (tools/mksfx.py).
+# The game's own sound effects, listed in source/audio.h (tools/mksfx.py).
 SFXSTAMP := $(BUILD)/sfx.stamp
-$(SFXSTAMP): tools/mksfx.py tools/brsar.py tools/brstm.py | $(BUILD)
+$(SFXSTAMP): tools/mksfx.py tools/rseq.py tools/brsar.py tools/brstm.py source/audio.h | $(BUILD)
 	$(PY) tools/mksfx.py --outdir $(ROMFS)/sfx
 	touch $@
 
 SMDH := $(BUILD)/$(TARGET).smdh
-$(SMDH): assets/icon.png | $(BUILD)
-	$(TOOLS)/smdhtool --create "NSMBW 3DS" "Homebrew port (own disc data)" "Jake" assets/icon.png $@
+# Icon, banner and start-up picture from the disc's own channel banner.
+ART := $(BUILD)/art/icon.png
+$(ART): tools/discart.py extracted/files/opening.bnr | $(BUILD)
+	$(PY) tools/discart.py extracted/files/opening.bnr $(BUILD)/art
 
-$(DSX): $(ELF) $(SMDH) $(LVSTAMP) $(MUSSTAMP) $(SFXSTAMP)
+SPLASH := $(ROMFS)/splash.bin
+$(SPLASH): $(ART)
+	mkdir -p $(ROMFS)
+	cp $(BUILD)/art/splash.bin $@
+
+$(SMDH): $(ART) | $(BUILD)
+	$(TOOLS)/smdhtool --create "NSMBW 3DS" "Homebrew port (own disc data)" "MiniBandit" $(ART) $@
+
+$(DSX): $(ELF) $(SMDH) $(SPLASH) $(SPRITES) $(LVSTAMP) $(MUSSTAMP) $(SFXSTAMP)
 	$(DSXTOOL) $(ELF) $(DSX) --smdh=$(SMDH) --romfs=$(ROMFS)
+
+# Put the game files the program reads at runtime, and the .3dsx, on an SD card
+# (default: Azahar's). Without them the 3D models, backgrounds and menus are missing.
+#   make sd            or    make sd SD=/Volumes/3DS
+SD ?= $(HOME)/Library/Application Support/Azahar/sdmc
+sd: $(DSX)
+	$(PY) tools/sdcard.py --sd "$(SD)" --app $(DSX)
 
 clean:
 	rm -rf $(BUILD)
+
+# Installable build: make cia. Needs makerom and bannertool (docs/BUILDING.md), on
+# the PATH or in tools/bin/ (gitignored).
+MAKEROM    ?= $(firstword $(wildcard tools/bin/makerom tools/bin/makerom.exe) makerom)
+BANNERTOOL ?= $(firstword $(wildcard tools/bin/bannertool tools/bin/bannertool.exe) bannertool)
+CIA := $(BUILD)/$(TARGET).cia
+cia: $(CIA)
+$(CIA): $(DSX) cia/nsmbw3ds.rsf tools/ciafiles.py tools/sdcard.py
+	$(PY) tools/ciafiles.py $(ROMFS) extracted/files build/cia_romfs
+	$(BANNERTOOL) makebanner -i $(BUILD)/art/banner.png -a $(BUILD)/art/banner.wav -o $(GEN)/banner.bnr
+	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf cia/nsmbw3ds.rsf \
+		-major $(call VERNUM,1) -minor $(call VERNUM,2) -micro $(call VERNUM,3) \
+		-icon $(SMDH) -banner $(GEN)/banner.bnr -DAPP_ROMFS="build/cia_romfs" -o $@
+
+# Quick update: the same title with only the program in it, no game files and none of
+# the game's art. It runs from the copy a full build made on the SD card. This is the
+# only build that may be given to anyone else (docs/BUILDING.md).
+VERSION := $(shell cat VERSION)
+UPDATE  := $(BUILD)/NSMBW-3DS-Update.cia
+VERNUM   = $(word $(1),$(subst ., ,$(VERSION)))
+update: $(UPDATE)
+$(UPDATE): $(ELF) VERSION tools/plainart.py tools/checkupdate.py cia/nsmbw3ds.rsf
+	rm -rf $(BUILD)/update && mkdir -p $(BUILD)/update/romfs
+	$(PY) tools/plainart.py $(BUILD)/update
+	echo "$(VERSION)" > $(BUILD)/update/romfs/update.txt
+	$(TOOLS)/smdhtool --create "NSMBW 3DS" "Homebrew port $(VERSION)" "MiniBandit" $(BUILD)/update/icon.png $(BUILD)/update/icon.smdh
+	$(BANNERTOOL) makebanner -i $(BUILD)/update/banner.png -a $(BUILD)/update/banner.wav -o $(BUILD)/update/banner.bnr
+	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf cia/nsmbw3ds.rsf \
+		-major $(call VERNUM,1) -minor $(call VERNUM,2) -micro $(call VERNUM,3) \
+		-icon $(BUILD)/update/icon.smdh -banner $(BUILD)/update/banner.bnr -DAPP_ROMFS="$(BUILD)/update/romfs" -o $@
+	$(PY) tools/checkupdate.py $@ $(ELF) $(GEN)/spr.t3x

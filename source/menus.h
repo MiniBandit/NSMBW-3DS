@@ -11,6 +11,8 @@
 typedef enum {
 	MN_TITLE, MN_FILE, MN_COURSE, MN_DEBUG, MN_INSPECT,
 	MN_PAUSE, MN_CLEAR, MN_GAMEOVER, MN_TIMEUP,
+	MN_CREDIT,      // the first start: who made this and where it lives
+	MN_SETTINGS,    // the port's own settings (X on the title)
 	MN_NONE,        // no screen open: the course is running
 } MenuId;
 
@@ -22,6 +24,9 @@ typedef enum {
 	MA_RESTART,     // pause: restart the course
 	MA_EXIT,        // pause / game over: back to the course select
 	MA_CONTINUE,    // clear: on to the course select
+	MA_WORLD,       // map: go to the world of course `arg`
+	MA_TITLE,       // map: to the title
+	MA_FILE,        // file select: file `arg` was opened
 	MA_RETRY,       // game over: continue with fresh lives; time up: carry on
 } MenuAction;
 
@@ -34,6 +39,10 @@ typedef struct {
 	const char *course;         // current course name (in game)
 	int lives, coins, score, stars, time_left;
 	int time_bonus;             // points added by the time bonus (clear)
+	bool scene;          // the title's course is drawn already
+	const char *flag_course;    // course whose midway flag is kept, or NULL
+	bool continued;             // coming from a game over: show the continue window
+	int continues;
 } MenuData;
 
 void menus_init(void);
@@ -52,5 +61,11 @@ void course_label(const char *c, char *out, size_t n);
 // True for screens drawn over the frozen course (pause, clear, game over, time up):
 // main draws the course first, then calls menu_draw.
 bool menu_is_overlay(void);
+// Points of the time bonus counted so far (clear).
+int menu_bonus_shown(void);
+// Open the map of the world that holds course `course` (it takes a moment).
+void menu_open_world(const MenuData *d, int course);
 // The selected course (course select / debug list), for main to start.
 int menu_selected_course(void);
+// Where the map opens next.
+void menu_select_course(int course);

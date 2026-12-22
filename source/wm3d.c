@@ -1,14 +1,19 @@
 // NSMBW-3DS - the world map (course select). See wm3d.h.
+#include <3ds.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "demo.h"
 #include "wm3d.h"
+#include "stereo.h"
 #include "wmgraph.h"
 #include "r3d.h"
 #include "u8arc.h"
+#include "gamefiles.h"
+#include "config.h"
 
-#define MAP_DIR "sdmc:/nsmbw/files/WorldMap"
+#define MAP_DIR GAME_FILES "/WorldMap"
 
 #define MAX_EXTRA 6
 
@@ -20,6 +25,15 @@ static R3DModel *g_map;
 static R3DModel *g_extra[MAX_EXTRA];
 static int g_nextra;
 static R3DModel *g_mb, *g_mh;
+
+// castles, towers, Toad houses...: one model each, stood on the map's "cob" bones
+#define MAX_KINDS 12
+#define MAX_BUILDINGS 24
+#define LINEAR_FLOOR (1536 * 1024)         // skip buildings rather than run out of memory
+static struct { char name[32]; R3DModel *m; } g_kind[MAX_KINDS];
+static struct { int kind; float pos[3], yaw; } g_bld[MAX_BUILDINGS];
+static int g_nkind, g_nbld;
+static R3DAnims *g_house;                  // the Toad houses rest below the ground until this plays
 static R3DAnims *g_pa;
 static int g_course_of[WG_MAX_POINTS];     // point -> index into the course list, -1
 
@@ -36,8 +50,6 @@ static float g_yaw;
 static float g_anim_t;
 static float g_cam[3];                     // the point the camera looks at
 static bool g_cam_init;
-
-static const char *const SKIP = "";
 
 static void set_err(const char *m) { snprintf(g_err, sizeof g_err, "%s", m); }
 const char *wm3d_error(void) { return g_err; }
@@ -85,14 +97,74 @@ void wm3d_close(void)
 	r3d_free(g_mb);
 	r3d_free(g_mh);
 	g_mb = g_mh = NULL;
+	for (int i = 0; i < g_nkind; i++)
+		r3d_free(g_kind[i].m);
+	g_nkind = g_nbld = 0;
+	r3d_anims_free(g_house);
+	g_house = NULL;
 	r3d_anims_free(g_pa);
 	g_pa = NULL;
 	g_walking = false;
 	g_cam_init = false;
 }
 
+// The course panels share a material with small marker shapes that sit on the
+// bends of the routes; only the panels (on courses and buildings) are for show.
+static bool is_marker(const char *bone)
+{
+	return bone[0] != 'W' && strncmp(bone, "cob", 3);
+}
+
+// Every map has this shadow near its start, of something that is not on the map.
+static bool is_unused(const char *bone) { return !strcmp(bone, "zorome"); }
+
+static void load_buildings(void)
+{
+	char path[160];
+	for (int i = 0; i < r3d_bone_count(g_map) && g_nbld < MAX_BUILDINGS; i++) {
+		char nm[32];
+		float yaw;
+		const char *bone = r3d_bone_name(g_map, i);
+		if (!wg_building(bone, nm, sizeof nm, &yaw))
+			continue;
+		int k = 0;
+		while (k < g_nkind && strcmp(g_kind[k].name, nm))
+			k++;
+		if (k == g_nkind) {
+			if (k == MAX_KINDS)
+				continue;
+			snprintf(g_kind[k].name, sizeof g_kind[k].name, "%s", nm);
+			snprintf(path, sizeof path, "%s/%s.arc", MAP_DIR, nm);
+			g_kind[k].m = linearSpaceFree() > LINEAR_FLOOR ? r3d_load_path(path, "model.brres", nm) : NULL;
+			g_nkind++;
+			if (g_kind[k].m && !strncmp(nm, "cobKinoko", 9) && !g_house) {
+				snprintf(path, sizeof path, "%s/cobKinokoRed.arc", MAP_DIR);
+				g_house = r3d_anims_load_path(path, "model.brres");
+			}
+		}
+		if (!g_kind[k].m || !r3d_bone_pos(g_map, bone, g_bld[g_nbld].pos))
+			continue;
+		g_bld[g_nbld].kind = k;
+		g_bld[g_nbld].yaw = yaw;
+		g_nbld++;
+	}
+}
+
+static void draw_buildings(const float tint[4])
+{
+	const BrAnim *up = g_house ? r3d_anim(g_house, "cobKinokoAppear") : NULL;
+	for (int i = 0; i < g_nbld; i++) {
+		const char *nm = g_kind[g_bld[i].kind].name;
+		const BrAnim *a = strncmp(nm, "cobKinoko", 9) ? NULL : up;
+		r3d_draw_world(g_kind[g_bld[i].kind].m, a, a ? (float)(branim_frames(a) - 1) : 0, g_bld[i].pos,
+		               g_bld[i].yaw, 1.0f, tint);
+	}
+}
+
 bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 {
+	u64 t0 = svcGetSystemTick();
+	(void)t0;
 	wm3d_close();
 	g_err[0] = 0;
 	if (world < 1 || world > 9 || !r3d_ready()) {
@@ -113,14 +185,18 @@ bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 		set_err("CS_Wn.arc missing under WorldMap");
 		return false;
 	}
-	static const char *const extras[] = { "CS_W%d_Palm", "CS_W%d_Ibara", "CS_W%daCloud", "CS_W%d_Cloud",
+	// (CS_Wn_Palm is left out: the game places it from its code, not from the map)
+	static const char *const extras[] = { "CS_W%d_Ibara", "CS_W%daCloud", "CS_W%d_Cloud",
 	                                      "CS_W%d_MoveCloud01", "CS_W%d_MoveCloud02" };
 	for (unsigned i = 0; i < sizeof extras / sizeof *extras && g_nextra < MAX_EXTRA; i++) {
 		snprintf(nm, sizeof nm, extras[i], world);
-		R3DModel *m = load_map_model(world, nm);
+		R3DModel *m = r3d_load_beside(g_map, nm);
 		if (m)
 			g_extra[g_nextra++] = m;
 	}
+
+	r3d_hide_parts(g_map, "mtCourseOBJ", is_marker);
+	r3d_hide_parts(g_map, "mtKage", is_unused);
 
 	// the graph
 	char path[160];
@@ -171,9 +247,11 @@ bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 	// Mario
 	g_mb = r3d_load("Mario", "model.brres", "SMB_model");
 	g_mh = r3d_load("Mario", "model.brres", "SMH_model");
+	r3d_hide_named(g_mh, "mat_player_hair", true);     // the full hair is for when the cap is off
 	g_pa = r3d_anims_load("P_rcha", "model.brres");
+	load_buildings();
 	g_ready = true;
-	(void)SKIP;
+	demo_log("map %d loaded in %d ms", world, (int)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC));
 	return true;
 }
 
@@ -207,6 +285,7 @@ static void start_way(const WgWay *w)
 		g_len[k] = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
 		g_total += g_len[k];
 	}
+	demo_log("walk %.0f units", g_total);
 }
 
 static void state(const u8 *progress, bool *open, bool *avail)
@@ -214,22 +293,41 @@ static void state(const u8 *progress, bool *open, bool *avail)
 	bool cleared[WG_MAX_POINTS], secret[WG_MAX_POINTS];
 	for (int i = 0; i < g_g.np; i++) {
 		int c = g_course_of[i];
-		cleared[i] = c >= 0 && progress && (progress[c] & 1);
-		secret[i] = cleared[i];   // the save keeps one flag per course, not a secret exit
+		int v = c >= 0 && progress ? progress[c] : 0;
+		bool old = (v & WG_CLEARED) && !(v & (WG_NORMAL | WG_SECRET));
+		cleared[i] = old || (v & WG_NORMAL);
+		secret[i] = old || (v & WG_SECRET);
 	}
 	wg_state(&g_g, cleared, secret, open, avail);
+	if (g_config.all_open) {
+		for (int e = 0; e < g_g.ne; e++)
+			open[e] = true;
+		for (int i = 0; i < g_g.np; i++)
+			avail[i] = true;
+	}
 }
+
+#define WALK_SPEED 8.0f      // map units per 1/60 s
+static float g_dt = 1.0f;
 
 void wm3d_update(int dx, int dy, const u8 *progress)
 {
 	if (!g_ready)
 		return;
-	g_anim_t += 1.0f;
+	// by the clock, not by drawn frames: the map is slower to draw than a course
+	static u64 last;
+	u64 now = svcGetSystemTick();
+	float dt = last ? (float)(now - last) / (float)(CPU_TICKS_PER_MSEC * 1000.0 / 60.0) : 1.0f;
+	last = now;
+	if (dt > 6.0f)
+		dt = 1.0f;               // just back from somewhere else
+	g_dt = dt;
+	g_anim_t += dt;
 	bool open[WG_MAX_EDGES], avail[WG_MAX_POINTS];
 	state(progress, open, avail);
 
 	if (g_walking) {
-		g_dist += 3.2f;
+		g_dist += WALK_SPEED * dt;
 		if (g_dist >= g_total) {
 			int dest = g_way.dest;
 			g_prev = g_cur;
@@ -343,17 +441,20 @@ void wm3d_draw(const u8 *progress)
 		g_cam_init = true;
 	}
 	for (int i = 0; i < 3; i++)
-		g_cam[i] += (mp[i] - g_cam[i]) * 0.12f;
+		g_cam[i] += stereo_second() ? 0.0f : (mp[i] - g_cam[i]) * (1.0f - powf(0.85f, g_dt));
 	const float at[3] = { g_cam[0], g_cam[1], g_cam[2] };
 	const float eye[3] = { g_cam[0], g_cam[1] + 520.0f, g_cam[2] + 640.0f };
 
 	static const float white[4] = { 1, 1, 1, 1 };
-	r3d_begin_world(400, 240, eye, at, 32.0f, 40.0f, 8000.0f);
+	r3d_begin_world(400, 240, eye, at, 32.0f, 200.0f, 5000.0f);   // tight range: less flicker between close surfaces
 	r3d_draw_static(g_map, white);
 	for (int i = 0; i < g_nextra; i++)
 		r3d_draw_static(g_extra[i], white);
+	draw_buildings(white);
 
 	if (g_mb && g_pa) {
+		const float sp[3] = { mp[0], mp[1] + 2.0f, mp[2] };
+		r3d_draw_blob(sp, 34.0f, 0.45f);
 		const char *an = jumping ? "jump" : g_walking ? "walk" : "wait";
 		const BrAnim *a = r3d_anim(g_pa, an);
 		float fr = a ? fmodf(g_anim_t * 0.5f, frames_of(a)) : 0;

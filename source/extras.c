@@ -11,6 +11,15 @@
 #define LOG_PATH  "sdmc:/3ds/nsmbw-3ds/unhandled.txt"
 #define MAX_CFG 24
 
+// Numbers from the game's own object table (EN_BOSS_KAMECK and so on).
+#define KAMEK_BOSS 383
+static const ExCfg BUILTIN[] = {
+	{ KAMEK_BOSS, EX_KAMEK, "kameck", "kameck.brres", "kameck", "wait", true },
+	{ 211, EX_BOWSERJR, "koopaJr", "koopaJr.brres", "koopaJr", "wait", true },
+	{ 405, EX_BOWSERJR, "koopaJr", "koopaJr.brres", "koopaJr", "wait", true },
+	{ 406, EX_BOWSERJR, "koopaJr", "koopaJr.brres", "koopaJr", "wait", true },
+	{ 419, EX_BOWSER, "koopa", "koopa.brres", "koopa", "kp_wait", true },
+};
 static ExCfg g_cfg[MAX_CFG];
 static int g_ncfg;
 static bool g_cfg_loaded, g_log_started;
@@ -20,16 +29,19 @@ void extras_config_load(void)
 	if (g_cfg_loaded)
 		return;
 	g_cfg_loaded = true;
+	// the card's lines first, so they win over the built-in ones
 	FILE *f = fopen(CFG_PATH, "r");
-	if (!f)
-		return;
-	char line[200];
-	while (fgets(line, sizeof line, f) && g_ncfg < MAX_CFG) {
-		ExCfg c;
-		if (extras_parse_line(line, &c))
-			g_cfg[g_ncfg++] = c;
+	if (f) {
+		char line[200];
+		while (fgets(line, sizeof line, f) && g_ncfg < MAX_CFG - (int)(sizeof BUILTIN / sizeof *BUILTIN)) {
+			ExCfg c;
+			if (extras_parse_line(line, &c))
+				g_cfg[g_ncfg++] = c;
+		}
+		fclose(f);
 	}
-	fclose(f);
+	for (unsigned i = 0; i < sizeof BUILTIN / sizeof *BUILTIN; i++)
+		g_cfg[g_ncfg++] = BUILTIN[i];
 }
 
 static int cfg_of(int type)
@@ -57,8 +69,9 @@ void extras_init(Extras *x, const Level *lv)
 		e->x = e->ox = sp->x + 12.0f;
 		e->y = e->oy = sp->y + 24.0f;
 		e->left = true;
+		e->boss = e->kind == EX_BOWSERJR || e->kind == EX_BOWSER || sp->type == KAMEK_BOSS;
 		switch (e->kind) {
-		case EX_KAMEK:    e->hp = 1; e->timer = 90; break;
+		case EX_KAMEK:    e->hp = e->boss ? 3 : 1; e->timer = 90; break;
 		case EX_BOWSERJR: e->hp = 3; e->timer = 120; break;
 		case EX_BOWSER:   e->hp = 5; e->timer = 150; break;
 		default:          e->r = 32.0f; break;
@@ -82,11 +95,16 @@ static void shoot(Extras *x, float sx, float sy, float vx, float vy, bool fire)
 
 static void walk_physics(Extra *e, CollMap *cm, float speed)
 {
+	if (e->ground)
+		coll_carry(cm, &e->x, &e->y, half_w(e), height(e));
 	e->vy += 0.4f;
 	if (e->vy > 8.0f) e->vy = 8.0f;
 	float ny = e->y + e->vy;
 	float g = coll_ground(cm, e->x, e->y - 8.0f, ny + 4.0f);
 	e->ground = false;
+	// no floor in the map under it (it stood on an object): keep to its own height
+	if (g < 0 && ny >= e->oy && coll_ground(cm, e->x, e->oy - 8.0f, (float)(cm->h * 24)) < 0)
+		g = e->oy;
 	if (g >= 0 && e->vy >= 0 && ny >= g) {
 		e->y = g;
 		e->vy = 0;
@@ -109,7 +127,10 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 		if (!e->alive)
 			continue;
 		if (!e->active) {
-			if (e->x > cam_x - 40 && e->x < cam_x + 440)
+			// Kamek is placed at the corner of his room (32 by 17 tiles): he starts with it
+			bool kamek = e->boss && e->kind == EX_KAMEK;
+			if (kamek ? p->x > e->ox - 12.0f && p->x < e->ox + 756.0f && p->y > e->oy - 24.0f && p->y < e->oy + 408.0f
+			          : e->x > cam_x - 40 && e->x < cam_x + 440)
 				e->active = true;
 			else
 				continue;
@@ -121,7 +142,7 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 			e->y -= 2.0f;
 			if (++e->dying > 70) {
 				e->alive = false;
-				if (e->kind == EX_BOWSERJR || e->kind == EX_BOWSER)
+				if (e->boss)
 					ev->boss_clear = true;
 			}
 			continue;
@@ -130,10 +151,28 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 		switch (e->kind) {
 		case EX_KAMEK:
 			e->left = toward_left;
-			e->x += (p->x - e->x) * 0.004f + (e->ox - e->x) * 0.004f;
-			e->y = e->oy - 40.0f + sinf((float)e->anim * 0.05f) * 10.0f;
-			if (--e->timer <= 0) {
+			if (e->boss) {
+				// on one of the room's blocks (gimmick.c), then away and on to another
+				static const s8 SPOT[8][2] = { { 3, 5 }, { 8, 8 }, { 12, 5 }, { 14, 10 }, { 23, 8 }, { 20, 11 }, { 27, 5 }, { 28, 10 } };
+				if (e->hurt_t == 59 && e->timer > 20)
+					e->timer = 20;
+				if (--e->timer <= 0 || (e->x == e->ox && e->timer == 89)) {
+					int k = (e->anim / 7 + e->hp * 3) & 7;
+					e->x = e->ox - 12.0f + (float)SPOT[k][0] * 24.0f + 12.0f;
+					e->y = e->oy - 24.0f + (float)SPOT[k][1] * 24.0f;
+					e->timer = 200;
+				}
+				e->hidden = e->timer > 180 || e->timer < 20;
+				if (e->timer != 110)
+					break;
+			} else {
+				e->x += (p->x - e->x) * 0.004f + (e->ox - e->x) * 0.004f;
+				e->y = e->oy - 40.0f + sinf((float)e->anim * 0.05f) * 10.0f;
+				if (--e->timer > 0)
+					break;
 				e->timer = 150;
+			}
+			{
 				float dx = p->x - e->x, dy = (p->y - 12.0f) - (e->y - 14.0f);
 				float d = fmaxf(1.0f, sqrtf(dx * dx + dy * dy));
 				shoot(x, e->x, e->y - 14.0f, dx / d * 1.8f, dy / d * 1.8f, false);
@@ -157,7 +196,7 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 			e->spin += 0.03f;
 			break;
 		}
-		if (p->dead)
+		if (p->dead || e->hidden)
 			continue;
 		// contact
 		bool hit;
@@ -175,7 +214,7 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 		}
 		bool stomp = e->kind != EX_GEAR && p->vy > 0.5f && p->y < e->y - height(e) * 0.5f;
 		if (stomp && e->hurt_t == 0) {
-			p->vy = p->jump_held ? -6.8f : -4.2f;
+			player_bounce(p);
 			p->on_ground = false;
 			ev->stomp = true;
 			e->hurt_t = 60;
@@ -209,7 +248,7 @@ bool extras_hit(Extras *x, float cx, float cy, float r)
 {
 	for (int i = 0; i < x->count; i++) {
 		Extra *e = &x->e[i];
-		if (!e->alive || !e->active || e->dying || e->kind == EX_GEAR)
+		if (!e->alive || !e->active || e->dying || e->hidden || e->kind == EX_GEAR)
 			continue;
 		if (fabsf(e->x - cx) < half_w(e) + r && cy > e->y - height(e) - r && cy < e->y + r) {
 			if (e->hurt_t == 0) {
@@ -244,7 +283,7 @@ void extras_draw(const Extras *x, float cam_x, float cam_y)
 {
 	for (int i = 0; i < x->count; i++) {
 		const Extra *e = &x->e[i];
-		if (!e->alive || !e->active)
+		if (!e->alive || !e->active || (e->hidden && !e->dying))
 			continue;
 		float sx = e->x - cam_x, sy = e->y - cam_y;
 		if (sx < -80 || sx > 480 || sy < -80 || sy > 320)
@@ -253,7 +292,7 @@ void extras_draw(const Extras *x, float cam_x, float cam_y)
 			continue;      // flashing after a hit
 		const ExCfg *c = &g_cfg[e->cfg];
 		if (c->has_model && act3d_named(c->arc, c->brres, c->model, c->anim, sx, sy,
-		                                e->kind == EX_BOWSER ? 1.4f : 1.0f, e->left, e->anim,
+		                                1.5f, e->left, e->anim,
 		                                e->kind == EX_GEAR ? e->spin * 57.29578f : 0.0f))
 			continue;
 		if (e->kind == EX_GEAR) {

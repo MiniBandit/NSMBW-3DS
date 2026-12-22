@@ -20,3 +20,8 @@ bool save_exists(int file);
 // `world` is the world number of the last cleared course (1 for a new file).
 void save_summary(int file, int *cleared, int *star_coins, int *world);
 void save_erase(int file);
+void save_copy(int from, int to);
+// What goes with the current file besides the courses.
+typedef struct { int lives, coins, score, continues; } SaveStats;
+SaveStats *save_stats(void);
+int save_lives(int file);

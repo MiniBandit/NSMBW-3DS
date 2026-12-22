@@ -19,7 +19,7 @@ void ui_minimap_tops(const uint16_t *cells, int w, int h, const uint8_t solid[25
 		int best = h;
 		for (int x = x0; x < x1 && x < w; x++)
 			for (int y = 0; y < best; y++)
-				if (solid[cells[y * w + x] & 0xFF]) {
+				if (solid[cells[y * w + x] & 0x0F]) {
 					best = y;
 					break;
 				}

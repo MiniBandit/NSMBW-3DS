@@ -10,9 +10,11 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include "objects.h"
+#include "gamefiles.h"
 #include "player.h"
 #include "spr.h"
 #include "items.h"
+#include "act3d.h"
 
 enum {
 	O_STAR_COIN = 32,
@@ -36,9 +38,6 @@ enum {
 	O_POW = 386,
 	O_QBLOCK_TOAD = 422,
 	O_ROULETTE = 176,
-	O_ROT_QBLOCK = 255,
-	O_ROT_BRICK = 256,
-	O_ROT_COIN = 253,
 	O_RED_RING = 156,
 	O_DOOR = 259,
 	O_DOOR_GHOST = 276,
@@ -53,7 +52,7 @@ enum {
 	O_CHEEP_SPINY = 395,
 	O_THWOMP = 47,
 	O_THWOMP_BIG = 48,
-	O_HAMMERBRO = 95,
+	O_HAMMERBRO = 95, O_FIREBRO = 80, O_BOOMBRO = 94,
 	O_LINE_QBLOCK = 402,
 	O_LINE_BRICK = 403,
 	O_LARRY = 189, O_WENDY = 336, O_IGGY = 337, O_LEMMY = 340,
@@ -66,29 +65,57 @@ enum {
 	O_PODOBOO = 46,
 	O_BOO = 131,
 	O_LAUNCHER = 92,
+	O_PSWITCH = 41,
+	O_PSWITCH_BLOCK = 44,
+	O_BLUE_COIN = 237,
+	O_EXIT = 179,
+	O_SIGN = 310,
 	// made at run time
 	O_BULLET = 1003,
 	O_PROJ_RING = 1002,
 	O_PROJ_FIRE = 1000,
 	O_PROJ_HAMMER = 1001,
+	O_PROJ_BALL = 1010,      // a Fire Bro's: bounces
+	O_PROJ_BOOM = 1011,      // a boomerang
+
 };
+
+// The castle fights use the same seven bosses as the towers.
+static int tower_boss(int t)
+{
+	switch (t) {
+	case 192: return O_LARRY;
+	case 364: return O_ROY;
+	case 381: return O_LEMMY;
+	case 375: return O_WENDY;
+	case 372: return O_IGGY;
+	case 349: return O_MORTON;
+	case 365: return O_LUDWIG;
+	}
+	return t;
+}
 
 // True for sprite ids the code handles by name (for the unhandled-sprite log).
 bool objects_handles(int t)
 {
+	if (gimmick_handles(t))
+		return true;
 	static const int ids[] = {
 		O_STAR_COIN, O_PLATFORM_H, O_PLATFORM_V, O_PIRANHA_PIPE,
 		O_PIRANHA_GROUND, O_RED_COIN, O_COIN, O_MIDWAY, O_QBLOCK, O_BRICK,
 		O_HILL, O_HILL_PIPE, O_HILL_PIPES8, O_WATER, O_LAVA, O_POISON,
 		O_SPRING, O_SPRING_BLOCK, O_POW, O_QBLOCK_TOAD, O_ROULETTE,
-		O_ROT_QBLOCK, O_ROT_BRICK, O_ROT_COIN, O_RED_RING, O_DOOR,
+		O_RED_RING, O_DOOR,
 		O_DOOR_GHOST, O_DOOR_TOWER, O_DOOR_CASTLE, O_PIRANHA_DOWN,
 		O_PIRANHA_RIGHT, O_PIRANHA_LEFT, O_VENUS_UP, O_CHEEP, O_CHEEP_BIG,
-		O_CHEEP_SPINY, O_THWOMP, O_THWOMP_BIG, O_HAMMERBRO, O_LINE_QBLOCK,
+		O_CHEEP_SPINY, O_THWOMP, O_THWOMP_BIG, O_HAMMERBRO, O_FIREBRO, O_BOOMBRO, O_LINE_QBLOCK,
 		O_LINE_BRICK, O_LARRY, O_WENDY, O_IGGY, O_LEMMY, O_MORTON, O_ROY,
 		O_LUDWIG, O_FIREBAR, O_MUSHROOM, O_TOWER_BLOCK, O_MUSHROOM_V,
-		O_PIPE_GEN, O_PODOBOO, O_BOO, O_LAUNCHER,
+		O_PIPE_GEN, O_PODOBOO, O_BOO, O_LAUNCHER, O_PSWITCH, O_PSWITCH_BLOCK,
+		O_BLUE_COIN, O_EXIT, O_SIGN,
 	};
+	if (tower_boss(t) != t)
+		return true;
 	for (unsigned i = 0; i < sizeof ids / sizeof *ids; i++)
 		if (ids[i] == t)
 			return true;
@@ -98,23 +125,37 @@ bool objects_handles(int t)
 
 // rolling hill textures (tools/mklevels.py renders the disc's models)
 enum { HT_S, HT_M, HT_L, HT_D, HT_D8, HT_COUNT };
-static const char *const hill_files[HT_COUNT] = {
-	"romfs:/lv/hill_S.t3x", "romfs:/lv/hill_M.t3x", "romfs:/lv/hill_L.t3x",
-	"romfs:/lv/hill_D.t3x", "romfs:/lv/hill_D8.t3x",
-};
+static const char *const hill_names[HT_COUNT] = { "S", "M", "L", "D", "D8" };
+static const char *const hill_themes[] = { "", "_koopa", "_chika" };   // by Level.theme
+static int hill_theme;
 static C2D_SpriteSheet hill_sheet[HT_COUNT];
 static C2D_Image hill_img[HT_COUNT];
-#define HILL_TEX_PX 512.0f
+#define HILL_EDGE 4          // clear pixels around the hill in its picture (tools/mklevels.py)
 #define DEG (3.14159265f / 180.0f)
 
 static bool hill_texture(int t)
 {
 	if (!hill_sheet[t]) {
-		hill_sheet[t] = C2D_SpriteSheetLoad(hill_files[t]);
+		// the theme's own, else its one hill for every size, else the grassy one
+		const char *th = hill_themes[hill_theme];
+		char path[64], where[128];
+		snprintf(path, sizeof path, "romfs:/lv/hill_%s%s.t3x", hill_names[t], th);
+		hill_sheet[t] = C2D_SpriteSheetLoad(data_path(path, where, sizeof where));
+		if (!hill_sheet[t] && hill_theme && t < HT_L) {
+			snprintf(path, sizeof path, "romfs:/lv/hill_L%s.t3x", th);
+			hill_sheet[t] = C2D_SpriteSheetLoad(data_path(path, where, sizeof where));
+		}
+		if (!hill_sheet[t]) {
+			snprintf(path, sizeof path, "romfs:/lv/hill_%s.t3x", hill_names[t]);
+			hill_sheet[t] = C2D_SpriteSheetLoad(data_path(path, where, sizeof where));
+		}
 		if (!hill_sheet[t])
 			return false;
 		hill_img[t] = C2D_SpriteSheetGetImage(hill_sheet[t], 0);
 		C3D_TexSetFilter(hill_img[t].tex, GPU_LINEAR, GPU_LINEAR);
+		// the default wrap reads a border colour past the edge, which showed as a
+		// thin dark line along each side of the turning picture
+		C3D_TexSetWrap(hill_img[t].tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
 	}
 	return true;
 }
@@ -174,20 +215,146 @@ static bool tracked(int type)
 	case O_RED_RING: case O_DOOR: case O_DOOR_GHOST: case O_DOOR_TOWER: case O_DOOR_CASTLE:
 	case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT: case O_PIRANHA_LEFT: case O_VENUS_UP:
 	case O_CHEEP: case O_CHEEP_BIG: case O_CHEEP_SPINY: case O_THWOMP: case O_THWOMP_BIG:
-	case O_HAMMERBRO:
+	case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: case O_PSWITCH: case O_EXIT: case O_SIGN:
 		return true;
 	}
 	return false;
 }
 
+// ---------------------------------------------------------------- P-switch
+// While it runs, bricks are coins, coins are bricks and the blue coins show.
+
+#define P_FRAMES 600
+
+static u8 *p_mark;           // per map cell: 1 was a coin, 2 was a brick
+static u16 *p_map;           // what the cell looked like
+
+static void p_free(void)
+{
+	free(p_mark);
+	free(p_map);
+	p_mark = NULL;
+	p_map = NULL;
+}
+
+static void p_begin(Objects *s)
+{
+	bool running = s->p_timer > 0;
+	s->p_timer = P_FRAMES;
+	if (running)
+		return;
+	Level *lv = s->lv;
+	int n = lv->w * lv->h;
+	p_free();
+	p_mark = calloc(n, 1);
+	p_map = malloc(n * sizeof *p_map);
+	if (!p_mark || !p_map) {
+		p_free();                // the blue coins still show
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		p_map[i] = lv->map[i];
+		if ((lv->coll[i] & 0x0F) == C_COIN && lv->brick_cell >= 0) {
+			p_mark[i] = 1;
+			lv->coll[i] = C_BRICK;
+			lv->map[i] = (u16)lv->brick_cell;
+		} else if (lv->coll[i] == C_BRICK) {
+			p_mark[i] = 2;
+			lv->coll[i] = C_COIN;
+			lv->map[i] = s->coin_cell >= 0 ? (u16)s->coin_cell : LV_EMPTY;   // else see objects_draw
+		}
+	}
+}
+
+static void p_end(Objects *s, const Player *p)
+{
+	Level *lv = s->lv;
+	for (int i = 0; p_mark && i < lv->w * lv->h; i++) {
+		if (p_mark[i] == 1 && lv->coll[i] == C_BRICK) {
+			lv->coll[i] = C_COIN;
+			lv->map[i] = p_map[i];
+		} else if (p_mark[i] == 2 && lv->coll[i] == C_COIN) {
+			float x = (float)(i % lv->w * LV_TILE), y = (float)(i / lv->w * LV_TILE);
+			bool in = p->x + PLAYER_HALF_W > x && p->x - PLAYER_HALF_W < x + LV_TILE &&
+			          p->y > y && p->y - p->height < y + LV_TILE;
+			lv->coll[i] = in ? C_EMPTY : C_BRICK;   // never close on the player
+			lv->map[i] = in ? LV_EMPTY : p_map[i];
+		}
+	}
+	p_free();
+}
+
+static bool solid_at(const Level *lv, int tx, int ty)
+{
+	if (tx < 0 || ty < 0 || tx >= lv->w || ty >= lv->h)
+		return false;
+	int t = lv->coll[ty * lv->w + tx] & 0x0F;
+	return t != C_EMPTY && t != C_COIN && t != C_FENCE && t != C_RAIL;
+}
+
+void objects_add_pswitch(Objects *s, int tx, int ty)
+{
+	if (s->count >= MAX_OBJECTS)
+		return;
+	Obj *o = &s->o[s->count++];
+	*o = (Obj){ .type = O_PSWITCH, .alive = true, .ent = -1 };
+	o->x = o->ox = (float)(tx * LV_TILE);
+	o->y = o->oy = (float)((ty - 1) * LV_TILE);
+}
+
+static void add_liquid(Objects *s, const LvSprite *sp)
+{
+	if (s->nliquid >= (int)(sizeof s->liquid / sizeof *s->liquid))
+		return;
+	const LvLoc *l = sp->settings[5] & 0x7F ? level_loc(s->lv, sp->settings[5] & 0x7F) : NULL;
+	const LvZone *z = level_zone(s->lv, sp->zone);
+	int i = s->nliquid++;
+	s->liquid[i].kind = sp->type == O_WATER ? 0 : sp->type == O_LAVA ? 1 : 2;
+	s->liquid[i].x0 = l ? l->x : z ? z->x : 0;
+	s->liquid[i].x1 = l ? l->x + l->w : z ? z->x + z->w : s->lv->w * LV_TILE;
+	s->liquid[i].top = l ? l->y : sp->y;
+	s->liquid[i].y0 = l ? l->y : z ? z->y : 0;                 // where the player can meet it
+	s->liquid[i].y1 = l ? l->y + l->h : z ? z->y + z->h : s->lv->h * LV_TILE;
+}
+
+// Set water_y / lava_y from the pools at (x, y).
+static void find_liquid(Objects *s, float x, float y)
+{
+	s->water_y = s->lava_y = -1.0f;
+	for (int i = 0; i < s->nliquid; i++) {
+		if (x < s->liquid[i].x0 || x >= s->liquid[i].x1 || y < s->liquid[i].y0 - 48.0f || y > s->liquid[i].y1 + 96.0f)
+			continue;
+		if (s->liquid[i].kind == 0) {
+			s->water_y = s->liquid[i].top;
+		} else {
+			s->lava_y = s->liquid[i].top;
+			s->poison = s->liquid[i].kind == 2;
+		}
+	}
+}
+
 void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 {
 	s->count = 0;
-	s->riding = -1;
+	s->nmv = 0;
+	s->crushed = false;
 	s->lv = lv;
+	gimmick_init(&s->gim, lv);
+	int theme = lv->theme < (int)(sizeof hill_themes / sizeof *hill_themes) ? lv->theme : 0;
+	if (theme != hill_theme) {
+		objects_exit();          // the other theme's hill pictures
+		hill_theme = theme;
+	}
 	s->water_y = s->lava_y = -1.0f;
 	s->poison = false;
+	s->nliquid = 0;
 	s->red_got = 0;
+	s->nblue = s->p_timer = 0;
+	s->coin_cell = -1;
+	for (int i = 0; i < lv->w * lv->h && s->coin_cell < 0; i++)
+		if ((lv->coll_src[i] & 0x0F) == C_COIN && lv->map_src[i] != LV_EMPTY)
+			s->coin_cell = lv->map_src[i];
+	p_free();
 	// red coins wait for their ring (same event id) to be passed through
 	int ring_events[8], nrings = 0;
 	for (int i = 0; i < lv->nspr && nrings < 8; i++)
@@ -195,31 +362,38 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			ring_events[nrings++] = lv->spr[i].settings[1];
 	for (int i = 0; i < lv->nspr; i++) {
 		const LvSprite *sp = &lv->spr[i];
-		int type = sp->type;
+		int type = tower_boss(sp->type);
 		int tx = sp->x / LV_TILE, ty = sp->y / LV_TILE;
 
-		if (type == O_WATER) {
-			s->water_y = sp->y;
+		if (type == O_WATER || type == O_LAVA || type == O_POISON) {
+			add_liquid(s, sp);
 			continue;
 		}
-		if (type == O_LAVA || type == O_POISON) {
-			s->lava_y = sp->y;
-			s->poison = type == O_POISON;
-			continue;
-		}
-		if (type == O_QBLOCK_TOAD || type == O_ROULETTE || type == O_ROT_QBLOCK) {
+		if (type == O_QBLOCK_TOAD || type == O_ROULETTE) {
 			if (tx < 0 || ty < 0 || tx >= lv->w || ty >= lv->h)
 				continue;
 			int k = ty * lv->w + tx;
-			lv->coll[k] = C_QBLOCK | ((type == O_ROT_QBLOCK ? 0 : BLOCK_POWERUP) << 8);
+			lv->coll[k] = C_QBLOCK | (BLOCK_POWERUP << 8);
 			if (lv->qblock_cell >= 0)
 				lv->map[k] = (u16)lv->qblock_cell;
 			continue;
 		}
-		if (type == O_ROT_BRICK)
-			type = O_BRICK;
-		if (type == O_ROT_COIN)
-			type = O_COIN;
+		if (type == O_BLUE_COIN) {
+			if (s->nblue < MAX_BLUE) {
+				s->blue[s->nblue].x = sp->x;
+				s->blue[s->nblue].y = sp->y;
+				s->blue[s->nblue++].taken = false;
+			}
+			continue;
+		}
+		if (type == O_PSWITCH_BLOCK) {     // looks like a brick
+			if (tx < 0 || ty < 0 || tx >= lv->w || ty >= lv->h)
+				continue;
+			lv->coll[ty * lv->w + tx] = C_QBLOCK | (BLOCK_PSWITCH << 8);
+			if (lv->brick_cell >= 0)
+				lv->map[ty * lv->w + tx] = (u16)lv->brick_cell;
+			continue;
+		}
 		if (type == O_LINE_QBLOCK)
 			type = O_QBLOCK;
 		if (type == O_LINE_BRICK)
@@ -269,6 +443,20 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 				o->vy = rev ? sp_ : -sp_;
 			break;
 		}
+		case O_EXIT:
+			// a region that leads into one of the course's entrances
+			o->w = (nyb(sp->settings, 10) + 1) * (float)LV_TILE;
+			o->r = (nyb(sp->settings, 11) + 1) * (float)LV_TILE;   // height
+			o->ent = nyb(sp->settings, 12);
+			break;
+		case O_SIGN:
+			o->state = nyb(sp->settings, 12);   // which way it points
+			break;
+		case O_PSWITCH:
+			// on a ceiling when only the tile above holds it
+			o->pipes = !solid_at(lv, tx, ty + 1) && solid_at(lv, tx, ty - 1);
+			o->hp = sp->settings[1];             // the event it sets
+			break;
 		case O_STAR_COIN:
 			o->state = nyb(sp->settings, 10);   // coin number
 			break;
@@ -285,7 +473,7 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			break;
 		case O_CHEEP:
 		case O_CHEEP_BIG:
-			o->vx = -0.8f;
+			o->vx = -0.75f;
 			o->timer = 200;
 			break;
 		case O_LARRY: case O_WENDY: case O_IGGY: case O_LEMMY:
@@ -302,12 +490,19 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			o->state = thick;
 			o->pipes = (u8)len;
 			o->w = (len + 2) * (thick ? 2 : 1) * (float)LV_TILE;
+			if (type == O_MUSHROOM) {
+				// its middle is here (0x80942220): a thick one's on the tile's top
+				// right corner, a thin one's on the tile or the line to its right
+				o->x += (thick || len % 2 == 0 ? 24.0f : 12.0f) - o->w / 2;
+				if (thick)
+					o->y -= 24.0f;
+			}
 			if (type == O_MUSHROOM_V) {
 				o->range = (float)((sp->settings[4] >> 4) * 16 + (sp->settings[4] & 15)) * LV_TILE;
 				o->vy = nyb(sp->settings, 6) ? 0.8f : -0.8f;
 			}
 			// stem down to the ground below the middle
-			CollMap cm = { lv->coll, lv->heights, lv->w, lv->h };
+			CollMap cm = { lv->coll, lv->heights, lv->w, lv->h, NULL, 0 };
 			float g = coll_ground(&cm, o->x + o->w / 2, o->y + 24, (float)(lv->h * LV_TILE));
 			o->hp = g >= 0 ? (int)((g - o->y) / LV_TILE) : 6;
 			break;
@@ -342,17 +537,20 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			break;
 		}
 		case O_PODOBOO:
-			o->timer = 60 + nyb(sp->settings, 12) * 20;
+			o->hp = nyb(sp->settings, 12) * 60;      // frames in the lava
+			if (o->hp < 2)
+				o->hp = 2;
+			o->state = 1;
 			break;
 		case O_LAUNCHER:
 			o->hp = 2 + nyb(sp->settings, 11);       // height in tiles
 			o->pipes = nyb(sp->settings, 10);        // 0 both ways, 1 left, 2 right
 			o->timer = 90 + (i * 41) % 120;
 			break;
-		case O_HAMMERBRO:
+		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO:
 			o->timer = 40 + (i * 23) % 60;      // throw timer
 			o->anim = (i * 17) % 120;           // jump timer
-			o->vx = 0.5f;
+			o->vx = 0.9f;                       // 0.6 of the game's units
 			break;
 		case O_RED_COIN:
 			for (int k = 0; k < nrings; k++)
@@ -362,6 +560,7 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			break;
 		case O_RED_RING:
 			o->timer = sp->settings[1];      // event id
+			o->w = (nyb(sp->settings, 12) & 1) ? 12.0f : 0.0f;   // half a tile to the right
 			break;
 		case O_DOOR:
 		case O_DOOR_GHOST:
@@ -428,8 +627,20 @@ static bool is_hill(int t)
 	return t == O_HILL || t == O_HILL_PIPE || t == O_HILL_PIPES8;
 }
 
-void objects_move(Objects *s, Player *p)
+static void add_mover(Objects *s, const Player *p, const Mover *m)
 {
+	float x = m->round ? m->cx : (m->x0 + m->x1) * 0.5f, half = m->round ? m->r : (m->x1 - m->x0) * 0.5f;
+	if (s->nmv < MAX_MOVERS && fabsf(x - p->x) < half + 700.0f)
+		s->mv[s->nmv++] = *m;
+}
+
+void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
+{
+	s->nmv = gimmick_move(&s->gim, p, cam_x, cam_y, s->mv, 0, MAX_MOVERS - 32);
+	find_liquid(s, p->x, p->y);
+	float ball = gimmick_water(&s->gim, p->x, p->y - p->height * 0.6f);
+	if (ball >= 0)
+		s->water_y = ball;
 	if (s->water_y >= 0) {
 		float body = p->y - p->height * 0.6f;
 		p->in_water = body > s->water_y + 4.0f;
@@ -441,8 +652,7 @@ void objects_move(Objects *s, Player *p)
 		Obj *o = &s->o[i];
 		if (is_hill(o->type)) {
 			o->ang += o->omega;
-			if (s->riding == i && !p->dead)   // the surface carries the rider
-				p->x += o->omega * (o->cy - p->y);
+			add_mover(s, p, &(Mover){ .round = true, .cx = o->cx, .cy = o->cy, .r = o->r, .omega = o->omega });
 			continue;
 		}
 		if (o->type == O_TOWER_BLOCK) {
@@ -463,17 +673,15 @@ void objects_move(Objects *s, Player *p)
 					o->x = o->ox; o->y = o->oy; o->state = 0; o->timer = o->hp;
 				}
 			}
-			if (s->riding == i && !p->dead) {
-				p->x += o->x - px;
-				p->y += o->y - py;
-			}
+			add_mover(s, p, &(Mover){ .solid = true, .x0 = o->x, .x1 = o->x + o->w, .top = o->y, .bottom = o->y + o->r,
+			                         .dx = o->x - px, .dy = o->y - py });
 			continue;
 		}
-		if (o->type != O_PLATFORM_H && o->type != O_PLATFORM_V && o->type != O_MUSHROOM_V)
+		if (o->type != O_PLATFORM_H && o->type != O_PLATFORM_V && o->type != O_MUSHROOM_V && o->type != O_MUSHROOM)
 			continue;
 		float px = o->x, py = o->y;
 		if (o->range <= 0) {
-			continue;
+			;                        // stays where it is
 		} else if (o->type == O_PLATFORM_H) {
 			o->x += o->vx;
 			if (o->x > o->ox + o->range || o->x < o->ox) {
@@ -493,10 +701,16 @@ void objects_move(Objects *s, Player *p)
 				o->y = fminf(fmaxf(o->y, o->oy - o->range), o->oy);
 			}
 		}
-		if (s->riding == i && !p->dead) {   // carry the rider
-			p->x += o->x - px;
-			p->y += o->y - py;
-		}
+		add_mover(s, p, &(Mover){ .x0 = o->x, .x1 = o->x + o->w, .top = o->y, .bottom = o->y + 12.0f,
+		                         .dx = o->x - px, .dy = o->y - py });
+	}
+	// carry and push the player; everything else asks for itself when it moves
+	CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
+	s->crushed = false;
+	if (!p->dead) {
+		if (p->on_ground && p->vy >= 0)
+			coll_carry(&cm, &p->x, &p->y, PLAYER_HALF_W, p->height);
+		s->crushed = coll_push(&cm, &p->x, &p->y, PLAYER_HALF_W, p->height);
 	}
 }
 
@@ -518,12 +732,14 @@ static void spawn_proj(Objects *s, int type, float x, float y, float vx, float v
 	for (int i = 0; i < s->count; i++) {
 		Obj *o = &s->o[i];
 		if (!o->alive && (o->type == O_PROJ_FIRE || o->type == O_PROJ_HAMMER ||
-		                  o->type == O_PROJ_RING || o->type == O_BULLET)) {
+		                  o->type == O_PROJ_RING || o->type == O_BULLET || o->type == O_PROJ_BALL || o->type == O_PROJ_BOOM)) {
 			*o = (Obj){ .type = type, .alive = true, .x = x, .y = y, .vx = vx, .vy = vy,
 			            .timer = 240, .ent = -1 };
+			s->shot = o;
 			return;
 		}
 	}
+	s->shot = s->count < MAX_OBJECTS ? &s->o[s->count] : NULL;
 	if (s->count < MAX_OBJECTS)
 		s->o[s->count++] = (Obj){ .type = type, .alive = true, .x = x, .y = y,
 		                          .vx = vx, .vy = vy, .timer = 240, .ent = -1 };
@@ -539,7 +755,7 @@ bool objects_hit(Objects *s, float x, float y, float r)
 		switch (o->type) {
 		case O_CHEEP: case O_CHEEP_BIG: case O_CHEEP_SPINY:
 			cx = o->x + 12; cy = o->y + 12; half = 12; break;
-		case O_HAMMERBRO:
+		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO:
 			cx = o->x + 12; cy = o->y + 6; half = 16; break;
 		case O_PIRANHA_PIPE: case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT:
 		case O_PIRANHA_LEFT: case O_VENUS_UP:
@@ -566,12 +782,30 @@ bool objects_hit(Objects *s, float x, float y, float r)
 	return false;
 }
 
+// The middle of a door: two tiles wide, or three in forts and castles.
+static float door_x(const Obj *o)
+{
+	return o->x + (o->type == O_DOOR_TOWER || o->type == O_DOOR_CASTLE ? 36.0f : 24.0f);
+}
+
 void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
                     ObjEvents *ev)
 {
 	memset(ev, 0, sizeof *ev);
 	ev->enter_ent = -1;
-	int rode = -1;
+	GimEvents ge;
+	gimmick_update(&s->gim, p, &(CollMap){ s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv }, &ge);
+	ev->coins = ge.coins;
+	ev->score = ge.score;
+	ev->item = ge.item;
+	ev->item_x = ge.item_x;
+	ev->item_y = ge.item_y;
+	ev->broke = ge.broke;
+	ev->bump = ge.bump;
+	ev->press = ge.press;
+	ev->spring = ge.spring;
+	ev->hurt = ge.hurt;
+	ev->kill = ge.kill;
 	for (int i = 0; i < s->count; i++) {
 		Obj *o = &s->o[i];
 		if (!o->alive)
@@ -580,6 +814,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		if (o->x < cam_x - 200 || o->x > cam_x + 600) {
 			if (o->type != O_PLATFORM_H && o->type != O_PLATFORM_V && !is_hill(o->type) &&
 			    o->type != O_MUSHROOM && o->type != O_MUSHROOM_V && o->type != O_TOWER_BLOCK &&
+			    o->type != O_EXIT &&
 			    !is_boss(o->type))
 				continue;
 		}
@@ -592,12 +827,13 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				o->alive = false;
 				ev->coins += 1;
 				ev->score += o->type == O_RED_COIN ? 200 : 50;
+				ev->red |= o->type == O_RED_COIN;
 				if (o->type == O_RED_COIN && ++s->red_got == 8)
 					ev->reward = true;
 			}
 			break;
 		case O_RED_RING:
-			if (!p->dead && player_overlaps(p, o->x - 12, o->y - 12, o->x + 36, o->y + 48)) {
+			if (!p->dead && player_overlaps(p, o->x + o->w - 12, o->y - 9, o->x + o->w + 36, o->y + 57)) {
 				o->alive = false;
 				for (int k = 0; k < s->count; k++)
 					if (s->o[k].type == O_RED_COIN && s->o[k].timer == o->timer)
@@ -610,7 +846,9 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		case O_DOOR_TOWER:
 		case O_DOOR_CASTLE:
 			if (o->ent >= 0 && !p->dead && (held & KEY_UP) && p->on_ground &&
-			    fabsf(p->x - (o->x + 12)) < 14 && fabsf(p->y - (o->y + 48)) < 12)
+			    fabsf(p->x - door_x(o)) < 14 && fabsf(p->y - (o->y + 72)) < 12)
+				ev->door = true;
+			if (ev->door)
 				ev->enter_ent = o->ent;
 			break;
 		case O_STAR_COIN:
@@ -620,9 +858,51 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				ev->score += 4000;
 			}
 			break;
+		case O_EXIT: {
+			bool in = !p->dead && p->x > o->x && p->x < o->x + o->w &&
+			          p->y > o->y && p->y - p->height < o->y + o->r;
+			const LvEntrance *e = level_entrance(s->lv, o->ent);
+			// state 1: the player has been seen outside, so arriving in it is safe
+			if (!in)
+				o->state = 1;
+			else if (o->state == 1 && e && (e->dest_area || e->dest_id)) {
+				o->state = 0;
+				ev->enter_ent = o->ent;
+			}
+			break;
+		}
+		case O_PSWITCH: {
+			if (o->state) {               // pressed: flat for a moment, then gone
+				if (--o->timer <= 0)
+					o->alive = false;
+				break;
+			}
+			bool over = p->x + PLAYER_HALF_W > o->x + 2 && p->x - PLAYER_HALF_W < o->x + 22;
+			bool hit;
+			if (o->pipes) {               // hanging: pushed up with the head
+				float head = p->y - p->height;
+				hit = p->vy < 0 && head <= o->y + 22 && head > o->y;
+			} else {
+				hit = p->vy >= 0 && prev_y <= o->y + 10 && p->y >= o->y + 4;
+			}
+			if (!p->dead && over && hit) {
+				o->state = 1;
+				o->timer = 30;
+				p->vy = o->pipes ? 1.0f : -4.0f;
+				if (!o->pipes)
+					p->on_ground = false;
+				p_begin(s);
+				gimmick_set_event(&s->gim, o->hp, true);
+				ev->pswitch = true;
+			}
+			break;
+		}
 		case O_MIDWAY:
+			if (o->timer > 0 && o->timer < 10000)
+				o->timer++;
 			if (o->state == 0 && !p->dead && p->x >= o->x + 12) {
 				o->state = 1;
+				o->timer = 1;
 				ev->midway = true;
 				ev->midway_x = o->x + 12;
 				ev->midway_y = o->y + 24;
@@ -630,24 +910,6 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 					player_set_big(p, true);   // the midway flag powers you up
 			}
 			break;
-		case O_TOWER_BLOCK: {
-			if (p->dead)
-				break;
-			float l = o->x, t = o->y, r = o->x + o->w, b = o->y + o->r;
-			if (!(p->x + PLAYER_HALF_W > l && p->x - PLAYER_HALF_W < r &&
-			      p->y > t && p->y - p->height < b))
-				break;
-			if (p->vy >= 0 && prev_y <= t + 6) {                // on top
-				p->y = t; p->vy = 0; p->on_ground = true; rode = i;
-			} else if (p->vy < 0 && prev_y - p->height >= b - 8) {   // head
-				p->y = b + p->height; p->vy = 0;
-			} else if (p->x < (l + r) / 2) {                     // sides
-				p->x = l - PLAYER_HALF_W; p->vx = 0;
-			} else {
-				p->x = r + PLAYER_HALF_W; p->vx = 0;
-			}
-			break;
-		}
 		case O_PIPE_GEN:
 			if (--o->timer <= 0) {
 				o->timer = 220;
@@ -656,20 +918,6 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				ev->spawn_y = o->y + (o->pipes == 1 ? 48 : 0);
 			}
 			break;
-		case O_MUSHROOM:
-		case O_MUSHROOM_V:
-		case O_PLATFORM_H:
-		case O_PLATFORM_V: {
-			float top = o->y;
-			bool over = p->x + PLAYER_HALF_W > o->x && p->x - PLAYER_HALF_W < o->x + o->w;
-			if (!p->dead && over && p->vy >= 0 && prev_y <= top + 4 && p->y >= top) {
-				p->y = top;
-				p->vy = 0;
-				p->on_ground = true;
-				rode = i;
-			}
-			break;
-		}
 		case O_PIRANHA_DOWN:
 		case O_PIRANHA_RIGHT:
 		case O_PIRANHA_LEFT:
@@ -677,7 +925,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		case O_PIRANHA_PIPE: {
 			// hidden -> rising -> up -> sinking; stays down while the
 			// player stands right next to the pipe
-			const int RISE = 30, UP = 70, DOWN = 90;
+			const int RISE = 32, UP = 72, DOWN = 96;
 			if (o->state == 0) {
 				bool near = fabsf(p->x - (o->x + 24)) < 36;
 				if (--o->timer <= 0 && !near) { o->state = 1; o->timer = RISE; }
@@ -714,11 +962,11 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				float dx = p->x - (o->x + 12), dy = (p->y - 12) - (o->y + 12);
 				float d = sqrtf(dx * dx + dy * dy);
 				if (d > 1.0f && d < 300.0f) {
-					o->vx += dx / d * 0.03f;
-					o->vy += dy / d * 0.03f;
+					o->vx += dx / d * 0.046875f;
+					o->vy += dy / d * 0.046875f;
 				}
 				float sp = sqrtf(o->vx * o->vx + o->vy * o->vy);
-				if (sp > 1.1f) { o->vx *= 1.1f / sp; o->vy *= 1.1f / sp; }
+				if (sp > 1.125f) { o->vx *= 1.125f / sp; o->vy *= 1.125f / sp; }
 				o->x += o->vx;
 				o->y += o->vy;
 			} else {
@@ -731,7 +979,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			                                 o->x + 12 + half, o->y + 12 + half)) {
 				if (!p->in_water && p->vy > 0.5f && o->type == O_CHEEP) {
 					o->alive = false;         // out of the water: stompable
-					p->vy = -4.2f;
+					player_bounce(p);
 					ev->score += 100;
 				} else {
 					ev->hurt = true;
@@ -741,38 +989,52 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		}
 		case O_THWOMP:
 		case O_THWOMP_BIG: {
-			float cx = o->x + 24, w = o->type == O_THWOMP_BIG ? 48.0f : 28.0f;
-			float h = o->type == O_THWOMP_BIG ? 96.0f : 62.0f;
+			// (0x80b92f10 and on: falls at 0.25 up to 8, lies for 64 frames, climbs
+			// at 0.875, and is ready again 12 frames later)
+			bool big = o->type == O_THWOMP_BIG;
+			float cx = o->x + (big ? 48.0f : 24.0f), w = big ? 55.0f : 28.0f, h = big ? 127.5f : 63.0f;
 			if (o->state == 0) {
-				if (fabsf(p->x - cx) < w + 30 && p->y > o->y && !p->dead)
+				if (o->timer > 0)
+					o->timer--;
+				else if (fabsf(p->x - cx) < (big ? 120.0f : 72.0f) && p->y > o->y && !p->dead)
 					o->state = 1, o->vy = 0;
 			} else if (o->state == 1) {          // slam down
-				o->vy = fminf(o->vy + 0.6f, 8.0f);
-				CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h };
+				o->vy = fminf(o->vy + 0.375f, 12.0f);
+				CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
 				float g = coll_ground(&cm, cx, o->y + h, o->y + h + o->vy + 1.0f);
-				if (g >= 0) { o->y = g - h; o->state = 2; o->timer = 60; }
+				if (g >= 0) { o->y = g - h; o->state = 2; o->timer = 64; }
 				else o->y += o->vy;
 				if (o->y > s->lv->h * LV_TILE) { o->state = 2; o->timer = 60; }
 			} else if (o->state == 2) {
 				if (--o->timer <= 0) o->state = 3;
 			} else {                             // back up
-				o->y -= 1.0f;
-				if (o->y <= o->oy) { o->y = o->oy; o->state = 0; }
+				o->y -= 1.3125f;
+				if (o->y <= o->oy) { o->y = o->oy; o->state = 0; o->timer = 12; }
 			}
 			if (!p->dead && player_overlaps(p, cx - w, o->y, cx + w, o->y + h))
 				ev->hurt = true;
 			break;
 		}
-		case O_HAMMERBRO: {
-			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h };
+		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: {
+			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
 			float fx = o->x + 12, fy = o->y + 24;   // feet
 			// pace back and forth around where it started
 			fx += o->vx;
 			if (fx > o->ox + 12 + 24 || fx < o->ox + 12 - 24)
 				o->vx = -o->vx;
 			// hop now and then
-			if (++o->anim >= 150 && o->vy == 0) { o->vy = -7.0f; o->anim = 0; }
-			o->vy += 0.35f;
+			// (times and heights 0x80c6da88, 0x80c6ce88, 0x80c6bb08; one Fire Bro hop in seven is higher)
+			static const s16 HOP[3][4] = { { 90, 110, 90, 100 }, { 76, 108, 140, 124 }, { 270, 330, 360, 300 } };
+			if (o->tex)
+				o->tex--;
+			s->look_x = p->x - 12;
+			int bro = o->type == O_FIREBRO ? 1 : o->type == O_BOOMBRO ? 2 : 0;
+			if (++o->anim >= HOP[bro][o->hp & 3] && o->vy == 0) {
+				o->vy = bro == 1 ? (o->hp % 7 == 6 ? -5.25f : -3.75f) : o->hp & 1 ? -9.0f : -4.5f;
+				o->hp++;
+				o->anim = 0;
+			}
+			o->vy += 0.28125f;
 			if (o->vy > 6.0f) o->vy = 6.0f;
 			float g = coll_ground(&cm, fx, fy, fy + o->vy + 1.0f);
 			if (o->vy >= 0 && g >= 0) { fy = g; o->vy = 0; }
@@ -781,7 +1043,22 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			o->y = fy - 24;
 			if (fy > s->lv->h * LV_TILE + 48) { o->alive = false; break; }
 			// throw hammers at the player
-			if (--o->timer <= 0) {
+			if (--o->timer <= 0 && bro) {
+				float d = p->x < fx ? -1.0f : 1.0f;
+				if (bro == 1) {
+					o->timer = 10 + (int)((unsigned)(o->hp * 53 + o->anim * 7) % 110);
+					spawn_proj(s, O_PROJ_BALL, fx + d * 12, fy - 36, d * 1.8125f * 1.5f, 1.5f * 1.5f);
+				} else {                 // two, one soon after the other
+					o->state ^= 1;
+					o->timer = o->state ? 60 : 300;
+					spawn_proj(s, O_PROJ_BOOM, fx + d * 12, fy - 36, d * 2.0f * 1.5f, -1.2f * 1.5f);
+					if (s->shot) {
+						s->shot->ox = fx;        // it comes back to here
+						s->shot->w = d;
+					}
+				}
+				o->tex = 20;                 // the arm is still out
+			} else if (o->timer <= 0) {
 				o->timer = 70;
 				float d = p->x < fx ? -1.0f : 1.0f;
 				spawn_proj(s, O_PROJ_HAMMER, fx + d * 8, fy - 40, d * 1.8f, -6.0f);
@@ -789,7 +1066,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			if (!p->dead && player_overlaps(p, fx - 10, fy - 36, fx + 10, fy)) {
 				if (p->vy > 0.5f && p->y < fy - 20) {
 					o->alive = false;
-					p->vy = p->jump_held ? -6.8f : -4.2f;
+					player_bounce(p);
 					ev->score += 1000;
 				} else {
 					ev->hurt = true;
@@ -799,7 +1076,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		}
 		case O_LARRY: case O_WENDY: case O_IGGY: case O_LEMMY:
 		case O_MORTON: case O_ROY: case O_LUDWIG: {
-			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h };
+			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
 			float fx = o->x + 12, fy = o->y + 24;   // feet
 			if (o->state == 2) {                    // beaten: spin away
 				o->y -= 2.0f;
@@ -882,17 +1159,32 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			}
 			break;
 		}
-		case O_PODOBOO:
+		case O_PODOBOO: {
+			// (0x80b6da20 and on) it starts at the top of its arc and falls into the
+			// lava; when its wait is over it is thrown just hard enough to get back
+			const float G = 0.125f * 1.5f;
+			float bottom = s->lv->h * LV_TILE;
+			for (int k = 0; k < s->nliquid; k++)
+				if (o->x + 12 >= s->liquid[k].x0 && o->x + 12 < s->liquid[k].x1 && s->liquid[k].top > o->oy)
+					bottom = fminf(bottom, s->liquid[k].top);
 			if (o->state == 0) {
-				if (--o->timer <= 0) { o->state = 1; o->vy = -9.5f; }
+				if (--o->timer <= 0) {
+					o->state = 1;
+					o->vy = -fminf(sqrtf(2.0f * G * fmaxf(o->y - o->oy, 24.0f)), 12.0f);
+				}
 			} else {
-				o->vy += 0.3f;
+				o->vy += G;
 				o->y += o->vy;
-				if (o->y >= o->oy && o->vy > 0) { o->y = o->oy; o->state = 0; o->timer = 110; }
+				if (o->vy > 0 && o->y >= bottom) {
+					o->y = bottom;
+					o->state = 0;
+					o->timer = o->hp;
+				}
 			}
 			if (o->state && !p->dead && player_overlaps(p, o->x + 2, o->y, o->x + 22, o->y + 24))
 				ev->hurt = true;
 			break;
+		}
 		case O_BOO: {
 			// creeps up while the player looks away; hides its face otherwise
 			float cx = o->x + 12, cy = o->y + 12;
@@ -901,7 +1193,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			if (behind) {
 				float dx = p->x - cx, dy = (p->y - p->height / 2) - cy;
 				float d = sqrtf(dx * dx + dy * dy);
-				if (d > 1 && d < 400) { o->x += dx / d * 0.7f; o->y += dy / d * 0.7f; }
+				if (d > 1 && d < 400) { o->x += dx / d * 1.05f; o->y += dy / d * 1.05f; }
 				o->vx = dx;
 			}
 			if (!p->dead && player_overlaps(p, cx - 14, cy - 14, cx + 14, cy + 14))
@@ -910,11 +1202,11 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		}
 		case O_LAUNCHER:
 			if (--o->timer <= 0) {
-				o->timer = 200;
+				o->timer = 192;
 				float mx = o->x + 12;
 				int dir = o->pipes == 1 ? -1 : o->pipes == 2 ? 1 : (p->x < mx ? -1 : 1);
 				if (fabsf(p->x - mx) > 48 && fabsf(p->x - mx) < 400)
-					spawn_proj(s, O_BULLET, mx + dir * 16, o->y + 12, dir * 2.0f, 0);
+					spawn_proj(s, O_BULLET, mx + dir * 16, o->y + 12, dir * 1.5f, 0);
 			}
 			break;
 		case O_BULLET:
@@ -923,12 +1215,50 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			if (!p->dead && player_overlaps(p, o->x - 12, o->y - 9, o->x + 12, o->y + 9)) {
 				if (p->vy > 0.5f && p->y < o->y) {   // stomp it
 					o->alive = false;
-					p->vy = p->jump_held ? -6.8f : -4.2f;
+					player_bounce(p);
 					ev->score += 200;
 				} else {
 					ev->hurt = true;
 				}
 			}
+			break;
+		case O_PROJ_BALL: {          // 0x808abb70, bounces 0x808abcd0
+			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
+			o->vy = fminf(o->vy + 0.4375f * 1.5f, 4.0f * 1.5f);
+			float g = o->vy > 0 ? coll_ground(&cm, o->x, o->y, o->y + 6 + o->vy) : -1;
+			o->x += o->vx;
+			o->y += o->vy;
+			if (g >= 0) {
+				o->y = g - 6;
+				o->vy = -3.0f * 1.5f;
+				o->vx = (o->vx < 0 ? -2.625f : 2.625f) * 1.5f;
+			}
+			if (--o->timer <= 0 || o->y > s->lv->h * LV_TILE || coll_box_wall(&cm, o->x, o->y + 4, 5, 8))
+				o->alive = false;
+			else if (!p->dead && player_overlaps(p, o->x - 6, o->y - 6, o->x + 6, o->y + 6))
+				ev->hurt = true;
+			break;
+		}
+		case O_PROJ_BOOM:            // out for 80 frames, then back (0x80889b30, 0x80889e70)
+			o->anim++;
+			if (o->state == 0) {
+				if (o->anim > 30)
+					o->vy = fminf(o->vy + 0.0625f * 1.5f, 1.125f * 1.5f);
+				if (o->anim > 80)
+					o->vx -= o->w * 0.0625f * 1.5f;
+				if (o->vx * o->w < 0) {
+					o->state = 1;
+					o->vy = 0;
+				}
+			} else if (fabsf(o->vx) < 3.0f) {
+				o->vx -= o->w * 0.0625f * 1.5f;
+			}
+			o->x += o->vx;
+			o->y += o->vy;
+			if (o->anim > 420 || (o->state && fabsf(o->x - o->ox) < 15))
+				o->alive = false;
+			else if (!p->dead && player_overlaps(p, o->x - 8, o->y - 8, o->x + 8, o->y + 8))
+				ev->hurt = true;
 			break;
 		case O_PROJ_RING:
 		case O_PROJ_FIRE:
@@ -952,13 +1282,17 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			float top = o->y + (o->type == O_SPRING ? 6.0f : 0.0f);
 			bool over = p->x + PLAYER_HALF_W > o->x && p->x - PLAYER_HALF_W < o->x + 24;
 			if (!p->dead && over && p->vy >= 0 && prev_y <= top + 4 && p->y >= top) {
-				p->y = top;
-				p->vy = (held & (KEY_A | KEY_X)) ? -12.5f : -8.0f;
-				p->jump_held = (held & (KEY_A | KEY_X)) != 0;
-				p->on_ground = false;
-				o->timer = 10;   // squash for a moment
+				o->timer = 15;   // it gives for 5 frames, then throws him
 			}
-			if (o->timer > 0)
+			if (o->timer > 10) {
+				p->y = top;
+				p->vy = 0;
+				if (--o->timer == 10) {
+					p->vy = -1.5f * (held & (KEY_A | KEY_X) ? 4.628f : 4.428f);
+					p->on_ground = false;
+					ev->spring = true;
+				}
+			} else if (o->timer > 0)
 				o->timer--;
 			break;
 		}
@@ -985,17 +1319,8 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			if (fabsf(dx) > o->r * 0.9f)   // too steep to stand on
 				break;
 			float top = o->cy - sqrtf(o->r * o->r - dx * dx);
-			bool was = s->riding == i;
-			bool landing = p->vy >= 0 && prev_y <= top + 6.0f && p->y >= top - 1.0f;
-			bool follow = was && p->vy >= 0 && fabsf(p->y - top) < 10.0f;
-			if ((landing || follow) && (rode < 0 || top < p->y)) {
-				p->y = top;
-				p->vy = 0;
-				p->on_ground = true;
-				rode = i;
-			}
 			// pipes: one near the top and the player on it pressing down
-			if (rode == i && o->pipes && o->ent >= 0 && (held & KEY_DOWN)) {
+			if (p->on_ground && fabsf(p->y - top) < 2.0f && o->pipes && o->ent >= 0 && (held & KEY_DOWN)) {
 				float step = 2.0f * 3.14159265f / o->pipes;
 				for (int k = 0; k < o->pipes; k++) {
 					float a = 90.0f * DEG - o->ang + k * step;   // y up
@@ -1011,24 +1336,114 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		}
 		}
 	}
-	s->riding = rode;
+	if (s->p_timer > 0) {
+		for (int i = 0; i < s->nblue; i++) {
+			float x = s->blue[i].x, y = s->blue[i].y;
+			if (!s->blue[i].taken && !p->dead && player_overlaps(p, x + 4, y + 2, x + 20, y + 22)) {
+				s->blue[i].taken = true;
+				ev->coins++;
+				ev->score += 50;
+			}
+		}
+		if (--s->p_timer == 0)
+			p_end(s, p);
+	}
 	if (p->star > 0)
 		ev->hurt = false;
+	if (s->crushed && !p->dead)
+		ev->kill = true;
 	if (s->lava_y >= 0 && !p->dead && p->y > s->lava_y + 8.0f)
 		ev->kill = true;
+}
+
+// The first model of a boss (see A3_BOSS), -1 for anything else.
+static int boss_model(int t)
+{
+	static const int order[A3_BOSSES] = { O_LARRY, O_WENDY, O_IGGY, O_LEMMY, O_MORTON, O_ROY, O_LUDWIG };
+	for (int i = 0; i < A3_BOSSES; i++)
+		if (order[i] == t)
+			return A3_BOSS + i * A3_BOSS_POSES;
+	return -1;
+}
+
+void objects_preload(const Objects *s)
+{
+	gimmick_preload(&s->gim);
+	act3d_prop_preload(A3_COIN);
+	if (s->nblue) {
+		act3d_prop_preload(A3_BLUE_COIN);
+		act3d_prop_preload(A3_PSWITCH);
+	}
+	for (int i = 0; i < s->count; i++) {
+		int t = s->o[i].type, b = boss_model(t);
+		switch (t) {
+		case O_COIN: act3d_prop_preload(A3_COIN); break;
+		case O_PSWITCH: act3d_prop_preload(A3_PSWITCH); break;
+		case O_SIGN: act3d_prop_preload(A3_SIGN); break;
+		case O_RED_COIN: act3d_prop_preload(A3_RED_COIN); break;
+		case O_RED_RING: act3d_prop_preload(A3_RED_RING); break;
+		case O_STAR_COIN: act3d_prop_preload(A3_STAR_COIN); break;
+		case O_MIDWAY: act3d_prop_preload(A3_MIDWAY); act3d_prop_preload(A3_MIDWAY_ON); break;
+		case O_PIRANHA_PIPE: case O_PIRANHA_GROUND: case O_PIRANHA_DOWN:
+		case O_PIRANHA_LEFT: case O_PIRANHA_RIGHT: case O_VENUS_UP:
+			act3d_prop_preload(A3_PIRANHA);
+			break;
+		case O_CHEEP: case O_CHEEP_BIG: act3d_prop_preload(A3_CHEEP); break;
+		case O_CHEEP_SPINY: act3d_prop_preload(A3_CHEEP_SPINY); break;
+		case O_THWOMP: act3d_prop_preload(A3_THWOMP); break;
+		case O_THWOMP_BIG: act3d_prop_preload(A3_THWOMP_BIG); break;
+		case O_FIREBRO: case O_BOOMBRO: {
+			static const float none[1][2];
+			act3d_copies("bros", s->o[i].type == O_FIREBRO ? "bros#1" : "bros#2", "walk", none, 0, 0, 0);
+			if (s->o[i].type == O_BOOMBRO)
+				act3d_copies("bros", "bros_boomerang", NULL, none, 0, 0, 0);
+			break;
+		}
+		case O_HAMMERBRO: act3d_prop_preload(A3_HAMMERBRO); act3d_prop_preload(A3_HAMMER); break;
+		case O_LAUNCHER: act3d_prop_preload(A3_BULLET); break;
+		case O_BOO: act3d_prop_preload(A3_BOO); break;
+		case O_PODOBOO: act3d_prop_preload(A3_PODOBOO); break;
+		default: break;
+		}
+		if (b >= 0) {
+			act3d_prop_preload(b + A3_WAIT);
+			act3d_prop_preload(b + A3_SPIN);
+		}
+	}
+}
+
+static void draw_coin(float x, float y, u32 frame)
+{
+	if (!act3d_prop(A3_COIN, x, y, false, (int)frame))
+		spr_draw(SPR_COIN + (frame / 8) % SPR_COIN_N, x, y, false);
+}
+
+// Coins laid inside a pipe are behind its wall.
+static bool in_pipe(const Level *lv, const Obj *o)
+{
+	int tx = (int)(o->x + 12) / LV_TILE, ty = (int)(o->y + 12) / LV_TILE;
+	return solid_at(lv, tx, ty) && (lv->coll[ty * lv->w + tx] & 0x0F) == C_SOLID;
 }
 
 void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 {
 	for (int i = 0; i < s->count; i++) {
 		const Obj *o = &s->o[i];
+		if (o->alive && o->type == O_COIN && in_pipe(s->lv, o)) {
+			float x = o->x - cam_x, y = o->y - cam_y;
+			if (x > -24 && x < 400 && y > -24 && y < 240)
+				draw_coin(x + 12, y + 24, frame);
+			continue;
+		}
 		if (o->alive && o->w > 0.0f && (o->type == O_PIRANHA_DOWN || o->type == O_PIRANHA_RIGHT ||
 		                                o->type == O_PIRANHA_LEFT || o->type == O_VENUS_UP)) {
 			float cx, cy;
 			piranha_centre(o, o->w, &cx, &cy);
 			float ang = o->type == O_PIRANHA_DOWN ? 3.14159f : o->type == O_PIRANHA_RIGHT ? 1.5708f :
 			            o->type == O_PIRANHA_LEFT ? -1.5708f : 0.0f;
-			spr_draw_rot(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, cx - cam_x, cy - cam_y, ang);
+			// (the sprite's feet are 30 px below its middle)
+			if (!act3d_prop_rot(A3_PIRANHA, cx - cam_x, cy - cam_y, 30.0f, ang, (int)frame))
+				spr_draw_rot(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, cx - cam_x, cy - cam_y, ang);
 			continue;
 		}
 		if (is_hill(o->type)) {
@@ -1037,7 +1452,7 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 				continue;
 			if (!hill_texture(o->tex))
 				continue;
-			float sc = 2.0f * o->r / HILL_TEX_PX;
+			float sc = 2.0f * o->r / (float)(hill_img[o->tex].subtex->width - 2 * HILL_EDGE);
 			C2D_DrawImageAtRotated(hill_img[o->tex], x, y, 0.0f, o->ang, NULL, sc, sc);
 			continue;
 		}
@@ -1047,73 +1462,138 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 		float y = o->y + 24 - cam_y - 44.0f * o->w + 30.0f;
 		if (x < -64 || x > 464 || y < -64 || y > 304)
 			continue;
-		spr_draw(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, x, y, false);
+		if (!act3d_prop(A3_PIRANHA, x, y, false, (int)frame))
+			spr_draw(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, x, y, false);
 	}
+}
+
+static void draw_door(int type, float x, float y)
+{
+	static const char *const MODEL[4][2] = {
+		{ "obj_door", "obj_doorA" }, { "obj_door_obake", "obj_obake_door" },
+		{ "obj_door_torideboss", "obj_door_torideboss" }, { "obj_door_shiroboss", "obj_door_shiroboss" },
+	};
+	static const int SPRITE[4] = { SPR_DOOR, SPR_DOOR_GHOST, SPR_DOOR_TOWER, SPR_DOOR_CASTLE };
+	int k = type == O_DOOR ? 0 : type - O_DOOR_GHOST + 1;
+	const float at[1][2] = { { x, y } };
+	if (act3d_copies(MODEL[k][0], MODEL[k][1], NULL, at, 1, 0, 0))
+		return;
+	spr_draw(SPRITE[k], x, y, false);
 }
 
 void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 {
+	gimmick_draw(&s->gim, cam_x, cam_y, frame);
+	if (s->p_timer > 120 || (s->p_timer & 4)) {   // they blink when time is short
+		for (int i = 0; i < s->nblue; i++) {
+			float x = s->blue[i].x - cam_x, y = s->blue[i].y - cam_y;
+			if (s->blue[i].taken || x < -24 || x > 400 || y < -24 || y > 240)
+				continue;
+			if (!act3d_prop(A3_BLUE_COIN, x + 12, y + 24, false, (int)frame))
+				spr_draw(SPR_COIN + (frame / 8) % SPR_COIN_N, x + 12, y + 24, false);
+		}
+	}
+	if (p_mark && s->coin_cell < 0) {            // the bricks that are coins now
+		int w = s->lv->w, x0 = (int)cam_x / LV_TILE, y0 = (int)cam_y / LV_TILE;
+		for (int ty = y0 < 0 ? 0 : y0; ty <= y0 + 11 && ty < s->lv->h; ty++)
+			for (int tx = x0 < 0 ? 0 : x0; tx <= x0 + 17 && tx < w; tx++)
+				if (p_mark[ty * w + tx] == 2 && s->lv->coll[ty * w + tx] == C_COIN)
+					draw_coin(tx * LV_TILE + 12 - cam_x, ty * LV_TILE + 24 - cam_y, frame);
+	}
 	for (int i = 0; i < s->count; i++) {
 		const Obj *o = &s->o[i];
 		if (!o->alive)
 			continue;
 		float x = o->x - cam_x, y = o->y - cam_y;
-		if (x < -100 || x > 500 || y < -100 || y > 340)
+		if (x + o->w < -100 || x > 500 || y < -100 || y > 340)
 			continue;
 		switch (o->type) {
 		case O_COIN:
-			spr_draw(SPR_COIN + (frame / 8) % SPR_COIN_N, x + 12, y + 24, false);
+			if (!in_pipe(s->lv, o))
+				draw_coin(x + 12, y + 24, frame);
+			break;
+		case O_PSWITCH:
+			if (o->pipes ? !act3d_prop_rot(A3_PSWITCH, x + 12, y, 0, 3.14159f, 0)
+			             : !act3d_prop(o->state ? A3_PSWITCH_DOWN : A3_PSWITCH, x + 12, y + 24, false,
+			                           o->state ? 60 - o->timer * 2 : 0))
+				C2D_DrawRectSolid(x + 3, y + (o->state ? 18 : 8), 0, 18, o->state ? 6 : 16,
+				                  C2D_Color32(0x30, 0x60, 0xE0, 0xFF));
+			break;
+		case O_SIGN:
+			act3d_prop(A3_SIGN, x + 12, y + 24, false, o->state);
 			break;
 		case O_RED_RING:
-			spr_draw(SPR_RED_RING + (frame / 10) % SPR_RED_RING_N, x + 12, y + 48, false);
+			if (!act3d_prop(A3_RED_RING, x + 12 + o->w, y + 24, false, (int)frame))
+				spr_draw(SPR_RED_RING + (frame / 10) % SPR_RED_RING_N, x + 12 + o->w, y + 24, false);
 			break;
 		case O_DOOR:
-			spr_draw(SPR_DOOR, x + 12, y + 48, false);
-			break;
 		case O_DOOR_GHOST:
-			spr_draw(SPR_DOOR_GHOST, x + 12, y + 48, false);
-			break;
 		case O_DOOR_TOWER:
-			spr_draw(SPR_DOOR_TOWER, x + 12, y + 48, false);
-			break;
 		case O_DOOR_CASTLE:
-			spr_draw(SPR_DOOR_CASTLE, x + 12, y + 48, false);
+			draw_door(o->type, door_x(o) - cam_x, y + 72);
 			break;
 		case O_RED_COIN:
 			if (o->state == 1)
 				break;
-			spr_draw(SPR_RED_COIN + (frame / 8) % SPR_RED_COIN_N, x + 12, y + 24, false);
+			if (!act3d_prop(A3_RED_COIN, x + 12, y + 24, false, (int)frame))
+				spr_draw(SPR_RED_COIN + (frame / 8) % SPR_RED_COIN_N, x + 12, y + 24, false);
 			break;
 		case O_STAR_COIN:
-			spr_draw(SPR_STAR_COIN + (frame / 10) % SPR_STAR_COIN_N, x + 24, y + 48, false);
+			if (!act3d_prop(A3_STAR_COIN, x + 24, y + 48, false, (int)frame))
+				spr_draw(SPR_STAR_COIN + (frame / 10) % SPR_STAR_COIN_N, x + 24, y + 48, false);
 			break;
 		case O_MIDWAY:
-			spr_draw(SPR_MIDWAY, x + 12, y + 24, false);
+			// passing it swings the pole round to the player's own flag
+			if (!act3d_prop(o->state == 0 ? A3_MIDWAY : o->timer > 0 && o->timer < 152 ? A3_MIDWAY_SWING : A3_MIDWAY_ON,
+			                x + 12, y + 24, false, o->state && o->timer < 152 ? o->timer : (int)frame))
+				spr_draw(SPR_MIDWAY, x + 12, y + 24, false);
 			if (o->state)   // taken: a small marker on top
 				C2D_DrawCircleSolid(x + 12, y - 36, 0, 4, C2D_Color32(0xF0, 0xD0, 0x20, 0xFF));
 			break;
 		case O_PIRANHA_GROUND:
-			spr_draw(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, x + 12, y + 24, false);
+			if (!act3d_prop(A3_PIRANHA, x + 12, y + 24, false, (int)frame))
+				spr_draw(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, x + 12, y + 24, false);
 			break;
 		case O_CHEEP:
 		case O_CHEEP_BIG:
-			spr_draw(SPR_CHEEP + (frame / 8) % SPR_CHEEP_N, x + 12, y + 30, o->vx < 0);
+			if (!act3d_prop(A3_CHEEP, x + 12, y + 30, o->vx < 0, (int)frame))
+				spr_draw(SPR_CHEEP + (frame / 8) % SPR_CHEEP_N, x + 12, y + 30, o->vx < 0);
 			break;
 		case O_CHEEP_SPINY:
-			spr_draw(SPR_CHEEP_SPINY + (frame / 8) % SPR_CHEEP_SPINY_N, x + 12, y + 30, o->vx < 0);
+			if (!act3d_prop(A3_CHEEP_SPINY, x + 12, y + 30, o->vx < 0, (int)frame))
+				spr_draw(SPR_CHEEP_SPINY + (frame / 8) % SPR_CHEEP_SPINY_N, x + 12, y + 30, o->vx < 0);
 			break;
 		case O_THWOMP:
-		case O_THWOMP_BIG:
-			spr_draw(SPR_THWOMP, x + 24, y + 63, false);
+			if (!act3d_prop(A3_THWOMP, x + 24, y + 63, false, 0))
+				spr_draw(SPR_THWOMP, x + 24, y + 63, false);
 			break;
+		case O_THWOMP_BIG:
+			act3d_prop(A3_THWOMP_BIG, x + 48, y + 127.5f, false, 0);
+			break;
+		case O_FIREBRO: case O_BOOMBRO: {
+			float at[1][2] = { { x + 12, y + 24 } };
+			act3d_copies_yaw(s->look_x < o->x ? -60 : 60);
+			act3d_copies("bros", o->type == O_FIREBRO ? "bros#1" : "bros#2", o->tex ? "throw" : "walk", at, 1, 0,
+			             o->tex ? 24 - o->tex : (int)(frame % 40));
+			break;
+		}
+		case O_PROJ_BOOM: {
+			float at[1][2] = { { x, y } };
+			act3d_copies("bros", "bros_boomerang", NULL, at, 1, (float)o->anim * -0.2f * o->w, 0);
+			break;
+		}
 		case O_HAMMERBRO:
+			if (act3d_prop(o->timer > 60 ? A3_HAMMERBRO_THROW : A3_HAMMERBRO, x + 12, y + 24,
+			               o->vx < 0, o->timer > 60 ? o->timer - 60 : (int)frame))
+				break;
 			if (o->timer > 60)
 				spr_draw(SPR_HAMMERBRO_THROW, x + 12, y + 24, o->vx < 0);
 			else
 				spr_draw(SPR_HAMMERBRO + (frame / 10) % SPR_HAMMERBRO_N, x + 12, y + 24, false);
 			break;
 		case O_PROJ_HAMMER:
-			spr_draw_rot(SPR_HAMMER, x, y, frame * 0.4f);
+			if (!act3d_prop_rot(A3_HAMMER, x, y, -1.0f, frame * 0.4f, 0))
+				spr_draw_rot(SPR_HAMMER, x, y, frame * 0.4f);
 			break;
 		case O_FIREBAR:
 			for (int k = 0; k < o->hp; k++)
@@ -1125,11 +1605,12 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 				}
 			break;
 		case O_PODOBOO:
-			if (o->state)
+			if (o->state && !act3d_prop(A3_PODOBOO, x + 12, y + 26, false, (int)frame))
 				spr_draw(SPR_PODOBOO + ((frame / 6) & 1), x + 12, y + 26, false);
 			break;
 		case O_BOO:
-			spr_draw(o->state ? SPR_BOO_SHY : SPR_BOO + ((frame / 20) & 1), x + 12, y + 30, o->vx < 0);
+			if (!act3d_prop(o->state ? A3_BOO_SHY : A3_BOO, x + 12, y + 30, o->vx < 0, (int)frame))
+				spr_draw(o->state ? SPR_BOO_SHY : SPR_BOO + ((frame / 20) & 1), x + 12, y + 30, o->vx < 0);
 			break;
 		case O_LAUNCHER:
 			// skull top, then barrel down to the ground
@@ -1138,7 +1619,8 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 				spr_draw(SPR_CANNON_BODY, x + 12, y + 48 + k * LV_TILE, false);
 			break;
 		case O_BULLET:
-			spr_draw(SPR_BULLET, x, y + 12, o->vx < 0);
+			if (!act3d_prop(A3_BULLET, x, y + 12, o->vx < 0, 0))
+				spr_draw(SPR_BULLET, x, y + 12, o->vx < 0);
 			break;
 		case O_PROJ_RING:
 			C2D_DrawCircleSolid(x, y, 0, 8.0f, C2D_Color32(0xF0, 0x40, 0xC0, 0xFF));
@@ -1150,7 +1632,17 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 			int wait, jump, hurt, shell;
 			boss_frames(o->type, &wait, &jump, &hurt, &shell);
 			bool left = o->vx < 0;
+			int bm = boss_model(o->type);
+			bool drawn;
 			if (o->state == 2)
+				drawn = act3d_prop_rot(bm + A3_SPIN, x + 12, y, -1.0f, frame * 0.3f, 0);
+			else if (o->state == 1)
+				drawn = act3d_prop(bm + (o->timer > 130 ? A3_HURT : A3_SPIN), x + 12, y + 24, false, (int)frame);
+			else
+				drawn = act3d_prop(bm + (o->vy != 0 ? A3_JUMP : A3_WAIT), x + 12, y + 24, left, (int)frame);
+			if (drawn)
+				;
+			else if (o->state == 2)
 				spr_draw_rot(shell + ((frame / 4) & 1), x + 12, y, frame * 0.3f);
 			else if (o->state == 1)
 				spr_draw(o->timer > 130 ? hurt : shell + ((frame / 4) & 1), x + 12, y + 24, false);
@@ -1163,7 +1655,7 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 				C2D_DrawCircleSolid(x + 4 + k * 8, y - 36, 0, 3, C2D_Color32(0xFF, 0x40, 0x40, 0xFF));
 			break;
 		}
-		case O_PROJ_FIRE:
+		case O_PROJ_FIRE: case O_PROJ_BALL:
 			C2D_DrawCircleSolid(x, y, 0, 5.0f, C2D_Color32(0xE8, 0x40, 0x10, 0xFF));
 			C2D_DrawCircleSolid(x, y, 0, 3.0f, C2D_Color32(0xFF, 0xD0, 0x40, 0xFF));
 			break;
@@ -1221,22 +1713,19 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 
 void objects_draw_front(const Objects *s, float cam_x, float cam_y, u32 frame)
 {
-	if (s->water_y >= 0) {
-		float y = s->water_y - cam_y;
-		if (y < 240) {
-			float wave = 2.0f * sinf(frame * 0.05f);
-			C2D_DrawRectSolid(0, y + wave, 0, 400, 240 - y - wave, C2D_Color32(0x20, 0x60, 0xD0, 0x50));
-			C2D_DrawRectSolid(0, y + wave, 0, 400, 2, C2D_Color32(0xC0, 0xE8, 0xFF, 0xA0));
-		}
-	}
-	if (s->lava_y >= 0) {
-		float y = s->lava_y - cam_y;
-		if (y < 240) {
-			float wave = 2.0f * sinf(frame * 0.04f);
-			u32 body = s->poison ? C2D_Color32(0x60, 0x20, 0x80, 0xE0) : C2D_Color32(0xE0, 0x40, 0x10, 0xF0);
-			u32 top = s->poison ? C2D_Color32(0xA0, 0x60, 0xC0, 0xFF) : C2D_Color32(0xFF, 0xB0, 0x30, 0xFF);
-			C2D_DrawRectSolid(0, y + wave, 0, 400, 240 - y - wave, body);
-			C2D_DrawRectSolid(0, y + wave, 0, 400, 3, top);
-		}
+	gimmick_draw_front(&s->gim, cam_x, cam_y);
+	const struct { u32 body, top; float line, rate; } LOOK[3] = {
+		{ C2D_Color32(0x20, 0x60, 0xD0, 0x50), C2D_Color32(0xC0, 0xE8, 0xFF, 0xA0), 2, 0.05f },
+		{ C2D_Color32(0xE0, 0x40, 0x10, 0xF0), C2D_Color32(0xFF, 0xB0, 0x30, 0xFF), 3, 0.04f },
+		{ C2D_Color32(0x60, 0x20, 0x80, 0xE0), C2D_Color32(0xA0, 0x60, 0xC0, 0xFF), 3, 0.04f },
+	};
+	for (int i = 0; i < s->nliquid; i++) {
+		int k = s->liquid[i].kind;
+		float x0 = fmaxf(s->liquid[i].x0 - cam_x, 0), x1 = fminf(s->liquid[i].x1 - cam_x, 400);
+		float y0 = s->liquid[i].top - cam_y + 2.0f * sinf(frame * LOOK[k].rate), y1 = fminf(s->liquid[i].y1 - cam_y, 240);
+		if (x1 <= x0 || y1 <= y0 || y0 >= 240)
+			continue;
+		C2D_DrawRectSolid(x0, y0, 0, x1 - x0, y1 - y0, LOOK[k].body);
+		C2D_DrawRectSolid(x0, y0, 0, x1 - x0, LOOK[k].line, LOOK[k].top);
 	}
 }

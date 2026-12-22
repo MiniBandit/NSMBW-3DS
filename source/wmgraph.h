@@ -58,6 +58,15 @@ typedef struct {
 } WgGraph;
 
 void wg_init(WgGraph *g, int world);
+
+// A course's byte of progress: bits 1-3 are its star coins.
+#define WG_CLEARED 1          // by any exit
+#define WG_NORMAL  16         // which exits; neither is set in saves of early builds,
+#define WG_SECRET  32         // where a cleared course opens everything
+// Can world w be visited? courses: "WW-NN", one byte of progress each.
+bool wg_world_open(const char (*courses)[8], int n, const unsigned char *progress, int w);
+// The course that ends world w.
+int wg_last_course(int w);
 // Add the text of a routeWn.csv ("R<from><to>,<walk or jump word>") and build the
 // edges between stopping points. Call before wg_add_points.
 void wg_add_routes(WgGraph *g, const char *text, int len);
@@ -87,3 +96,8 @@ typedef struct {
 	bool jump[WG_MAX_CHAIN];
 } WgWay;
 int wg_ways(const WgGraph *g, int from, const bool *open, WgWay *out, int max);
+
+// The building a "cob..." bone of the map stands for: its model's name (also the
+// file's) without the number, "cobKinokoRed3" -> "cobKinokoRed". The airship's
+// "90" is taken as its heading in degrees. False for other bones.
+bool wg_building(const char *bone, char *model, int n, float *yaw);

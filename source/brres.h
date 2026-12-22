@@ -9,20 +9,39 @@
 
 typedef struct Brres Brres;
 
-typedef struct { float x, y, z, u, v; } BrVert;
+// n: the normal, about 127 long (skinned like the position; not exactly unit)
+// c: the material's or vertex's own colour (RGBA), white where it is not used
+typedef struct { float x, y, z, u, v; int8_t n[4]; uint8_t c[4]; } BrVert;
 
 typedef struct {
 	char name[40];
-	char tex[40];             // first texture layer, "" if none
+	char tex[40];             // the picture: the first layer that is not a light map or mask, "" if none
+	char pal[40];             // its palette, "" if none
 	int wrap_s, wrap_t;       // GX: 0 clamp, 1 repeat, 2 mirror
 	bool has_alpha_cmp;
 	int acomp0, aref0, acomp1, aref1, aop;   // GX alpha compare
-	uint8_t color[4];         // the material's own colour (RGBA, white for most; the sky plane is blue)
+	uint8_t color[4];         // the material's own colour (RGBA), already in the vertices' c
+	// what the material's shader (GX TEV) does, boiled down to one pass:
+	bool ramp;                // colour = ramp[0] + (ramp[1] - ramp[0]) * texture (skies, water)
+	uint8_t ramp_rgb[2][3];
+	uint8_t flat[3];          // colour of a material without a picture (white otherwise)
+	bool tex_alpha;           // the texture's alpha counts
+	size_t mix;               // not 0: several pictures are blended, brres_mix makes the result
+	unsigned mixed;           // which layers those are, a bit each
+	bool soft_light;          // shaded by light maps in the game
+	bool has_blend, blend;    // blend mode from the file; bsrc, bdst: GX factors
+	int bsrc, bdst;
+	bool zwrite;
+	int uvset;                // UV set the picture uses
+	bool vtx_rgb, vtx_a;      // c comes from the vertices, not color
+	bool add_rgb;             // c is added to the picture instead of multiplied
+	bool use_rgb, use_a, darken;   // how c is filled: colour, alpha, blob shadow
 	float tsrt[5];            // texture matrix 0: scale u,v, rotation (deg), translate u,v (the face eye is scaled 2x in u with mirrored wrap, which makes the second eye)
 } BrMaterial;
 
 // One draw: a run of triangles (3 vertices each) sharing a material.
-typedef struct { int mat; bool xlu; int first, count; } BrPart;
+// bone: the bone it hangs from.
+typedef struct { int mat; bool xlu; int first, count, bone; } BrPart;
 
 typedef struct {
 	char name[40];
@@ -41,6 +60,8 @@ typedef struct {
 	// private: the decoded mesh, kept in model space with its skin matrix id
 	float *src;               // nverts * 3 (x, y, z)
 	float *uv;                // nverts * 2
+	uint8_t *clr;             // nverts * 4
+	int8_t *nrm;              // nverts * 3, scaled to 127; (0, 0, 127) where the file has none
 	int *mix;                 // nverts: index into the skin matrix list
 	int nskin;                // distinct skin matrices
 	int *skin_id;             // per skin matrix: matrix id
@@ -54,10 +75,16 @@ typedef struct BrAnim BrAnim;
 
 // Takes ownership of `data` (malloc'd); freed by brres_free.
 Brres *brres_open(uint8_t *data, size_t size);
+bool brres_is_shared(const Brres *b);   // more than one owner
 void brres_free(Brres *b);
+Brres *brres_share(Brres *b);      // one more owner: takes one more brres_free
 
 int brres_count(const Brres *b, const char *kind);   // "3DModels(NW4R)", "Textures(NW4R)", "AnmChr(NW4R)"
 const char *brres_nth(const Brres *b, const char *kind, int i, char *out, size_t n);
+
+// The picture a material with several layers shows (mt->mix), as gx_decode would
+// give it; malloc'd, NULL if it cannot be made.
+uint32_t *brres_mix(const Brres *b, const BrMaterial *mt, int *w, int *h);
 
 BrModel *brmodel_load(const Brres *b, const char *name);
 void brmodel_free(BrModel *m);
@@ -77,5 +104,20 @@ void brmodel_pose_at(const BrModel *m, const BrAnim *a, float frame, const float
 // World matrix (3x4, row-major) of the named bone; false if the model has none.
 bool brmodel_bone_world(const BrModel *m, const BrAnim *a, float frame, const char *bone, float out34[12]);
 
+// A pose that carries over: each bone's scale, turn (quaternion) and place as last
+// shown. Posing moves them the share w (0 to 1) of the way to the animation and
+// shows the result, which is how the game changes from one animation to the next.
+typedef struct {
+	float (*bone)[10];
+	int n;
+} BrLive;
+void brlive_free(BrLive *l);
+// As brmodel_pose; also gives the world matrix of the bone `attach` in root34 (left
+// alone if there is none).
+void brmodel_pose_live(const BrModel *m, const BrAnim *a, float frame, BrLive *l, float w,
+                       const char *attach, float root34[12], BrVert *out);
+
 // A TEX0 by name; px points into the BRRES data (GX format, see gxtex.h).
 bool brres_texture(const Brres *b, const char *name, int *fmt, int *w, int *h, const uint8_t **px);
+// A PLT0 by name: entry format (see gx_decode_pal) and count.
+bool brres_palette(const Brres *b, const char *name, int *fmt, int *n, const uint8_t **px);

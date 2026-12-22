@@ -1,14 +1,19 @@
-; NSMBW-3DS - model vertex shader: one MVP transform and a UV pass-through.
+; NSMBW-3DS - model vertex shader: one MVP transform, a UV pass-through and
+; one soft light (light: direction in model space, shade: ambient, diffuse).
 ; Outputs are written with mov from temporaries, as on the console they must
 ; be (writing them straight from inputs froze the console in a past project).
 .fvec projection[4]
 .fvec tint
-.constf consts(0.0, 1.0, 0.0, 0.0)
+.fvec light
+.fvec shade
+.constf consts(0.0, 1.0, 0.00392157, 0.0)
 .out outpos position
 .out outtc texcoord0
 .out outcolor color
 .alias inpos v0
 .alias inuv v1
+.alias innrm v2
+.alias inclr v3
 .proc main
     mov r0.xyz, inpos
     mov r0.w, consts.y
@@ -20,7 +25,18 @@
     mov r2, consts.xxxx
     mov r2.xy, inuv.xy
     mov outtc, r2
-    mov r3, tint
+    mov r4, innrm
+    dp3 r5.x, r4, r4
+    rsq r5.x, r5.x
+    mul r4.xyz, r5.xxx, r4.xyz
+    dp3 r5.x, light, r4
+    max r5.x, consts.x, r5.x
+    mul r5.x, shade.y, r5.x
+    add r5.x, shade.x, r5.x
+    mov r3, inclr
+    mul r3, consts.zzzz, r3
+    mul r3, tint, r3
+    mul r3.xyz, r5.xxx, r3.xyz
     mov outcolor, r3
     end
 .end

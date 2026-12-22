@@ -1,0 +1,3 @@
+// Stands in for the generated list of pictures (tools/mksprites.py).
+#pragma once
+enum { SPR_BUZZY, SPR_BUZZY_N = 1, SPR_BUZZY_SHELL, SPR_BUZZY_SHELL_N = 1, SPR_DRYBONES, SPR_DRYBONES_DOWN, SPR_DRYBONES_N = 1, SPR_E_SQUASH, SPR_E_WALK, SPR_E_WALK_N = 1, SPR_KOOPA_WALK, SPR_KOOPA_WALK_N = 1, SPR_SHELL, SPR_SHELL_N = 1, SPR_SPINY, SPR_SPINY_N = 1 };

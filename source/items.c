@@ -8,12 +8,13 @@
 #include <citro2d.h>
 #include "items.h"
 #include "spr.h"
+#include "act3d.h"
 
 #define I_HALF_W  9.0f
 #define I_HEIGHT 18.0f
-#define I_SPEED   1.3f
-#define I_GRAVITY 0.45f
-#define I_FALL_MAX 6.0f
+#define I_SPEED   1.5f      // the game's: 1 unit a frame, gravity 0.1875, falling 8
+#define I_GRAVITY 0.28125f
+#define I_FALL_MAX 12.0f
 #define RISE_FRAMES 30
 
 void items_init(Items *s)
@@ -37,8 +38,6 @@ void items_spawn(Items *s, int tx, int ty, bool moving_right, int kind)
 		it->kind = kind;
 		if (kind == ITEM_FIRE)   // flowers stay where they come out
 			it->vx = 0;
-		if (kind == ITEM_STAR)
-			it->vx *= 1.5f;
 		return;
 	}
 }
@@ -54,6 +53,8 @@ u32 items_update(Items *s, CollMap *m, Player *p)
 			it->y -= (float)TILE_PX / RISE_FRAMES;
 			it->rise--;
 		} else {
+			if (it->vy >= 0 && it->vy <= 1.0f)
+				coll_carry(m, &it->x, &it->y, I_HALF_W, I_HEIGHT);
 			float nx = it->x + it->vx;
 			if (coll_box_wall(m, nx, it->y, I_HALF_W, I_HEIGHT)) {
 				it->vx = -it->vx;
@@ -66,7 +67,7 @@ u32 items_update(Items *s, CollMap *m, Player *p)
 			float g = coll_ground(m, it->x, it->y, ny + 2.0f);
 			if (g >= 0) {
 				it->y = g;
-				it->vy = it->kind == ITEM_STAR ? -6.5f : 0;   // stars bounce
+				it->vy = it->kind == ITEM_STAR ? -4.0f * 1.5f : 0;   // stars bounce
 			} else {
 				it->y = ny;
 			}
@@ -96,6 +97,11 @@ void items_draw(const Items *s, float cam_x, float cam_y)
 			continue;
 		float x = it->x - cam_x, y = it->y - cam_y;
 		if (x < -40 || x > 440 || y < -8 || y > 300)
+			continue;
+		int id = it->kind == ITEM_FIRE ? A3_FIRE : it->kind == ITEM_1UP ? A3_1UP :
+		         it->kind == ITEM_STAR ? A3_STAR : A3_MUSHROOM;
+		static int tick;
+		if (act3d_prop(id, x, y, false, tick++))
 			continue;
 		spr_draw(it->kind == ITEM_FIRE ? SPR_ITEM_FIRE : it->kind == ITEM_1UP ? SPR_ITEM_1UP :
 		         it->kind == ITEM_STAR ? SPR_ITEM_STAR : SPR_ITEM_GROW, x, y, false);

@@ -1,5 +1,6 @@
 // Dumps the posed synthetic BRRES in the same text format as
 // tests/brres_ref.py (the tools/brres.py reference); run.sh diffs them.
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,8 +30,13 @@ static void dump(const BrModel *m, const BrAnim *a, const char *label, float f)
 		const BrPart *pt = &m->parts[p];
 		for (int i = pt->first; i < pt->first + pt->count; i += 3) {
 			printf("mat %s %d\n", m->mats[pt->mat].name, pt->xlu ? 1 : 0);
-			for (int k = 0; k < 3; k++)
-				printf("%.4f %.4f %.4f %.4f %.4f\n", v[i + k].x, v[i + k].y, v[i + k].z, v[i + k].u, v[i + k].v);
+			for (int k = 0; k < 3; k++) {
+				const BrVert *q = &v[i + k];
+				float l = sqrtf((float)(q->n[0] * q->n[0] + q->n[1] * q->n[1] + q->n[2] * q->n[2]));
+				if (l < 1) l = 1;
+				printf("%.4f %.4f %.4f %.4f %.4f\n", q->x, q->y, q->z, q->u, q->v);
+				printf("n %.3f %.3f %.3f\n", q->n[0] / l, q->n[1] / l, q->n[2] / l);
+			}
 		}
 	}
 	free(v);

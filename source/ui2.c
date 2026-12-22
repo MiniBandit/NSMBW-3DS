@@ -41,7 +41,7 @@ void ui2_set_level(const CollMap *m)
 {
 	static uint8_t solid[256];
 	if (!solid[C_SOLID]) {
-		solid[C_SOLID] = solid[C_QBLOCK] = solid[C_BRICK] = 1;
+		solid[C_SOLID] = solid[C_QBLOCK] = solid[C_BRICK] = solid[C_HARD] = solid[C_SPIKE] = 1;
 	}
 	g_ready = 0;
 	if (!m || !m->cells || m->w <= 0 || m->h <= 0)

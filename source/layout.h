@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <citro2d.h>
 #include "lytcore.h"
 
 // Runtime player for the game's own menu layouts (BRLYT + BRLAN + BRFNT inside
@@ -27,6 +28,14 @@ bool layout_set_text(Layout *l, const char *pane, const char *text);  // persist
 bool layout_set_alpha(Layout *l, const char *pane, float alpha);     // persistent, 0..1
 // Move a pane (persistent): offsets from the file's own position.
 bool layout_nudge(Layout *l, const char *pane, float dx, float dy);
+
+// One of the layout's textures by file name, for drawing it by hand. `sub` holds the
+// image's place in the texture and must outlive `out`.
+bool layout_image(Layout *l, const char *tex, C2D_Image *out, Tex3DS_SubTexture *sub);
+
+// Give the materials whose names start with `mat` another picture, from a texture archive
+// (the game does this for its menu backdrop). The archive is only read, not kept.
+bool layout_swap_texture(Layout *l, const char *mat, const char *arc_path, const char *tpl);
 
 // --- animations (arc/anim/*.brlan)
 // First animation whose file name contains `part`, or -1.

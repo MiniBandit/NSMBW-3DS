@@ -10,6 +10,7 @@ enum { ITEM_MUSHROOM, ITEM_FIRE, ITEM_1UP, ITEM_STAR };
 
 // what a ? block holds (high byte of its collision value); smaller values
 // come from the tilesets and give a power-up
+#define BLOCK_PSWITCH 249
 #define BLOCK_1UP     250
 #define BLOCK_STAR    251
 #define BLOCK_POWERUP 252

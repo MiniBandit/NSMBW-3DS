@@ -33,6 +33,8 @@ typedef struct {
 	int hp, timer, hurt_t, anim, dying;
 	float r;             // gear radius
 	float spin;
+	bool hidden;         // Kamek between two places
+	bool boss;           // beating it clears the course
 } Extra;
 
 typedef struct {

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <3ds.h>
 #include "audio.h"
+#include "gamefiles.h"
 
 typedef struct {
 	char magic[4];
@@ -20,6 +21,7 @@ typedef struct {
 	s16 h1, h2;
 } MusChannel;
 
+static float g_vol[2] = { 1.0f, 1.0f };   // music, sounds
 static bool g_ok;
 static int g_id = -1;            // track in memory
 static bool g_playing;
@@ -44,7 +46,7 @@ static bool load_track(int id)
 {
 	char path[48];
 	snprintf(path, sizeof path, "romfs:/music/%d.mus", id);
-	FILE *f = fopen(path, "rb");
+	FILE *f = data_fopen(path);
 	if (!f)
 		return false;
 	MusChannel mc[2];
@@ -68,7 +70,7 @@ static bool load_track(int id)
 		ndspChnSetFormat(ch, NDSP_FORMAT_ADPCM);
 		ndspChnSetAdpcmCoefs(ch, (u16 *)mc[ch].coefs);
 		float mix[12] = {0};
-		mix[ch] = 1.0f;   // channel 0 left, 1 right
+		mix[ch] = g_vol[0];   // channel 0 left, 1 right
 		ndspChnSetMix(ch, mix);
 		g_start[ch] = (ndspAdpcmData){ .index = mc[ch].start_ps };
 		g_loop[ch] = (ndspAdpcmData){ .index = mc[ch].loop_ps,
@@ -96,7 +98,9 @@ static bool load_track(int id)
 #define SFX_CHANNELS 6
 
 static const char *const sfx_files[SFX_COUNT] = {
-	"coin", "grow", "break", "fire", "pipe", "oneup", "pow", "pound", "jump", "stomp",
+#define X(id, name) name,
+	SFX_LIST(X)
+#undef X
 };
 static s16 *g_sfx[SFX_COUNT];
 static u32 g_sfx_len[SFX_COUNT];
@@ -107,9 +111,9 @@ static int g_sfx_next;
 static void load_sfx(void)
 {
 	for (int i = 0; i < SFX_COUNT; i++) {
-		char path[48];
+		char path[64];
 		snprintf(path, sizeof path, "romfs:/sfx/%s.pcm", sfx_files[i]);
-		FILE *f = fopen(path, "rb");
+		FILE *f = data_fopen(path);
 		if (!f)
 			continue;
 		char magic[4];
@@ -135,7 +139,7 @@ static void load_sfx(void)
 		ndspChnSetInterp(ch, NDSP_INTERP_LINEAR);
 		ndspChnSetFormat(ch, NDSP_FORMAT_MONO_PCM16);
 		float mix[12] = {0};
-		mix[0] = mix[1] = 0.9f;
+		mix[0] = mix[1] = 0.9f * g_vol[1];
 		ndspChnSetMix(ch, mix);
 	}
 }
@@ -155,6 +159,15 @@ void audio_sfx(int id)
 	b->nsamples = g_sfx_len[id];
 	b->looping = false;
 	ndspChnWaveBufAdd(ch, b);
+}
+
+void audio_sfx_stop(int id)
+{
+	if (!g_ok || id < 0 || id >= SFX_COUNT || !g_sfx[id])
+		return;
+	for (int c = 0; c < SFX_CHANNELS; c++)
+		if (g_sfx_buf[c].data_pcm16 == g_sfx[id])
+			ndspChnWaveBufClear(SFX_CH0 + c);
 }
 
 void audio_init(void)
@@ -190,6 +203,12 @@ void audio_play_music(int id, bool restart)
 	g_playing = true;
 }
 
+void audio_free_music(void)
+{
+	if (g_ok)
+		free_track();
+}
+
 void audio_stop_music(void)
 {
 	if (!g_ok)
@@ -197,6 +216,22 @@ void audio_stop_music(void)
 	ndspChnWaveBufClear(0);
 	ndspChnWaveBufClear(1);
 	g_playing = false;
+}
+
+void audio_volume(int music, int sound)
+{
+	g_vol[0] = (float)music / 10.0f;
+	g_vol[1] = (float)sound / 10.0f;
+	if (!g_ok)
+		return;
+	for (int ch = 0; ch < SFX_CH0 + SFX_CHANNELS; ch++) {
+		float mix[12] = {0};
+		if (ch < SFX_CH0)
+			mix[ch] = g_vol[0];
+		else
+			mix[0] = mix[1] = 0.9f * g_vol[1];
+		ndspChnSetMix(ch, mix);
+	}
 }
 
 bool audio_ok(void)

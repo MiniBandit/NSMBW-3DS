@@ -5,8 +5,11 @@
 #include <stdbool.h>
 #include "level.h"
 #include "player.h"
+#include "gimmick.h"
 
 #define MAX_OBJECTS 256
+#define MAX_BLUE 128
+#define MAX_MOVERS 128
 
 typedef struct {
 	u16 type;
@@ -32,11 +35,24 @@ typedef struct {
 	Obj o[MAX_OBJECTS];
 	int count;
 	Level *lv;
-	float water_y;       // water surface, -1 if none
+	// pools: each fills its zone, or the area named in its settings
+	struct { u8 kind; float x0, x1, y0, top, y1; } liquid[16];
+	int nliquid;
+	float water_y;       // water surface where the player is, -1 if none
 	float lava_y;        // lava / poison surface (deadly), -1 if none
 	bool poison;
 	int red_got;         // red coins collected from the ring's set
-	int riding;          // platform the player stands on, or -1
+	Mover mv[MAX_MOVERS];   // what can be stood on near the player, this frame
+	int nmv;
+	Obj *shot;           // what spawn_proj made last
+	float look_x;        // where the player is, for those who face him
+	Gimmicks gim;        // switches, turning and sliding lifts, the scrolling camera
+	bool crushed;        // the player is squeezed between a block and a wall
+	// coins that only exist while a P-switch runs
+	struct { u16 x, y; bool taken; } blue[MAX_BLUE];
+	int nblue;
+	int p_timer;         // frames the P-switch has left
+	int coin_cell;       // the area's own coin tile, -1 if it has none
 } Objects;
 
 typedef struct {
@@ -48,9 +64,17 @@ typedef struct {
 	bool pow;            // a POW block was hit: knock out enemies on screen
 	bool reward;         // all 8 red coins: power-up (or extra life)
 	bool boss_clear;     // the tower / castle boss is beaten
+	bool pswitch;        // a P-switch was just pressed
+	bool red;            // one of the coins was a red one
+	bool door;           // enter_ent is a door's
+	bool spring;         // bounced off a spring
 	bool spawn_goomba;   // a pipe generator lets a Goomba out at spawn_x/y
 	float spawn_x, spawn_y;
 	int enter_ent;       // >= 0: the player went into a pipe to this entrance
+	int item;            // a turning block gave something (its setting), else -1
+	float item_x, item_y;
+	bool broke, bump;    // one was broken, or just hit
+	bool press;          // a ? or ! switch went down
 	bool midway;         // just passed the midway flag
 	float midway_x, midway_y;
 } ObjEvents;
@@ -61,12 +85,15 @@ typedef struct {
 // past_midway: the midway flag is already taken.
 void objects_init(Objects *s, Level *lv, int star_have, bool past_midway);
 void objects_exit(void);   // frees the cached rolling hill textures
+// A P-switch comes out of the block at tile (tx, ty).
+void objects_add_pswitch(Objects *s, int tx, int ty);
 // Before player_update: move platforms (and the player standing on one).
-void objects_move(Objects *s, Player *p);
+void objects_move(Objects *s, Player *p, float cam_x, float cam_y);
 // After player_update: platform landing, pickups, hazards.
 void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
                     ObjEvents *ev);
 // Things that sit behind the main layer (piranha plants in pipes).
+void objects_preload(const Objects *s);   // loads the models this area needs
 void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame);
 void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame);
 // Water / lava, drawn over everything.

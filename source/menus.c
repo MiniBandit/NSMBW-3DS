@@ -4,7 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include "screen.h"
 #include "menus.h"
+#include "r3d.h"
 #include "layout.h"
 #include "save.h"
 #include "spr.h"
@@ -12,6 +15,10 @@
 #include "wm3d.h"
 #include "msgtext.h"
 #include "ui2.h"
+#include "screens.h"
+#include "gamefiles.h"
+#include "config.h"
+#include "wmgraph.h"
 
 #define TOP_W 400
 #define TOP_H 240
@@ -37,9 +44,19 @@ static Layout *g_eb[EB_COUNT];
 static Layout *g_pause;                 // the pause menu layout (loaded on first use)
 static int g_pause_sel_t[2];            // menu tick at which each button last changed state
 static int g_pause_last_sel = -1;
+static bool g_about;                 // the settings' About window is up
+static int g_set_sel_t;
 static Layout *g_fsb, *g_df[3], *g_seqbg;            // file select layouts (see file_screen)
 static int g_fs_last_sel = -1, g_fs_last_confirm = -1;
 static char g_title_msg[96];
+// on the map: what is open over it
+enum { MAP_WALK, MAP_MENU, MAP_COINS, MAP_ASK, MAP_SAVED, MAP_CONTINUE };
+static int g_map, g_map_t, g_map_sel_t, g_map_world, g_map_open_t;
+static int g_ask, g_ask_t, g_ask_sel, g_ask_sel_t;     // pause: "exit the course?"
+static int g_continues;
+// file select: picking a file, or copying / erasing one step by step
+enum { FS_PICK, FS_COPY_FROM, FS_COPY_TO, FS_COPY_ASK, FS_ERASE_WHICH, FS_ERASE_ASK, FS_DONE };
+static int g_fs, g_fs_from, g_fs_msg, g_fs_btn;
 
 // layout inspector
 static char g_arcs[MAX_ARCS][160];
@@ -64,14 +81,6 @@ static void sky(float w, float h)
 {
 	C2D_DrawRectangle(0, 0, 0, w, h, COL(0x58, 0xA8, 0xF0, 255), COL(0x58, 0xA8, 0xF0, 255),
 	                  COL(0xC8, 0xE8, 0xFF, 255), COL(0xC8, 0xE8, 0xFF, 255));
-	// drifting clouds
-	for (int i = 0; i < 5; i++) {
-		float x = fmodf(i * 97.0f + g_t * (0.2f + i * 0.05f), w + 120) - 60;
-		float y = 20 + i * 38;
-		C2D_DrawCircleSolid(x, y, 0, 18, COL(255, 255, 255, 200));
-		C2D_DrawCircleSolid(x + 20, y + 4, 0, 14, COL(255, 255, 255, 200));
-		C2D_DrawCircleSolid(x - 20, y + 5, 0, 12, COL(255, 255, 255, 200));
-	}
 }
 
 static int world_of(const char *c) { return atoi(c); }
@@ -141,8 +150,13 @@ static void inspector_load(int i)
 
 // ------------------------------------------------------------ lifecycle
 
+static bool g_no_files;   // the disc's files are neither on the card nor inside the app
+
 void menus_init(void)
 {
+	struct stat st;
+	g_no_files = stat(GAME_FILES "/Object", &st) != 0 && stat(GAME_FILES_INSIDE "/Object", &st) != 0 &&
+	             stat(GAME_FILES_COPIED "/Object", &st) != 0;
 	g_tb[0] = C2D_TextBufNew(2048);
 	g_tb[1] = C2D_TextBufNew(2048);
 	g_title = layout_load("sdmc:/nsmbw/files/US/Layout/openingTitle/openingTitle.arc", NULL);
@@ -154,14 +168,16 @@ void menus_init(void)
 		// retail title does not show it.
 		layout_set_visible(g_title, "T_E3verCheck", false);
 	}
+	screens_init();
 	g_id = MN_TITLE;
 }
 
-void menus_exit(void)
+// The file screen and its backdrop take over 3 MB, which the map needs.
+static void free_file_screen(void)
 {
-	layout_free(g_title);
-	layout_free(g_pause);
-	g_pause = NULL;
+	if (!g_fsb && !g_seqbg)
+		return;
+	C3D_FrameSync();             // the last frame may still be drawn from them
 	layout_free(g_fsb);
 	g_fsb = NULL;
 	layout_free(g_seqbg);
@@ -170,6 +186,15 @@ void menus_exit(void)
 		layout_free(g_df[i]);
 		g_df[i] = NULL;
 	}
+}
+
+void menus_exit(void)
+{
+	layout_free(g_title);
+	screens_exit();
+	layout_free(g_pause);
+	g_pause = NULL;
+	free_file_screen();
 	for (int i = 0; i < EB_COUNT; i++) {
 		layout_free(g_eb[i]);
 		g_eb[i] = NULL;
@@ -181,16 +206,18 @@ void menus_exit(void)
 	C2D_TextBufDelete(g_tb[1]);
 }
 
+int menu_bonus_shown(void) { return g_clear_shown; }
 MenuId menu_current(void) { return g_id; }
 void menu_close(void) { g_id = MN_NONE; }
 int menu_selected_course(void) { return g_course_sel; }
+void menu_select_course(int course) { g_course_sel = course; }
 
 static int world_start(const MenuData *d, int i);
 static int world_end(const MenuData *d, int i);
 
 // Save slot summaries, read when the file screen opens or a slot is erased (not
 // every frame: each read is a file access on the SD card).
-static struct { bool exists; int cleared, stars, world; } g_slot[SAVE_FILES];
+static struct { bool exists; int cleared, stars, world, lives; } g_slot[SAVE_FILES];
 static void refresh_slots(void)
 {
 	for (int i = 0; i < SAVE_FILES; i++) {
@@ -198,12 +225,12 @@ static void refresh_slots(void)
 		g_slot[i].cleared = g_slot[i].stars = 0;
 		g_slot[i].world = 1;
 		if (g_slot[i].exists)
-			save_summary(i, &g_slot[i].cleared, &g_slot[i].stars, &g_slot[i].world);
+			save_summary(i, &g_slot[i].cleared, &g_slot[i].stars, &g_slot[i].world), g_slot[i].lives = save_lives(i);
 	}
 }
 
 // Open the map of the world that holds course `course` and stand on it.
-static void open_world(const MenuData *d, int course)
+void menu_open_world(const MenuData *d, int course)
 {
 	int w = world_of(d->courses[course]);
 	if (!wm3d_ready() || wm3d_world() != w)
@@ -212,14 +239,19 @@ static void open_world(const MenuData *d, int course)
 		// no stop runs this course (the debug list can start any file): take the map as it is
 	}
 	g_course_sel = course;
+	g_map_open_t = g_t;
 }
 
 
 void menu_open(MenuId id, const MenuData *d)
 {
+	if (id != MN_FILE && id != MN_SETTINGS && id != MN_CREDIT)
+		free_file_screen();
 	g_id = id;
 	g_t = 0;
 	g_confirm = 0;
+	g_fs = FS_PICK;
+	g_ask = 0;
 	g_clear_shown = 0;
 	g_pause_last_sel = -1;
 	g_fs_last_sel = g_fs_last_confirm = -1;
@@ -235,13 +267,23 @@ void menu_open(MenuId id, const MenuData *d)
 		if (g_course_sel >= d->ncourses)
 			g_course_sel = 0;
 		if (id == MN_COURSE && d->ncourses > 0)
-			open_world(d, g_course_sel);
+			menu_open_world(d, g_course_sel);
+		g_map = d->continued ? MAP_CONTINUE : MAP_WALK;
+		g_map_t = g_map_open_t = 0;
+		g_continues = d->continues;
 		break;
 	case MN_INSPECT:
 		g_narcs = 0;
-		scan_arcs("sdmc:/nsmbw/files", 4);
+		scan_arcs(GAME_FILES, 4);
+		if (!g_narcs)
+			scan_arcs(GAME_FILES_INSIDE, 4);
 		g_sel = 0;
 		inspector_load(0);
+		break;
+	case MN_SETTINGS:
+		g_about = false;
+		g_set_sel_t = 0;
+		g_sel = 0;
 		break;
 	case MN_PAUSE:
 	case MN_GAMEOVER:
@@ -271,7 +313,164 @@ static int world_end(const MenuData *d, int i)   // one past the last course of 
 }
 
 
-MenuResult menu_update(u32 down, u32 held, const MenuData *d)
+#define K_LEFT (KEY_LEFT | KEY_CPAD_LEFT)
+#define K_RIGHT (KEY_RIGHT | KEY_CPAD_RIGHT)
+#define K_UP (KEY_UP | KEY_CPAD_UP)
+#define K_DOWN (KEY_DOWN | KEY_CPAD_DOWN)
+
+static void fs_go(int state)
+{
+	g_fs = state;
+	g_fs_btn = 0;
+	g_confirm = state != FS_PICK;
+}
+
+static MenuResult step_file(u32 down, const MenuData *d)
+{
+	bool ask = g_fs == FS_COPY_ASK || g_fs == FS_ERASE_ASK;
+	if (ask) {
+		if (down & K_LEFT) g_fs_btn = 0;
+		if (down & K_RIGHT) g_fs_btn = 1;
+		if ((down & KEY_B) || ((down & KEY_A) && g_fs_btn == 0)) {
+			fs_go(FS_PICK);
+		} else if (down & KEY_A) {
+			g_fs_msg = g_fs == FS_COPY_ASK ? 241 : 240;
+			if (g_fs == FS_COPY_ASK)
+				save_copy(g_fs_from, g_sel);
+			else
+				save_erase(g_sel);
+			refresh_slots();
+			fs_go(FS_DONE);
+		}
+		return R(MA_NONE, 0);
+	}
+	if (g_fs == FS_DONE) {
+		if (down & (KEY_A | KEY_B))
+			fs_go(FS_PICK);
+		return R(MA_NONE, 0);
+	}
+	if ((down & (K_RIGHT | K_DOWN)) && g_sel < SAVE_FILES - 1) g_sel++;
+	if ((down & (K_LEFT | K_UP)) && g_sel > 0) g_sel--;
+	bool ex = g_slot[g_sel].exists;
+	if (down & KEY_A) {
+		switch (g_fs) {
+		case FS_PICK:
+			save_load(g_sel);
+			return R(MA_FILE, g_sel);
+		case FS_COPY_FROM:
+			if (ex) { g_fs_from = g_sel; fs_go(FS_COPY_TO); }
+			break;
+		case FS_COPY_TO:
+			if (g_sel != g_fs_from) fs_go(FS_COPY_ASK);
+			break;
+		case FS_ERASE_WHICH:
+			if (ex) fs_go(FS_ERASE_ASK);
+			break;
+		}
+	} else if (g_fs != FS_PICK) {
+		if (down & KEY_B)
+			fs_go(FS_PICK);
+	} else if ((down & (KEY_X | KEY_Y)) && (g_slot[0].exists || g_slot[1].exists || g_slot[2].exists)) {
+		fs_go((down & KEY_Y) ? FS_COPY_FROM : FS_ERASE_WHICH);
+	} else if (down & KEY_B) {
+		menu_open(MN_TITLE, d);
+	}
+	return R(MA_NONE, 0);
+}
+
+static void map_go(int state)
+{
+	g_map = state;
+	g_map_t = g_map_sel_t = 0;
+	g_sel = 0;
+}
+
+static MenuResult step_map(u32 down, u32 held, const MenuData *d)
+{
+	if (d->ncourses == 0)
+		return R(MA_NONE, 0);
+	g_map_t++;
+	int sel = g_sel;
+	switch (g_map) {
+	case MAP_CONTINUE:
+		if (g_map_t >= CONTINUE_FRAMES)
+			map_go(MAP_WALK);
+		return R(MA_NONE, 0);
+	case MAP_MENU:
+		if ((down & K_DOWN) && g_sel < 3) g_sel++;
+		if ((down & K_UP) && g_sel > 0) g_sel--;
+		if (g_sel != sel)
+			g_map_sel_t = g_map_t;
+		if (down & (KEY_B | KEY_START)) {
+			map_go(MAP_WALK);
+		} else if (down & KEY_A) {
+			if (g_sel == 0) {
+				g_map_world = wm3d_world();
+				map_go(MAP_COINS);
+			} else if (g_sel == 1) {
+				audio_sfx(SFX_BUMP);          // one player only
+			} else if (g_sel == 2) {
+				save_store();
+				map_go(MAP_SAVED);
+			} else {
+				map_go(MAP_ASK);
+			}
+		}
+		return R(MA_NONE, 0);
+	case MAP_COINS:
+		if ((down & (K_LEFT | KEY_L)) && g_map_world > 1) { g_map_world--; audio_sfx(SFX_CURSOR); }
+		if ((down & (K_RIGHT | KEY_R)) && g_map_world < 9) { g_map_world++; audio_sfx(SFX_CURSOR); }
+		if (down & (KEY_B | KEY_START))
+			map_go(MAP_MENU);
+		return R(MA_NONE, 0);
+	case MAP_SAVED:
+		if ((down & (KEY_A | KEY_B)) && g_map_t > 30)
+			map_go(MAP_WALK);
+		return R(MA_NONE, 0);
+	case MAP_ASK:
+		if (down & K_LEFT) g_sel = 0;
+		if (down & K_RIGHT) g_sel = 1;
+		if (g_sel != sel)
+			g_map_sel_t = g_map_t;
+		if (g_map_t > 30) {
+			if ((down & KEY_A) && g_sel == 1)
+				return R(MA_TITLE, 0);
+			if (down & (KEY_A | KEY_B))
+				map_go(MAP_WALK);
+		}
+		return R(MA_NONE, 0);
+	default:
+		break;
+	}
+	int dx = 0, dy = 0;
+	if (held & K_LEFT) dx = -1;     // held: keeps walking
+	if (held & K_RIGHT) dx = 1;
+	if (held & K_UP) dy = -1;
+	if (held & K_DOWN) dy = 1;
+	wm3d_update(dx, dy, d->progress);
+	if (wm3d_arrived())
+		audio_sfx(SFX_MAP_STOP);
+	if (!wm3d_idle())
+		return R(MA_NONE, 0);
+	int c = wm3d_course();
+	if (c >= 0)
+		g_course_sel = c;
+	int a = world_start(d, g_course_sel), b = world_end(d, g_course_sel);
+	if ((down & KEY_R) && b < d->ncourses &&
+	    (g_config.all_open || wg_world_open(d->courses, d->ncourses, d->progress, world_of(d->courses[b]))))
+		return R(MA_WORLD, b);
+	if ((down & KEY_L) && a > 0)
+		return R(MA_WORLD, world_start(d, a - 1));
+	if ((down & KEY_A) && c >= 0)
+		return R(MA_PLAY, c);
+	if (down & KEY_START)
+		map_go(MAP_MENU);
+	return R(MA_NONE, 0);
+}
+
+static const UiBtn SETTINGS_BTN = { 100, 190, 120, 34, "X  Settings", KEY_X, -1 };
+
+static MenuResult step(u32 down, u32 held, const MenuData *d)
 {
 	g_t++;
 	(void)held;
@@ -283,63 +482,60 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 		}
 		if (down & (KEY_START | KEY_A)) {
 			menu_open(MN_FILE, d);
-			audio_sfx(SFX_COIN);
 		}
 		if ((down & KEY_B) && !(held & KEY_SELECT))
 			return R(MA_QUIT, 0);
+		if (down & KEY_TOUCH) {
+			touchPosition t;
+			hidTouchRead(&t);
+			if (ui_hit(&SETTINGS_BTN, 1, t.px, t.py) == 0)
+				down |= KEY_X;
+		}
+		if ((down & KEY_X) && !(down & (KEY_START | KEY_A)))
+			menu_open(MN_SETTINGS, d);
+		break;
+
+	case MN_CREDIT:
+		if (g_t > 30 && (down & (KEY_A | KEY_START | KEY_TOUCH))) {
+			g_config.seen_credit = true;
+			config_store();
+			menu_open(MN_TITLE, d);
+		}
+		break;
+
+	case MN_SETTINGS:
+		if (g_about) {
+			if (g_t > 20 && (down & (KEY_A | KEY_B | KEY_START)))
+				g_about = false, g_t = 1000;
+			break;
+		}
+		if (down & (K_UP | K_DOWN)) {
+			g_sel = (g_sel + (down & K_UP ? 3 : 1)) % 4;
+			g_set_sel_t = g_t;
+		}
+		if (g_sel == 0 && (down & (K_LEFT | K_RIGHT | KEY_A)))
+			g_config.all_open = !g_config.all_open;
+		if (g_sel == 1 || g_sel == 2) {
+			int *v = g_sel == 1 ? &g_config.music : &g_config.sound;
+			if ((down & (K_RIGHT | KEY_A)) && *v < 10) ++*v;
+			if ((down & K_LEFT) && *v > 0) --*v;
+			audio_volume(g_config.music, g_config.sound);
+		}
+		if (g_sel == 3 && (down & KEY_A))
+			g_about = true, g_t = 0;
+		if (g_sel != 3 && (down & (K_LEFT | K_RIGHT | KEY_A)))
+			audio_sfx(SFX_CURSOR);
+		if (down & (KEY_B | KEY_START)) {
+			config_store();
+			menu_open(MN_TITLE, d);
+		}
 		break;
 
 	case MN_FILE:
-		if (g_confirm) {
-			if (down & KEY_A) {
-				save_erase(g_sel);
-				refresh_slots();
-				g_confirm = 0;
-			} else if (down & KEY_B) {
-				g_confirm = 0;
-			}
-			break;
-		}
-		if ((down & (KEY_RIGHT | KEY_DOWN | KEY_CPAD_RIGHT | KEY_CPAD_DOWN)) && g_sel < SAVE_FILES - 1) g_sel++;
-		if ((down & (KEY_LEFT | KEY_UP | KEY_CPAD_LEFT | KEY_CPAD_UP)) && g_sel > 0) g_sel--;
-		if (down & KEY_A) {
-			save_load(g_sel);
-			menu_open(MN_COURSE, d);
-			audio_sfx(SFX_COIN);
-		}
-		if ((down & KEY_X) && g_slot[g_sel].exists)
-			g_confirm = 1;
-		if (down & KEY_B)
-			menu_open(MN_TITLE, d);
-		break;
+		return step_file(down, d);
 
-	case MN_COURSE: {
-		if (d->ncourses == 0)
-			break;
-		int dx = 0, dy = 0;
-		if (down & (KEY_LEFT | KEY_CPAD_LEFT)) dx = -1;
-		if (down & (KEY_RIGHT | KEY_CPAD_RIGHT)) dx = 1;
-		if (down & (KEY_UP | KEY_CPAD_UP)) dy = -1;
-		if (down & (KEY_DOWN | KEY_CPAD_DOWN)) dy = 1;
-		wm3d_update(dx, dy, d->progress);
-		if (wm3d_arrived())
-			audio_sfx(SFX_COIN);
-		if (wm3d_idle()) {
-			int c = wm3d_course();
-			if (c >= 0)
-				g_course_sel = c;
-			int a = world_start(d, g_course_sel), b = world_end(d, g_course_sel);
-			if ((down & KEY_R) && b < d->ncourses)
-				open_world(d, b);
-			if ((down & KEY_L) && a > 0)
-				open_world(d, world_start(d, a - 1));
-			if ((down & KEY_A) && c >= 0)
-				return R(MA_PLAY, c);
-			if (down & KEY_B)
-				menu_open(MN_FILE, d);
-		}
-		break;
-	}
+	case MN_COURSE:
+		return step_map(down, held, d);
 
 	case MN_DEBUG:
 		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_course_sel < d->ncourses - 1) g_course_sel++;
@@ -372,34 +568,56 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 		break;
 
 	case MN_PAUSE:
-		if ((down & (KEY_DOWN | KEY_CPAD_DOWN)) && g_sel < 1) g_sel++;
-		if ((down & (KEY_UP | KEY_CPAD_UP)) && g_sel > 0) g_sel--;
+		if (g_ask) {
+			int was = g_ask_sel;
+			g_ask_t++;
+			if (down & K_LEFT) g_ask_sel = 0;
+			if (down & K_RIGHT) g_ask_sel = 1;
+			if (was != g_ask_sel) {
+				g_ask_sel_t = g_ask_t;
+				audio_sfx(SFX_CURSOR);
+			}
+			if (g_ask_t > 30 && (down & KEY_A) && g_ask_sel == 1)
+				return R(MA_EXIT, 0);
+			if (g_ask_t > 30 && (down & (KEY_A | KEY_B)))
+				g_ask = 0;
+			break;
+		}
+		if ((down & K_DOWN) && g_sel < 1) g_sel++;
+		if ((down & K_UP) && g_sel > 0) g_sel--;
 		if (down & (KEY_START | KEY_B))
 			return R(MA_RESUME, 0);
-		if (down & KEY_A)
-			return R(g_sel == 0 ? MA_RESUME : MA_EXIT, 0);
+		if (down & KEY_A) {
+			if (g_sel == 0)
+				return R(MA_RESUME, 0);
+			g_ask = 63;
+			g_ask_t = g_ask_sel = g_ask_sel_t = 0;
+		}
 		break;
 
 	case MN_CLEAR:
 		// the time bonus counts into the score; A skips the count, then continues
+		if (g_clear_shown < d->time_bonus && g_t < 60)
+			break;
 		if (g_clear_shown < d->time_bonus) {
+			if (g_clear_shown == 0)
+				audio_sfx(SFX_COUNT_UP);
 			g_clear_shown += 100;
 			if (g_clear_shown > d->time_bonus)
 				g_clear_shown = d->time_bonus;
-			if ((g_t & 3) == 0)
-				audio_sfx(SFX_COIN);
 			if (down & KEY_A)
 				g_clear_shown = d->time_bonus;
-		} else if (g_t > 20 && (down & (KEY_A | KEY_START))) {
-			return R(MA_CONTINUE, 0);
+			if (g_clear_shown == d->time_bonus)
+				audio_sfx_stop(SFX_COUNT_UP);
+			g_t = 100;
+		} else if (g_t > 190 || (g_t > 110 && (down & (KEY_A | KEY_START)))) {
+			return R(MA_CONTINUE, 0);       // by itself, as in the game
 		}
 		break;
 
 	case MN_GAMEOVER:
-		if ((down & (KEY_DOWN | KEY_UP | KEY_CPAD_DOWN | KEY_CPAD_UP)) && g_t > 30)
-			g_sel ^= 1;
-		if ((down & KEY_A) && g_t > 30)
-			return R(g_sel == 0 ? MA_RETRY : MA_EXIT, 0);
+		if (g_t > 300 || (g_t > 90 && (down & (KEY_A | KEY_START))))
+			return R(MA_RETRY, 0);
 		break;
 
 	case MN_NONE:
@@ -415,12 +633,40 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 
 // ------------------------------------------------------------ drawing: top screen
 
-static float bounce(void) { return sinf(g_t * 0.15f) * 3.0f; }
+MenuResult menu_update(u32 down, u32 held, const MenuData *d)
+{
+	MenuId id = g_id;
+	int sel = g_sel, course = g_course_sel, confirm = g_fs, map = g_map, ask = g_ask;
+	MenuResult r = step(down, held, d);
+	if (r.act == MA_PLAY) {
+		audio_sfx(SFX_COURSE_IN);
+		audio_sfx(SFX_LETS_GO);
+	} else if (g_id != id || r.act != MA_NONE || g_fs != confirm || g_map != map || g_ask != ask) {
+		if (id == MN_TITLE && (down & (KEY_A | KEY_START)))
+			audio_sfx(SFX_START);
+		else if (down & KEY_B)
+			audio_sfx(SFX_BACK);
+		else if (down & (KEY_A | KEY_START | KEY_X | KEY_Y))
+			audio_sfx(SFX_DECIDE);
+	} else if (g_sel != sel || (g_course_sel != course && id != MN_COURSE)) {
+		audio_sfx(SFX_CURSOR);
+	}
+	return r;
+}
+
+#define CREDIT "NSMBW 3DS\nMade by MiniBandit\ngithub.com/\nMiniBandit/NSMBW-3DS"
 
 static void top_title(const MenuData *d)
 {
-	(void)d;
-	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0x18, 0x30, 0x70, 255));
+	if (!d->scene)
+		C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0x18, 0x30, 0x70, 255));
+	if (g_no_files) {
+		// without the game's files every model, layout and map is missing, and
+		// courses fall back to flat pictures: say so instead of looking broken
+		txt(0, "Game files not found on the SD card", 200, 90, 0.6f, COL(255, 255, 255, 255), C2D_AlignCenter);
+		txt(0, "Copy the disc's files to /nsmbw/files (make sd)", 200, 118, 0.45f, COL(255, 255, 255, 255), C2D_AlignCenter);
+		return;
+	}
 	if (!g_title)
 		return;
 	// The layout's own animations: inTitle (logo), then inPress (the "Press" text
@@ -457,10 +703,17 @@ static int g_fs_sel_t[SAVE_FILES], g_fs_confirm_t;
 // The game's shared menu backdrop (Layout/sequenceBG): layered hills and clouds that scroll.
 static void seq_background(float cx, float cy, float w, float h)
 {
+	Layout *fresh = NULL;
 	if (!g_seqbg)
-		g_seqbg = layout_load("sdmc:/nsmbw/files/Layout/sequenceBG/sequenceBG.arc", NULL);
+		fresh = g_seqbg = layout_load("sdmc:/nsmbw/files/Layout/sequenceBG/sequenceBG.arc", NULL);
 	if (!g_seqbg)
 		return;
+	if (fresh) {                // the hills and clouds come from an archive of their own
+		static const char *const pic[7][2] = { { "P_BG0", "msk_BG00.tpl" }, { "P_BG1", "msk_BG10.tpl" }, { "P_BG2", "msk_BG20.tpl" },
+			{ "P_BG3", "msk_BG30.tpl" }, { "P_BG4", "msk_BG40.tpl" }, { "P_BG5", "msk_BG50.tpl" }, { "P_cloud", "msk_cloud.tpl" } };
+		for (int i = 0; i < 7; i++)
+			layout_swap_texture(g_seqbg, pic[i][0], GAME_FILES "/Layout/textures/sequenceBGTexture.arc", pic[i][1]);
+	}
 	static const char *const names[] = { "BG00", "BG10", "BG20", "BG30", "BG40", "BG50", "cloud" };
 	int anims[8], n = 0;
 	float frames[8];
@@ -484,12 +737,21 @@ static bool fs_load(void)
 	if (!g_fsb)
 		return false;
 	msg_load_disc();
-	static const char *const hide[] = { "N_Multi_00", "N_MultiCoin_00", "P_arrow_00", "P_copy_00", "T_copy_00",
-	                                    "P_back_00", "N_back", NULL };
+	static const char *const hide[] = { "N_Multi_00", "N_MultiCoin_00", "P_arrow_00", NULL };
 	for (int i = 0; hide[i]; i++)
 		layout_set_visible(g_fsb, hide[i], false);
 	layout_set_text(g_fsb, "T_title_00", msg_get(242));
-	layout_set_text(g_fsb, "T_delete_01", msg_get(233));
+	char b[48];
+	snprintf(b, sizeof b, "X %s", msg_get(233));
+	layout_set_text(g_fsb, "T_delete_01", b);
+	snprintf(b, sizeof b, "Y  %s", msg_get(231));
+	layout_set_text(g_fsb, "T_copy_00", b);
+	snprintf(b, sizeof b, "B  %s", msg_get(107));
+	layout_set_text(g_fsb, "T_back_00", b);
+	layout_nudge(g_fsb, "N_titlePos_00", -SCREEN_SPREAD, 0);
+	layout_nudge(g_fsb, "N_back", SCREEN_SPREAD, 0);
+	layout_nudge(g_fsb, "P_copy_00", SCREEN_SPREAD, 0);
+	layout_nudge(g_fsb, "P_delete_00", -SCREEN_SPREAD, 0);
 	layout_set_text(g_fsb, "T_cansel_00", msg_get(232));
 	layout_set_text(g_fsb, "T_cansel_01", msg_get(232));
 	layout_set_text(g_fsb, "T_ok_00", msg_get(234));
@@ -507,7 +769,7 @@ static bool fs_load(void)
 		layout_set_text(g_df[i], "T_fileNumber_01", num);
 		layout_set_visible(g_df[i], "N_save", false);
 		layout_set_visible(g_df[i], "N_starIcon_00", false);   // the game's per-world star icons: not tracked
-		layout_set_visible(g_df[i], "P_mario_00", false);      // lives are not saved
+		layout_set_text(g_df[i], "T_x_00", "x");
 	}
 	return true;
 }
@@ -532,25 +794,27 @@ static void file_screen(float cx, float cy)
 		g_fs_sel_t[0] = g_fs_sel_t[1] = g_fs_sel_t[2] = g_t;
 		g_fs_last_sel = g_sel;
 	}
-	if (g_fs_last_confirm != g_confirm) {
+	if (g_fs_last_confirm != g_fs) {
 		g_fs_confirm_t = g_t;
-		g_fs_last_confirm = g_confirm;
+		g_fs_last_confirm = g_fs;
 	}
 	seq_background(cx, cy, 608 * FS_S, 456 * FS_S);
 	Layout *B = g_fsb;
-	bool ask = g_confirm != 0;
-	layout_set_visible(B, "W_info_00", ask);
-	layout_set_visible(B, "T_info_00", ask);
-	layout_set_visible(B, "T_info_01", ask);
+	static const int MSG[] = { 0, 235, 237, 239, 236, 238, 0 };
+	int msg = g_fs == FS_DONE ? g_fs_msg : MSG[g_fs];
+	bool info = g_fs != FS_PICK, ask = g_fs == FS_COPY_ASK || g_fs == FS_ERASE_ASK;
+	layout_set_visible(B, "W_info_00", info);
 	layout_set_visible(B, "N_buttonPos_00", ask);
-	if (ask) {
-		layout_set_text(B, "T_info_00", msg_get(238));
-		layout_set_text(B, "T_info_01", msg_get(238));
+	layout_set_visible(B, "P_copy_00", !info);
+	layout_set_visible(B, "P_delete_00", !info);
+	if (info) {
+		layout_set_text(B, "T_info_00", msg_get(msg));
+		layout_set_text(B, "T_info_01", msg_get(msg));
 	}
 	int a_in = layout_anim(B, "inWindow"), a_loop = layout_anim(B, "loopWindow"), a_files = layout_anim(B, "inFiles");
 	int a_info = layout_anim(B, "inInfoWindow"), a_btn = layout_anim(B, "inButton");
-	int anims[6], n = 0;
-	float frames[6];
+	int anims[8], n = 0;
+	float frames[8];
 	int win_n = a_in >= 0 ? layout_anim_frames(B, a_in) : 0, loop_n = a_loop >= 0 ? layout_anim_frames(B, a_loop) : 0;
 	if (g_t < win_n) {
 		anims[n] = a_in; frames[n++] = (float)g_t;
@@ -560,11 +824,22 @@ static void file_screen(float cx, float cy)
 	if (a_files >= 0) {
 		anims[n] = a_files; frames[n++] = hold_frame(B, a_files, g_t);
 	}
-	if (ask) {
-		if (a_info >= 0) { anims[n] = a_info; frames[n++] = hold_frame(B, a_info, g_t - g_fs_confirm_t); }
-		if (a_btn >= 0) { anims[n] = a_btn; frames[n++] = hold_frame(B, a_btn, g_t - g_fs_confirm_t); }
+	int groups[8];
+	for (int i = 0; i < n; i++)
+		groups[i] = -1;
+	int since = g_t - g_fs_confirm_t;
+	if (info && a_info >= 0) { anims[n] = a_info; frames[n] = hold_frame(B, a_info, since); groups[n++] = -1; }
+	if (ask && a_btn >= 0) {
+		if (since < layout_anim_frames(B, a_btn)) {
+			anims[n] = a_btn; frames[n] = (float)since; groups[n++] = -1;
+		} else {
+			int on = layout_anim(B, "onButton"), off = layout_anim(B, "offButon");
+			int g0 = layout_group(B, "G00_noButton"), g1 = layout_group(B, "G01_yesButton");
+			anims[n] = g_fs_btn == 0 ? on : off; frames[n] = hold_frame(B, anims[n], since); groups[n++] = g0;
+			anims[n] = g_fs_btn == 1 ? on : off; frames[n] = hold_frame(B, anims[n], since); groups[n++] = g1;
+		}
 	}
-	layout_pose(B, n, anims, frames);
+	layout_pose_groups(B, n, anims, frames, groups);
 	layout_draw(B, cx, cy, 608 * FS_S, 456 * FS_S);
 	// the three save slots at the game's slot positions
 	for (int i = 0; i < SAVE_FILES; i++) {
@@ -578,11 +853,13 @@ static void file_screen(float cx, float cy)
 			char num[4];
 			snprintf(num, sizeof num, "%d", g_slot[i].world);
 			layout_set_text(D, "T_worldNumber_01", num);
+			snprintf(num, sizeof num, "%d", g_slot[i].lives);
+			layout_set_text(D, "T_zanki_00", num);
 		}
 		int ao = layout_anim(D, "onDateFile"), ai = layout_anim(D, "idleDateFile"), af = layout_anim(D, "offDateFile");
 		int dt = g_t - g_fs_sel_t[i], an[1], k = 0;
 		float fr[1];
-		if (i == g_sel && !ask) {
+		if (i == g_sel && !ask && g_fs != FS_DONE) {
 			int non = ao >= 0 ? layout_anim_frames(D, ao) : 0, nid = ai >= 0 ? layout_anim_frames(D, ai) : 0;
 			if (dt < non) { an[0] = ao; fr[0] = (float)dt; k = 1; }
 			else if (nid > 0) { an[0] = ai; fr[0] = (float)((dt - non) % nid); k = 1; }
@@ -604,6 +881,8 @@ static void top_file(const MenuData *d)
 static void top_course(const MenuData *d)
 {
 	sky(TOP_W, TOP_H);
+	if (wm3d_ready())
+		C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0, 0, 0, 255));
 	if (d->ncourses == 0) {
 		txt(0, "No courses found", 200, 110, 0.9f, col_white(), C2D_AlignCenter);
 		return;
@@ -615,13 +894,25 @@ static void top_course(const MenuData *d)
 		return;
 	}
 	wm3d_draw(d->progress);
-	char line[64];
-	snprintf(line, sizeof line, "WORLD %d", wm3d_world());
-	txt(0, line, 200, 8, 0.8f, col_white(), C2D_AlignCenter);
-	if (wm3d_idle() && wm3d_course() >= 0) {
-		course_label(d->courses[wm3d_course()], line, sizeof line);
-		txt(0, line, 200, 212, 0.65f, col_white(), C2D_AlignCenter);
+	int c = wm3d_idle() ? wm3d_course() : -1;
+	const char *name = c >= 0 ? d->courses[c] : NULL;
+	int since = g_t - g_map_open_t;
+	if (g_map == MAP_COINS) {
+		coins_draw(g_map_world, d->courses, d->ncourses, d->progress, g_map_t);
+		return;
 	}
+	mapui_draw(&(MapUi){ .lives = g_map == MAP_CONTINUE ? 0 : d->lives, .world = wm3d_world(), .course = name,
+	                     .stars = c >= 0 ? d->progress[c] >> 1 : 0,
+	                     .flag = name && d->flag_course && !strncmp(name, d->flag_course, 5), .t = since,
+	                     .menu = g_map == MAP_MENU });
+	if (g_map == MAP_MENU)
+		mapmenu_draw(g_sel, g_map_t, g_map_sel_t, true);
+	else if (g_map == MAP_ASK)
+		ask_draw(61, true, g_sel, g_map_t, g_map_sel_t);
+	else if (g_map == MAP_SAVED)
+		ask_draw(52, false, 0, g_map_t, 0);
+	else if (g_map == MAP_CONTINUE)
+		continue_draw(g_continues, d->lives, g_map_t);
 }
 
 static void top_debug(const MenuData *d)
@@ -647,6 +938,28 @@ static void top_inspect(const MenuData *d)
 	C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0x30, 0x30, 0x38, 255));
 	if (g_insp)
 		layout_draw(g_insp, 200, 120, 400, 240);
+}
+
+// The first start's window, and "About" in the settings.
+static void top_credit(void)
+{
+	seq_background(200, 120, 608 * FS_S, 456 * FS_S);
+	ask_text_draw(CREDIT, false, 0, g_t, 0);
+}
+
+// The settings: the file screen's title strip over its moving hills, and the
+// map menu's window with its four buttons.
+static void top_settings(void)
+{
+	seq_background(200, 120, 608 * FS_S, 456 * FS_S);
+	char row[4][48];
+	snprintf(row[0], sizeof row[0], g_config.all_open ? "Courses  All open" : "Courses  Story");
+	snprintf(row[1], sizeof row[1], "Music  %d", g_config.music);
+	snprintf(row[2], sizeof row[2], "Sounds  %d", g_config.sound);
+	snprintf(row[3], sizeof row[3], "About");
+	settings_draw((const char *const[4]){ row[0], row[1], row[2], row[3] }, g_sel, g_about ? 1000 : g_t, g_about ? 0 : g_set_sel_t);
+	if (g_about)
+		ask_text_draw(CREDIT, false, 0, g_t, 0);
 }
 
 static void dim(float a)
@@ -730,6 +1043,8 @@ static void top_pause(const MenuData *d)
 	}
 	layout_pose_groups(L, n, anims, frames, groups);
 	layout_draw(L, 200, 120, 400, 240);
+	if (g_ask)
+		ask_draw(g_ask, true, g_ask_sel, g_ask_t, g_ask_sel_t);
 }
 
 // ---- course clear / game over / time up: the game's own banners ----
@@ -810,10 +1125,6 @@ static void top_gameover(const MenuData *d)
 	(void)d;
 	dim(g_t < 40 ? g_t / 40.0f * 0.8f : 0.8f);
 	draw_banner(EB_OVER, "inText", "loopText");
-	if (g_t > 30) {
-		txt(0, "Continue", 200, 156, 0.8f, g_sel == 0 ? col_gold() : col_white(), C2D_AlignCenter);
-		txt(0, "Quit course", 200, 184, 0.8f, g_sel == 1 ? col_gold() : col_white(), C2D_AlignCenter);
-	}
 }
 
 static void top_timeup(const MenuData *d)
@@ -834,9 +1145,10 @@ void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
 {
 	C2D_TextBufClear(g_tb[0]);
 	C2D_TextBufClear(g_tb[1]);
-	if (!overlay(g_id))
+	if (!overlay(g_id) && !(g_id == MN_TITLE && d->scene))
 		C2D_TargetClear(top, COL(0x18, 0x30, 0x70, 255));
-	C2D_SceneBegin(top);
+	screen_begin(top);
+	r3d_state_2d();   // the sky behind the map must not write depth
 	switch (g_id) {
 	case MN_TITLE:   top_title(d); break;
 	case MN_FILE:    top_file(d); break;
@@ -847,7 +1159,15 @@ void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
 	case MN_CLEAR:   top_clear(d); break;
 	case MN_GAMEOVER: top_gameover(d); break;
 	case MN_TIMEUP:  top_timeup(d); break;
+	case MN_CREDIT:  top_credit(); break;
+	case MN_SETTINGS: top_settings(); break;
 	case MN_NONE:    break;
 	}
-	C2D_TargetClear(bot, COL(0, 0, 0, 255));   // nothing is drawn on the bottom screen
+	C2D_TargetClear(bot, COL(0, 0, 0, 255));   // but for the title's one button it stays empty
+	if (g_id == MN_TITLE) {
+		Layout *l = screen_layout("corseSelectMenu");
+		C2D_SceneBegin(bot);
+		if (l)
+			layout_text(l, "T_corseSelect_01", "X  Settings", 160, 207, 20, col_white(), 1);
+	}
 }

@@ -123,6 +123,28 @@ int main(void)
 	secret[p6] = true;
 	wg_state(&g, cleared, secret, open, avail);
 	assert(ways_to(&g, p6, open, k1, &w) == 1);
+	// the secret exit alone opens no other road
+	cleared[p6] = false;
+	wg_state(&g, cleared, secret, open, avail);
+	assert(ways_to(&g, p6, open, k1, &w) == 1);
+	// the next world waits for the last course of the one before
+	{
+		static const char names[5][8] = { "01-01", "01-24", "02-01", "04-24", "04-38" };
+		unsigned char pr[5] = { 1, 0, 0, 1, 0 };
+		assert(wg_world_open(names, 5, pr, 1) && !wg_world_open(names, 5, pr, 2) && !wg_world_open(names, 5, pr, 5));
+		pr[1] = pr[4] = 1;
+		assert(wg_world_open(names, 5, pr, 2) && wg_world_open(names, 5, pr, 5) && !wg_world_open(names, 5, pr, 3));
+	}
+	// buildings: the bone's name less its number is the model
+	char b[32];
+	float yaw = -1;
+	assert(wg_building("cobKinokoRed3", b, sizeof b, &yaw) && !strcmp(b, "cobKinokoRed") && yaw == 0);
+	assert(wg_building("cobKinoko1up0", b, sizeof b, &yaw) && !strcmp(b, "cobKinoko1up"));
+	assert(wg_building("cobCastle", b, sizeof b, &yaw) && !strcmp(b, "cobCastle") && yaw == 0);
+	assert(wg_building("cobCannon00", b, sizeof b, &yaw) && !strcmp(b, "cobCannon") && yaw == 0);
+	assert(wg_building("cobKoopaShip90", b, sizeof b, &yaw) && !strcmp(b, "cobKoopaShip") && yaw == 90);
+	assert(!wg_building("W1C0", b, sizeof b, &yaw) && !wg_building("cob", b, sizeof b, &yaw));
+	assert(!wg_building("cob12", b, sizeof b, &yaw) && !wg_building("cobCastle", b, 5, &yaw));
 	puts("wmgraph ok");
 	return 0;
 }

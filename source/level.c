@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "level.h"
+#include "gamefiles.h"
 
 typedef struct {
 	char magic[4];
@@ -15,7 +16,7 @@ typedef struct {
 
 static void *read_file(const char *path, size_t *size)
 {
-	FILE *f = fopen(path, "rb");
+	FILE *f = data_fopen(path);
 	if (!f)
 		return NULL;
 	fseek(f, 0, SEEK_END);
@@ -32,9 +33,36 @@ static void *read_file(const char *path, size_t *size)
 	return buf;
 }
 
+// What follows the theme: event tiles and paths. Older files end before it.
+static void read_tail(Level *lv, const u8 *q, const u8 *end)
+{
+	for (int i = 0; i < 5; i++)
+		lv->event_cell[i] = LV_EMPTY;
+	if (q + 2 > end)
+		return;
+	int n = q[0] | q[1] << 8;
+	q += 2;
+	if (q + n * 2 + 2 > end)
+		return;
+	for (int i = 0; i < n && i < 5; i++)
+		lv->event_cell[i] = (u16)(q[i * 2] | q[i * 2 + 1] << 8);
+	q += n * 2;
+	n = q[0] | q[1] << 8;
+	q += 2;
+	for (int i = 0; i < n && q + 6 <= end; i++) {
+		LvPath p = { .id = (u16)(q[0] | q[1] << 8), .count = (u16)(q[2] | q[3] << 8),
+		             .flags = (u16)(q[4] | q[5] << 8), .node = (const LvNode *)(q + 6) };
+		q += 6 + p.count * sizeof(LvNode);
+		if (q > end)
+			return;
+		if (p.count && lv->npath < (int)(sizeof lv->path / sizeof *lv->path))
+			lv->path[lv->npath++] = p;
+	}
+}
+
 bool level_load(Level *lv, const char *name, const char **err)
 {
-	char path[64];
+	char path[64], where[128];
 	memset(lv, 0, sizeof *lv);
 	snprintf(lv->name, sizeof lv->name, "%s", name);
 
@@ -43,7 +71,7 @@ bool level_load(Level *lv, const char *name, const char **err)
 	u8 *b = read_file(path, &size);
 	if (!b) { *err = "level file missing"; return false; }
 	const LvHeader *hd = (const LvHeader *)b;
-	if (size < sizeof *hd || memcmp(hd->magic, "NLV2", 4) != 0) {
+	if (size < sizeof *hd || memcmp(hd->magic, "NLV5", 4) != 0) {
 		free(b);
 		*err = "bad level file";
 		return false;
@@ -79,6 +107,22 @@ bool level_load(Level *lv, const char *name, const char **err)
 		lv->qblock_cell = q == 0xFFFF ? -1 : q;
 		lv->brick_cell = br == 0xFFFF ? -1 : br;
 	}
+	if ((size_t)(p - b) + 8 + (size_t)lv->nzone * sizeof(LvBg[2]) <= size)
+	{
+		lv->zone_bg = (const LvBg (*)[2])(p + 8);
+		const u8 *q = p + 8 + (size_t)lv->nzone * sizeof(LvBg[2]);
+		if ((size_t)(q - b) + 2 <= size) {
+			int n = q[0] | q[1] << 8;
+			if ((size_t)(q - b) + 2 + (size_t)n * sizeof(LvLoc) <= size) {
+				lv->loc = (const LvLoc *)(q + 2);
+				lv->nloc = n;
+				q += 2 + (size_t)n * sizeof(LvLoc);
+				if ((size_t)(q - b) + 2 <= size)
+					lv->theme = q[0] | q[1] << 8;
+				read_tail(lv, q + 2, b + size);
+			}
+		}
+	}
 	if ((size_t)(p - b) > size) {
 		level_free(lv);
 		*err = "truncated level file";
@@ -95,7 +139,7 @@ bool level_load(Level *lv, const char *name, const char **err)
 	level_reset(lv);
 
 	snprintf(path, sizeof path, "romfs:/lv/%s.t3x", name);
-	lv->sheet = C2D_SpriteSheetLoad(path);
+	lv->sheet = C2D_SpriteSheetLoad(data_path(path, where, sizeof where));
 	if (!lv->sheet) {
 		level_free(lv);
 		*err = "tile sheet missing";
@@ -105,7 +149,7 @@ bool level_load(Level *lv, const char *name, const char **err)
 	C3D_TexSetFilter(lv->img.tex, GPU_NEAREST, GPU_NEAREST);
 	if (lv->bga != 0xFFFF) {
 		snprintf(path, sizeof path, "romfs:/lv/bgA_%04X.t3x", lv->bga);
-		lv->bg_sheet = C2D_SpriteSheetLoad(path);
+		lv->bg_sheet = C2D_SpriteSheetLoad(data_path(path, where, sizeof where));
 		if (lv->bg_sheet) {
 			lv->bg_img = C2D_SpriteSheetGetImage(lv->bg_sheet, 0);
 			C3D_TexSetFilter(lv->bg_img.tex, GPU_LINEAR, GPU_LINEAR);
@@ -164,6 +208,22 @@ const LvEntrance *level_entrance(const Level *lv, int id)
 	return NULL;
 }
 
+const LvLoc *level_loc(const Level *lv, int id)
+{
+	for (int i = 0; i < lv->nloc; i++)
+		if (lv->loc[i].id == id)
+			return &lv->loc[i];
+	return NULL;
+}
+
+const LvPath *level_path(const Level *lv, int id)
+{
+	for (int i = 0; i < lv->npath; i++)
+		if (lv->path[i].id == id)
+			return &lv->path[i];
+	return NULL;
+}
+
 const LvZone *level_zone_at(const Level *lv, float x, float y)
 {
 	for (int i = 0; i < lv->nzone; i++) {
@@ -174,9 +234,17 @@ const LvZone *level_zone_at(const Level *lv, float x, float y)
 	return NULL;
 }
 
+const LvZone *level_zone(const Level *lv, int id)
+{
+	for (int i = 0; i < lv->nzone; i++)
+		if (lv->zone[i].id == id)
+			return &lv->zone[i];
+	return NULL;
+}
+
 int level_list(char names[][16], int max)
 {
-	FILE *f = fopen("romfs:/lv/index.txt", "r");
+	FILE *f = data_fopen("romfs:/lv/index.txt");
 	if (!f)
 		return 0;
 	int n = 0;

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "u8arc.h"
+#include "gamefiles.h"
 
 static unsigned be32(const unsigned char *p) { return (unsigned)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
 
@@ -28,7 +29,7 @@ bool u8_open_mem(U8Arc *a, unsigned char *buf, unsigned size)
 
 bool u8_open_file(U8Arc *a, const char *path)
 {
-	FILE *f = fopen(path, "rb");
+	FILE *f = game_fopen(path);
 	if (!f)
 		return false;
 	fseek(f, 0, SEEK_END);

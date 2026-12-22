@@ -3,10 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include "brres.h"
+#include "gxtex.h"
 
 struct Brres {
 	uint8_t *d;
 	size_t n;
+	int shares;               // owners besides the first (brres_share)
 };
 
 // ---- bounds-checked big-endian reads (out of range reads give 0)
@@ -88,9 +90,19 @@ Brres *brres_open(uint8_t *data, size_t size)
 	return b;
 }
 
+Brres *brres_share(Brres *b)
+{
+	if (b)
+		b->shares++;
+	return b;
+}
+
+bool brres_is_shared(const Brres *b) { return b && b->shares > 0; }
+
 void brres_free(Brres *b)
 {
-	if (!b) return;
+	if (!b || b->shares-- > 0)
+		return;
 	free(b->d);
 	free(b);
 }
@@ -123,6 +135,21 @@ bool brres_texture(const Brres *b, const char *name, int *fmt, int *w, int *h, c
 	*h = (int)u16(b, o + 0x1E);
 	*fmt = (int)u32(b, o + 0x20);
 	if (*w <= 0 || *h <= 0 || src >= b->n)
+		return false;
+	*px = b->d + src;
+	return true;
+}
+
+bool brres_palette(const Brres *b, const char *name, int *fmt, int *n, const uint8_t **px)
+{
+	size_t g = root_group(b, "Palettes(NW4R)");
+	size_t o = g ? group_find(b, g, name) : 0;
+	if (!o)
+		return false;
+	size_t src = o + u32(b, o + 0x10);
+	*fmt = (int)u32(b, o + 0x18);
+	*n = (int)u16(b, o + 0x1C);
+	if (*n <= 0 || src + (size_t)*n * 2 > b->n)
 		return false;
 	*px = b->d + src;
 	return true;
@@ -223,6 +250,467 @@ static float arr_get(const Brres *b, const Arr *a, int i, int c)
 }
 
 typedef struct { int pos, uv, nvert; } Dummy;
+
+// ---- material shaders
+
+typedef struct { int32_t bp[256]; int16_t reg[4][4], k[4][4]; int texsrc[8]; bool have41, have40; } GxState;
+
+// Reads the BP and XF writes in a display list.
+static void gx_scan(const Brres *b, size_t p, size_t end, GxState *g)
+{
+	uint32_t mask = 0xFFFFFF;
+	if (end > b->n) end = b->n;
+	while (p + 5 <= end) {
+		unsigned op = u8(b, p);
+		if (op == 0x61) {
+			unsigned r = u8(b, p + 1);
+			uint32_t v = u32(b, p + 1) & 0xFFFFFF;
+			p += 5;
+			if (r == 0xFE) { mask = v; continue; }
+			v = ((uint32_t)g->bp[r] & ~mask) | (v & mask);
+			mask = 0xFFFFFF;
+			g->bp[r] = (int32_t)v;
+			if (r == 0x41) g->have41 = true;
+			if (r == 0x40) g->have40 = true;
+			if (r >= 0xE0 && r <= 0xE7) {     // colour registers; bit 23: a constant
+				int16_t *c = (v >> 23) & 1 ? g->k[(r - 0xE0) / 2] : g->reg[(r - 0xE0) / 2];
+				int lo = (int)(v & 0x7FF), hi = (int)((v >> 12) & 0x7FF);
+				if (lo & 0x400) lo -= 0x800;
+				if (hi & 0x400) hi -= 0x800;
+				if (r & 1) c[2] = (int16_t)lo, c[1] = (int16_t)hi;
+				else c[0] = (int16_t)lo, c[3] = (int16_t)hi;
+			}
+		} else if (op == 0x10) {
+			unsigned n = (unsigned)u16(b, p + 1) + 1, a = (unsigned)u16(b, p + 3);
+			for (unsigned i = 0; i < n && i < 16; i++)
+				if (a + i >= 0x1040 && a + i < 0x1048)
+					g->texsrc[a + i - 0x1040] = (int)((u32(b, p + 5 + 4 * i) >> 7) & 31);
+			p += 5 + 4 * (size_t)n;
+		} else if (op == 0x08) {
+			p += 6;
+		} else if (op == 0) {
+			p++;
+		} else {
+			break;
+		}
+	}
+}
+
+static float konst(const GxState *g, int sel, int ch)
+{
+	if (sel < 8) return (float)(8 - sel) / 8.0f;
+	if (sel >= 12 && sel < 16) return (float)g->k[sel - 12][ch] / 255.0f;
+	if (sel >= 16) return (float)g->k[(sel - 16) & 3][(sel - 16) >> 2] / 255.0f;
+	return 1.0f;
+}
+
+// One colour stage's result in channel ch for texture value t, with the
+// vertex colour taken as white (it is multiplied in later).
+static bool layer_name(const Brres *b, size_t mo, int i, char *out, size_t n)
+{
+	size_t t = mo + (size_t)s32(b, mo + 0x30) + 0x34 * (size_t)i;
+	name_at(b, t + (size_t)s32(b, t), out, n);
+	return strncmp(out, "lm_", 3) && strncmp(out, "texMask", 7) && !strstr(out, "env");
+}
+
+// One colour channel of the stage that draws the picture, with the picture at t.
+static float tev_rgb(const GxState *g, uint32_t env, int kc, int ch, float t)
+{
+	float v[4];
+	for (int i = 0; i < 4; i++) {
+		int s = (int)(env >> (12 - 4 * i)) & 15;
+		switch (s) {
+		case 0: v[i] = i == 3 ? 0.0f : 1.0f; break;            // the stage before
+		case 2: case 4: case 6: v[i] = (float)g->reg[s / 2][ch] / 255.0f; break;
+		case 3: case 5: case 7: v[i] = (float)g->reg[s / 2][3] / 255.0f; break;
+		case 8: v[i] = t; break;
+		case 10: v[i] = i == 3 ? 0.0f : 1.0f; break;           // added by the one who draws
+		case 13: v[i] = 0.5f; break;
+		case 14: v[i] = konst(g, kc, ch); break;
+		case 15: v[i] = 0.0f; break;
+		default: v[i] = 1.0f; break;
+		}
+	}
+	static const float scale[4] = { 1.0f, 2.0f, 4.0f, 0.5f };
+	float r = (v[3] + v[0] * (1.0f - v[2]) + v[1] * v[2]) * scale[(env >> 20) & 3];
+	return r < 0 ? 0 : r > 1 ? 1 : r;
+}
+
+// Icicles get all their colour from the shine on them; this is its average.
+#define ICE_SHINE 0.25f
+
+// One colour channel of what the material's shader makes: run every stage with
+// the picture (layer `pic`) at t. The first light map and the masks count as full
+// on, everything else a texture adds (highlights, reflections) as off.
+static float tev_run(const Brres *b, size_t mo, int ntex, const GxState *g, int ns, int pic, int ch, float t)
+{
+	float cr[4], ar[4];                       // previous, C0, C1, C2 and their alphas
+	bool lit = false;
+	cr[0] = ar[0] = 0.0f;
+	for (int i = 1; i < 4; i++) {
+		cr[i] = (float)g->reg[i][ch] / 255.0f;
+		ar[i] = (float)g->reg[i][3] / 255.0f;
+	}
+	static const float scale[4] = { 1.0f, 2.0f, 4.0f, 0.5f };
+	for (int s = 0; s < ns; s++) {
+		uint32_t ce = (uint32_t)g->bp[0xC0 + 2 * s], ae = (uint32_t)g->bp[0xC1 + 2 * s];
+		uint32_t od = (uint32_t)g->bp[0x28 + s / 2] >> (12 * (s & 1));
+		uint32_t ks = (uint32_t)g->bp[0xF6 + s / 2] >> (4 + 10 * (s & 1));
+		int map = (od >> 6) & 1 ? (int)(od & 7) : -1;
+		float tex = 0.0f, ta = 1.0f;
+		if (map >= 0 && map == pic) {
+			tex = t;
+		} else if (map >= 0 && map < ntex) {
+			char nm[40];
+			if (!layer_name(b, mo, map, nm, sizeof nm)) {
+				if (!strncmp(nm, "lm_", 3)) {
+					tex = lit ? 0.0f : 1.0f;
+					lit = true;
+				} else if (!strncmp(nm, "texMask", 7)) {
+					tex = 1.0f;
+				} else if (!strncmp(nm, "turara_env", 10)) {
+					tex = ICE_SHINE;
+				}
+			}
+		}
+		float v[4], a[4];
+		for (int i = 0; i < 4; i++) {
+			int c = (int)(ce >> (12 - 4 * i)) & 15;
+			v[i] = c < 8 ? (c & 1 ? ar[c >> 1] : cr[c >> 1]) : c == 8 ? tex : c == 9 ? ta : c == 13 ? 0.5f
+			     : c == 14 ? konst(g, (int)(ks & 31), ch) : c == 15 ? 0.0f : 1.0f;
+			c = (int)(ae >> (13 - 3 * i)) & 7;
+			a[i] = c < 4 ? ar[c] : c == 4 ? ta : c == 6 ? konst(g, (int)((ks >> 5) & 31), 3) : c == 7 ? 0.0f : 1.0f;
+		}
+		for (int k = 0; k < 2; k++) {
+			uint32_t e = k ? ae : ce;
+			const float *q = k ? a : v;
+			int bias = (int)(e >> 16) & 3;
+			float mix = q[0] * (1.0f - q[2]) + q[1] * q[2], r;
+			if (bias == 3)                    // a comparison: not modelled, keep d
+				r = q[3];
+			else
+				r = (q[3] + ((e >> 18) & 1 ? -mix : mix) + (bias == 1 ? 0.5f : bias == 2 ? -0.5f : 0.0f)) * scale[(e >> 20) & 3];
+			if ((e >> 19) & 1)
+				r = r < 0 ? 0 : r > 1 ? 1 : r;
+			(k ? ar : cr)[(e >> 22) & 3] = r;
+		}
+	}
+	float r = cr[0];
+	return r < 0 ? 0 : r > 1 ? 1 : r;
+}
+
+
+// Can the layers the shader reads be blended ahead of time? They must be
+// pictures on one UV set, unturned and unshifted.
+static bool can_mix(const Brres *b, size_t mo, int ntex, const GxState *g, int ns, const int same_uv[8], unsigned *used)
+{
+	int pics = 0, uv = -1;
+	unsigned seen = 0;
+	for (int s = 0; s < ns; s++) {
+		uint32_t t = (uint32_t)g->bp[0x28 + s / 2] >> (12 * (s & 1));
+		int map = (t >> 6) & 1 ? (int)(t & 7) : -1;
+		char nm[40];
+		if (map < 0 || map >= ntex || (seen >> map & 1) || !layer_name(b, mo, map, nm, sizeof nm))
+			continue;
+		seen |= 1u << map;
+		size_t srt = mo + 0x1B0 + 0x14 * (size_t)map;
+		if (f32(b, srt) <= 0 || f32(b, srt + 4) <= 0 || f32(b, srt + 8) != 0 || f32(b, srt + 12) != 0 || f32(b, srt + 16) != 0)
+			return false;
+		int src = g->texsrc[(t >> 3) & 7];
+		if (src >= 5 && src < 13)
+			src = 5 + same_uv[src - 5];
+		if (uv >= 0 && src != uv)
+			return false;
+		uv = src;
+		pics++;
+	}
+	*used = seen;
+	return pics > 1;
+}
+
+// Fills the shading fields of mt and returns the texture layer to draw, -1
+// when the material has no shader to read (or none of its layers is a picture).
+static int read_shader(const Brres *b, size_t mo, size_t lim, BrMaterial *mt, const int same_uv[8])
+{
+	mt->tex_alpha = true;
+	memset(mt->flat, 255, sizeof mt->flat);
+	mt->use_rgb = mt->use_a = true;
+	size_t so = mo + (size_t)s32(b, mo + 0x28), dl = mo + (size_t)s32(b, mo + 0x3C);
+	int ns = (int)u8(b, mo + 0x16), ntex = (int)u32(b, mo + 0x2C);
+	if (lim < 0x400 || so == mo || so + 0x20 > b->n || ns < 1 || ns > 16)
+		return -1;
+	GxState g;
+	memset(&g, 0, sizeof g);
+	for (int i = 0; i < 8; i++) g.texsrc[i] = 5 + i;
+	gx_scan(b, so + 0x20, so + u32(b, so), &g);
+	if (dl != mo)
+		gx_scan(b, dl, dl + 0x180, &g);
+	if (g.have41) {
+		mt->has_blend = true;
+		mt->blend = g.bp[0x41] & 1;
+		mt->bsrc = (g.bp[0x41] >> 8) & 7;
+		mt->bdst = (g.bp[0x41] >> 5) & 7;
+	}
+	mt->zwrite = !g.have40 || (g.bp[0x40] & 16);
+
+	int stage = -1, layer = -1;
+	bool shiny = false;
+	mt->use_rgb = mt->use_a = mt->tex_alpha = false;
+	for (int s = 0; s < ns; s++) {
+		uint32_t c = (uint32_t)g.bp[0xC0 + 2 * s], a = (uint32_t)g.bp[0xC1 + 2 * s];
+		uint32_t t = (uint32_t)g.bp[0x28 + s / 2] >> (12 * (s & 1));
+		int map = (t >> 6) & 1 ? (int)(t & 7) : -1;
+		char nm[40];
+		bool pic = map >= 0 && map < ntex && layer_name(b, mo, map, nm, sizeof nm);
+		if (map >= 0 && map < ntex && !strncmp(nm, "lm_", 3))
+			mt->soft_light = true;
+		shiny |= map >= 0 && map < ntex && !strncmp(nm, "turara_env", 10);
+		if (pic && stage < 0) {
+			stage = s;
+			layer = map;
+			mt->uvset = g.texsrc[(t >> 3) & 7] >= 5 ? g.texsrc[(t >> 3) & 7] - 5 : 0;
+		}
+		for (int i = 0; i < 4; i++) {
+			int cs = (int)(c >> (4 * i)) & 15, as = (int)(a >> (4 + 3 * i)) & 7;
+			mt->use_rgb |= cs == 10;
+			mt->use_a |= as == 5;
+		}
+		// the picture's alpha, unless what it is multiplied with is nothing:
+		// alpha = d + (a, b mixed by c)
+		int aa = (int)(a >> 13) & 7, ab = (int)(a >> 10) & 7, ac = (int)(a >> 7) & 7, ad = (int)(a >> 4) & 7;
+		mt->tex_alpha |= pic && map == layer && (ad == 4 || aa == 4 || (ab == 4 && ac != 7) || (ac == 4 && aa != ab));
+	}
+	// "1 darkened towards the vertex colour by its alpha": blob shadows
+	mt->darken = ((uint32_t)g.bp[0xC0] >> 4 & 0xFFF) == 0xCAB;
+	if (stage < 0) {
+		// no picture, only light maps over plain colours (clouds)
+		for (int ch = 0; ch < 3; ch++)
+			mt->flat[ch] = (uint8_t)(tev_run(b, mo, ntex, &g, ns, -1, ch, 0) * 255.0f + 0.5f);
+		if (mt->flat[0] + mt->flat[1] + mt->flat[2] == 0)       // set by the game, or not modelled
+			memset(mt->flat, 255, sizeof mt->flat);
+		return -2;
+	}
+	if (can_mix(b, mo, ntex, &g, ns, same_uv, &mt->mixed)) {
+		mt->mix = mo;
+		mt->tex_alpha = true;
+		return layer;
+	}
+	uint32_t env = (uint32_t)g.bp[0xC0 + 2 * stage];
+	mt->add_rgb = (env & 15) == 10;
+	uint32_t ks = (uint32_t)g.bp[0xF6 + stage / 2] >> (4 + 10 * (stage & 1));
+	for (int ch = 0; ch < 3; ch++)
+		for (int e = 0; e < 2; e++) {
+			mt->ramp_rgb[e][ch] = (uint8_t)(tev_rgb(&g, env, (int)(ks & 31), ch, (float)e) * 255.0f + 0.5f);
+			mt->ramp |= mt->ramp_rgb[e][ch] != (e ? 255 : 0);
+		}
+	if (shiny) {
+		for (int ch = 0; ch < 3; ch++)
+			for (int e = 0; e < 2; e++)
+				mt->ramp_rgb[e][ch] = (uint8_t)(tev_run(b, mo, ntex, &g, ns, layer, ch, (float)e) * 255.0f + 0.5f);
+		mt->ramp = true;
+	} else if (!mt->ramp) {
+		// a later stage may colour it (ice, rock walls). Only believed when it leaves
+		// the picture's bright end alone: elsewhere it is lighting we do not model
+		uint8_t late[2][3];
+		bool white = true, tinted = false;
+		for (int ch = 0; ch < 3; ch++) {
+			for (int e = 0; e < 2; e++)
+				late[e][ch] = (uint8_t)(tev_run(b, mo, ntex, &g, ns, layer, ch, (float)e) * 255.0f + 0.5f);
+			white &= late[1][ch] == 255;
+			tinted |= late[0][ch] != 0;
+		}
+		if (white && tinted && late[0][0] + late[0][1] + late[0][2] < 3 * 255) {
+			memcpy(mt->ramp_rgb, late, sizeof late);
+			mt->ramp = true;
+		}
+	}
+	return layer;
+}
+
+uint32_t *brres_mix(const Brres *b, const BrMaterial *mt, int *ow, int *oh)
+{
+	typedef struct { uint32_t *px; int w, h; float su, sv; } Layer;
+	Layer L[8];
+	memset(L, 0, sizeof L);
+	size_t mo = mt->mix, so = mo + (size_t)s32(b, mo + 0x28), dl = mo + (size_t)s32(b, mo + 0x3C);
+	int ns = (int)u8(b, mo + 0x16), ntex = (int)u32(b, mo + 0x2C);
+	GxState g;
+	memset(&g, 0, sizeof g);
+	gx_scan(b, so + 0x20, so + u32(b, so), &g);
+	if (dl != mo)
+		gx_scan(b, dl, dl + 0x180, &g);
+
+	// the layers; the result repeats like the one that is stretched the widest
+	float base[2] = { 1e9f, 1e9f };
+	bool ok = true;
+	for (int i = 0; i < ntex && i < 8 && ok; i++) {
+		bool used = false;
+		for (int s = 0; s < ns; s++) {
+			uint32_t t = (uint32_t)g.bp[0x28 + s / 2] >> (12 * (s & 1));
+			used |= ((t >> 6) & 1) && (int)(t & 7) == i;
+		}
+		char nm[40], pal[40] = "";
+		if (!used || !layer_name(b, mo, i, nm, sizeof nm))
+			continue;
+		size_t t = mo + (size_t)s32(b, mo + 0x30) + 0x34 * (size_t)i;
+		if (s32(b, t + 4))
+			name_at(b, t + (size_t)s32(b, t + 4), pal, sizeof pal);
+		int fmt, pf, pn;
+		const uint8_t *px, *pd;
+		if (!brres_texture(b, nm, &fmt, &L[i].w, &L[i].h, &px) || L[i].w > 1024 || L[i].h > 1024 ||
+		    !(L[i].px = malloc((size_t)L[i].w * (size_t)L[i].h * 4))) {
+			ok = false;
+			break;
+		}
+		if (fmt == GX_C4 || fmt == GX_C8)
+			ok = brres_palette(b, pal[0] ? pal : nm, &pf, &pn, &pd) && gx_decode_pal(fmt, px, L[i].w, L[i].h, pf, pd, pn, L[i].px);
+		else
+			ok = gx_decode(fmt, px, L[i].w, L[i].h, L[i].px);
+		L[i].su = f32(b, mo + 0x1B0 + 0x14 * (size_t)i);
+		L[i].sv = f32(b, mo + 0x1B4 + 0x14 * (size_t)i);
+		if (L[i].su < base[0]) base[0] = L[i].su;
+		if (L[i].sv < base[1]) base[1] = L[i].sv;
+	}
+	int w = 8, h = 8;
+	for (int i = 0; i < 8; i++)
+		if (L[i].px) {
+			while (w < 512 && (float)w < (float)L[i].w * L[i].su / base[0]) w <<= 1;
+			while (h < 512 && (float)h < (float)L[i].h * L[i].sv / base[1]) h <<= 1;
+		}
+	uint32_t *out = ok ? malloc((size_t)w * (size_t)h * 4) : NULL;
+
+	// the stages, unpacked once: this runs for every pixel
+	typedef struct { int c[4], a[4], map, sw[4], bias[2], sub[2], clamp[2], dst[2]; float scale[2], k[4]; } Stage;
+	Stage S[16];
+	static const float scales[4] = { 1.0f, 2.0f, 4.0f, 0.5f };
+	int lights = 0;
+	for (int s = 0; s < ns && s < 16; s++) {
+		uint32_t e[2] = { (uint32_t)g.bp[0xC0 + 2 * s], (uint32_t)g.bp[0xC1 + 2 * s] };
+		uint32_t od = (uint32_t)g.bp[0x28 + s / 2] >> (12 * (s & 1));
+		uint32_t ks = (uint32_t)g.bp[0xF6 + s / 2] >> (4 + 10 * (s & 1));
+		Stage *q = &S[s];
+		q->map = (od >> 6) & 1 ? (int)(od & 7) : -1;
+		if (q->map >= 0 && !L[q->map].px) {      // -2: full on, -3: off (as in tev_run)
+			char nm[40] = "";
+			if (q->map < ntex)
+				layer_name(b, mo, q->map, nm, sizeof nm);
+			q->map = !strncmp(nm, "lm_", 3) ? (lights++ ? -3 : -2) : !strncmp(nm, "texMask", 7) ? -2 : -3;
+		}
+		for (int i = 0; i < 4; i++) {
+			q->c[i] = (int)(e[0] >> (12 - 4 * i)) & 15;
+			q->a[i] = (int)(e[1] >> (13 - 3 * i)) & 7;
+			q->k[i] = konst(&g, i < 3 ? (int)(ks & 31) : (int)((ks >> 5) & 31), i);
+		}
+		uint32_t tab = (e[1] >> 2) & 3, lo = (uint32_t)g.bp[0xF6 + 2 * tab], hi = (uint32_t)g.bp[0xF7 + 2 * tab];
+		q->sw[0] = lo & 3; q->sw[1] = (lo >> 2) & 3; q->sw[2] = hi & 3; q->sw[3] = (hi >> 2) & 3;
+		for (int k = 0; k < 2; k++) {
+			q->bias[k] = (int)(e[k] >> 16) & 3;
+			q->sub[k] = (int)(e[k] >> 18) & 1;
+			q->clamp[k] = (int)(e[k] >> 19) & 1;
+			q->scale[k] = scales[(e[k] >> 20) & 3];
+			q->dst[k] = (int)(e[k] >> 22) & 3;
+		}
+	}
+	for (int y = 0; out && y < h; y++)
+		for (int x = 0; x < w; x++) {
+			float r[4][4], tx[8][4];
+			memset(r, 0, sizeof r);
+			for (int i = 1; i < 4; i++)
+				for (int c = 0; c < 4; c++)
+					r[i][c] = (float)g.reg[i][c] / 255.0f;
+			for (int i = 0; i < 8; i++)
+				if (L[i].px) {
+					int px = (int)(((float)x + 0.5f) / (float)w * L[i].su / base[0] * (float)L[i].w) % L[i].w;
+					int py = (int)(((float)y + 0.5f) / (float)h * L[i].sv / base[1] * (float)L[i].h) % L[i].h;
+					uint32_t c = L[i].px[py * L[i].w + px];
+					for (int k = 0; k < 4; k++)
+						tx[i][k] = (float)((c >> (24 - 8 * k)) & 255) / 255.0f;
+				}
+			for (int s = 0; s < ns && s < 16; s++) {
+				const Stage *q = &S[s];
+				float t[4];
+				for (int k = 0; k < 4; k++)
+					t[k] = q->map >= 0 ? tx[q->map][q->sw[k]] : q->map == -3 && k < 3 ? 0.0f : 1.0f;
+				float res[4];
+				for (int ch = 0; ch < 4; ch++) {
+					float v[4];
+					for (int i = 0; i < 4; i++) {
+						int c = ch < 3 ? q->c[i] : q->a[i];
+						if (ch < 3)
+							v[i] = c < 8 ? (c & 1 ? r[c >> 1][3] : r[c >> 1][ch]) : c == 8 ? t[ch] : c == 9 ? t[3]
+							     : c == 13 ? 0.5f : c == 14 ? q->k[ch] : c == 15 ? 0.0f : 1.0f;
+						else
+							v[i] = c < 4 ? r[c][3] : c == 4 ? t[3] : c == 6 ? q->k[3] : c == 7 ? 0.0f : 1.0f;
+					}
+					int k = ch == 3;
+					float mix = v[0] * (1.0f - v[2]) + v[1] * v[2];
+					float o = q->bias[k] == 3 ? v[3]
+					        : (v[3] + (q->sub[k] ? -mix : mix) + (q->bias[k] == 1 ? 0.5f : q->bias[k] == 2 ? -0.5f : 0.0f)) * q->scale[k];
+					res[ch] = q->clamp[k] ? (o < 0 ? 0 : o > 1 ? 1 : o) : o;
+				}
+				for (int ch = 0; ch < 4; ch++)
+					r[q->dst[ch == 3]][ch] = res[ch];
+			}
+			uint32_t c = 0;
+			for (int k = 0; k < 4; k++) {
+				float v = r[0][k];
+				c = c << 8 | (uint32_t)((v < 0 ? 0 : v > 1 ? 1 : v) * 255.0f + 0.5f);
+			}
+			out[y * w + x] = c;
+		}
+	for (int i = 0; i < 8; i++)
+		free(L[i].px);
+	*ow = w;
+	*oh = h;
+	return out;
+}
+
+static void set_normal(int8_t out[3], const float v[3])
+{
+	float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+	for (int c = 0; c < 3; c++)
+		out[c] = l > 1e-6f ? (int8_t)lrintf(v[c] / l * 127.0f) : c == 2 ? 127 : 0;
+}
+
+// Colour i of the colour array at co (0: none) as this material uses it.
+static void vert_color(const Brres *b, const BrMaterial *mt, size_t co, int i, uint8_t out[4])
+{
+	uint8_t c[4];
+	memcpy(c, mt->color, 4);
+	if (co && i >= 0 && i < (int)u16(b, co + 0x1E)) {
+		uint32_t fmt = u32(b, co + 0x18);
+		size_t p = co + u32(b, co + 8) + (size_t)i * u8(b, co + 0x1C);
+		uint8_t v[4] = { 255, 255, 255, 255 };
+		uint32_t w;
+		switch (fmt) {
+		case 0:
+			w = (uint32_t)u16(b, p);
+			v[0] = (uint8_t)((w >> 11) * 255 / 31); v[1] = (uint8_t)(((w >> 5) & 63) * 255 / 63); v[2] = (uint8_t)((w & 31) * 255 / 31);
+			break;
+		case 3:
+			w = (uint32_t)u16(b, p);
+			for (int k = 0; k < 4; k++) v[k] = (uint8_t)(((w >> (12 - 4 * k)) & 15) * 17);
+			break;
+		case 4:
+			w = u32(b, p) >> 8;
+			for (int k = 0; k < 4; k++) v[k] = (uint8_t)(((w >> (18 - 6 * k)) & 63) * 255 / 63);
+			break;
+		default:       // 1 RGB, 2 RGBX, 5 RGBA
+			for (int k = 0; k < (fmt == 5 ? 4 : 3); k++) v[k] = (uint8_t)u8(b, p + (size_t)k);
+		}
+		if (mt->vtx_rgb) memcpy(c, v, 3);
+		if (mt->vtx_a) c[3] = v[3];
+	}
+	if (mt->darken) {
+		for (int k = 0; k < 3; k++) c[k] = (uint8_t)(255 - (255 - c[k]) * c[3] / 255);
+		c[3] = 255;
+	}
+	if (!mt->use_rgb) c[0] = c[1] = c[2] = 255;
+	if (!mt->use_a) c[3] = 255;
+	if (!mt->darken)
+		for (int k = 0; k < 3; k++) c[k] = (uint8_t)(c[k] * mt->flat[k] / 255);
+	memcpy(out, c, 4);
+}
 
 BrModel *brmodel_load(const Brres *b, const char *name)
 {
@@ -356,6 +844,14 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 
 	// vertex arrays
 	size_t vg[3] = { secs[2] ? off + secs[2] : 0, secs[3] ? off + secs[3] : 0, secs[5] ? off + secs[5] : 0 };
+	int nnrm = vg[1] ? (int)group_count(b, vg[1]) : 0;
+	Arr *nrms = calloc(nnrm ? nnrm : 1, sizeof(Arr));
+	for (int i = 0; i < nnrm; i++) {
+		char nm[64];
+		arr_read(b, group_entry(b, vg[1], (unsigned)i, nm, sizeof nm), 1, &nrms[i]);
+	}
+	size_t cg = secs[4] ? off + secs[4] : 0;
+	int nclr = cg ? (int)group_count(b, cg) : 0;
 	int nvtx = vg[0] ? (int)group_count(b, vg[0]) : 0;
 	int nuv = vg[2] ? (int)group_count(b, vg[2]) : 0;
 	Arr *vtx = calloc(nvtx ? nvtx : 1, sizeof(Arr));
@@ -380,25 +876,66 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 		size_t mo = group_entry(b, mg, (unsigned)i, mt->name, sizeof mt->name);
 		uint32_t ntex = u32(b, mo + 0x2C);
 		int32_t lo = s32(b, mo + 0x30);
-		if (ntex && lo) {
-			size_t t = mo + lo;
+		size_t lim = u32(b, mo);
+		// UV sets that are the same coordinates in everything drawn with this
+		int same_uv[8];
+		for (int t = 0; t < 8; t++) {
+			same_uv[t] = t;
+			for (int f = 0; f < t && same_uv[t] == t; f++) {
+				bool same = true;
+				for (int di = 0; di < ndraw && same; di++) {
+					if (draws[di].mat != i || draws[di].obj < 0 || draws[di].obj >= nobj)
+						continue;
+					char nm[64];
+					size_t o = group_entry(b, og, (unsigned)draws[di].obj, nm, sizeof nm);
+					same = s16(b, o + 0x50 + 2 * (size_t)t) == s16(b, o + 0x50 + 2 * (size_t)f);
+				}
+				if (same)
+					same_uv[t] = f;
+			}
+		}
+		int layer = read_shader(b, mo, lim, mt, same_uv);
+		if (ntex && lo && layer != -2) {
+			size_t t = mo + lo + 0x34 * (size_t)(layer > 0 ? layer : 0);
 			name_at(b, t + (size_t)s32(b, t), mt->tex, sizeof mt->tex);
 			// Map roads put an alpha mask ("texMask...") in layer 0 and the real
 			// picture in layer 1; the mask alone would draw the road white.
-			if (!strncmp(mt->tex, "texMask", 7) && ntex > 1) {
+			if (layer < 0 && !strncmp(mt->tex, "texMask", 7) && ntex > 1) {
 				t += 0x34;
 				name_at(b, t + (size_t)s32(b, t), mt->tex, sizeof mt->tex);
 			}
+			if (s32(b, t + 4))
+				name_at(b, t + (size_t)s32(b, t + 4), mt->pal, sizeof mt->pal);
 			mt->wrap_s = (int)u32(b, t + 0x18);
 			mt->wrap_t = (int)u32(b, t + 0x1C);
 		}
-		size_t lim = u32(b, mo);
+		size_t srt = mo + 0x1B0 + 0x14 * (size_t)(layer > 0 ? layer : 0);
 		mt->color[0] = mt->color[1] = mt->color[2] = mt->color[3] = 255;
 		mt->tsrt[0] = mt->tsrt[1] = 1.0f; mt->tsrt[2] = mt->tsrt[3] = mt->tsrt[4] = 0.0f;
 		if (lim >= 0x1C4 && mo + 0x1C4 <= b->n)
-			for (int k = 0; k < 5; k++) mt->tsrt[k] = f32(b, mo + 0x1B0 + (size_t)k * 4);
+			for (int k = 0; k < 5; k++) mt->tsrt[k] = f32(b, srt + (size_t)k * 4);
+		if (mt->mix)                   // brres_mix lays it out like the layer stretched the widest
+			for (int l = 0; l < (int)ntex && l < 8; l++) {
+				float su = f32(b, mo + 0x1B0 + 0x14 * (size_t)l), sv = f32(b, mo + 0x1B4 + 0x14 * (size_t)l);
+				size_t t = mo + (size_t)lo + 0x34 * (size_t)l;
+				if (!(mt->mixed >> l & 1))
+					continue;
+				if (su < mt->tsrt[0]) {
+					mt->tsrt[0] = su;
+					mt->wrap_s = (int)u32(b, t + 0x18);
+				}
+				if (sv < mt->tsrt[1]) {
+					mt->tsrt[1] = sv;
+					mt->wrap_t = (int)u32(b, t + 0x1C);
+				}
+			}
 		if (lim >= 0x3F8 && mo + 0x3F8 <= b->n)
 			memcpy(mt->color, b->d + mo + 0x3F4, 4);
+		// light channel: does the colour come from the vertices?
+		if (lim >= 0x404 && mo + 0x404 <= b->n) {
+			mt->vtx_rgb = u32(b, mo + 0x3FC) & 1;
+			mt->vtx_a = u32(b, mo + 0x400) & 1;
+		}
 		if (lim > 0x2000) lim = 0x2000;
 		for (size_t k = 0; k + 5 <= lim && mo + k + 5 <= b->n; k++) {
 			if (b->d[mo + k] == 0x61 && b->d[mo + k + 1] == 0xF3) {
@@ -412,12 +949,17 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 				break;
 			}
 		}
+		// neither blended nor tested: the picture's alpha does nothing
+		if (mt->has_blend && !mt->blend && (!mt->has_alpha_cmp || (mt->acomp0 == 7 && mt->acomp1 == 7)))
+			mt->tex_alpha = false;
 	}
 
 	// decode every draw's display list into triangles
 	size_t vcap = 1024, vn = 0;
 	float *src = malloc(vcap * 3 * sizeof(float));
 	float *uv = malloc(vcap * 2 * sizeof(float));
+	int8_t *nrm = malloc(vcap * 3);
+	uint8_t *clr = malloc(vcap * 4);
 	int *mix = malloc(vcap * sizeof(int));
 	int skin_cap = 16;
 	m->skin_id = malloc(skin_cap * sizeof(int));
@@ -434,23 +976,32 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 		uint32_t vcd_lo = u32(b, o + 0x0C), vcd_hi = u32(b, o + 0x10);
 		size_t prim_size = u32(b, o + 0x24);
 		size_t prim_off = o + 0x24 + (size_t)s32(b, o + 0x2C);
-		int pos_i = s16(b, o + 0x48), uv_i = s16(b, o + 0x50);
+		int pos_i = s16(b, o + 0x48), nrm_i = s16(b, o + 0x4A);
+		const BrMaterial *mt = &m->mats[draws[di].mat];
+		int uvset = mt->uvset;
+		if (uvset && (uvset > 7 || s16(b, o + 0x50 + 2 * (size_t)uvset) < 0)) uvset = 0;
+		int uv_i = s16(b, o + 0x50 + 2 * (size_t)uvset);
+		// vertex colours: an array of any GX colour format
+		int clr_i = s16(b, o + 0x4C);
+		size_t co = clr_i >= 0 && clr_i < nclr ? group_entry(b, cg, (unsigned)clr_i, nm, sizeof nm) : 0;
 
 		enum { A_PNMTX, A_TEXMTX, A_POS, A_NRM, A_CLR, A_UV0, A_OTHER };
+		bool vc = false;
 		struct { int type, kind; } attrs[24];
 		int na = 0;
 		if (vcd_lo & 1) attrs[na].type = A_PNMTX, attrs[na++].kind = 1;
 		for (int t = 0; t < 8; t++)
 			if (vcd_lo & (1u << (t + 1))) attrs[na].type = A_TEXMTX, attrs[na++].kind = 1;
 		static const int shifts[4] = { 9, 11, 13, 15 };
-		static const int types[4] = { A_POS, A_NRM, A_CLR, A_CLR };
+		static const int types[4] = { A_POS, A_NRM, A_CLR, A_OTHER };
 		for (int k = 0; k < 4; k++) {
 			int kind = (vcd_lo >> shifts[k]) & 3;
 			if (kind) attrs[na].type = types[k], attrs[na++].kind = kind;
+			if (k == 2 && kind) vc = co != 0;
 		}
 		for (int t = 0; t < 8; t++) {
 			int kind = (vcd_hi >> (2 * t)) & 3;
-			if (kind) attrs[na].type = t == 0 ? A_UV0 : A_OTHER, attrs[na++].kind = kind;
+			if (kind) attrs[na].type = t == uvset ? A_UV0 : A_OTHER, attrs[na++].kind = kind;
 		}
 
 		int slot_mtx[64];
@@ -478,9 +1029,11 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 				p += 3;
 				int *vpos = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
 				int *vuv = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
+				int *vnr = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
 				int *vmx = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
+				int *vcl = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
 				for (int i = 0; i < cnt; i++) {
-					int pn = 0, pi = 0, ui = -1;
+					int pn = 0, pi = 0, ni = -1, ui = -1, ci = -1;
 					bool have_pn = false;
 					for (int a = 0; a < na; a++) {
 						int val;
@@ -488,14 +1041,16 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 						else { val = (int)u8(b, p); p += 1; }
 						if (attrs[a].type == A_PNMTX) pn = val, have_pn = true;
 						else if (attrs[a].type == A_POS) pi = val;
+						else if (attrs[a].type == A_NRM) ni = val;
 						else if (attrs[a].type == A_UV0) ui = val;
+						else if (attrs[a].type == A_CLR) ci = val;
 					}
 					int mid = single;
 					if (single < 0) {
 						int slot = have_pn ? pn / 3 : 0;
 						mid = slot >= 0 && slot < 64 ? slot_mtx[slot] : -1;
 					}
-					vpos[i] = pi; vuv[i] = ui; vmx[i] = mid;
+					vpos[i] = pi; vuv[i] = ui; vnr[i] = ni; vmx[i] = mid; vcl[i] = ci;
 				}
 				// triangle index lists
 				int ntri = 0;
@@ -523,6 +1078,8 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 							vcap *= 2;
 							src = realloc(src, vcap * 3 * sizeof(float));
 							uv = realloc(uv, vcap * 2 * sizeof(float));
+							nrm = realloc(nrm, vcap * 3);
+							clr = realloc(clr, vcap * 4);
 							mix = realloc(mix, vcap * sizeof(int));
 						}
 						float x = 0, y = 0, z = 0, u = 0, v = 0;
@@ -553,11 +1110,17 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 							u = u * ts[0] + ts[3]; v = v * ts[1] + ts[4];
 						}
 						uv[vn * 2] = u; uv[vn * 2 + 1] = v;
+						float nv[3] = { 0, 0, 1 };
+						if (nrm_i >= 0 && nrm_i < nnrm && vnr[vi] >= 0)
+							for (int c = 0; c < 3; c++)
+								nv[c] = arr_get(b, &nrms[nrm_i], vnr[vi], c);
+						set_normal(&nrm[vn * 3], nv);
+						vert_color(b, mt, vc ? co : 0, vcl[vi], &clr[vn * 4]);
 						mix[vn] = si;
 						vn++;
 					}
 				}
-				free(tri); free(vpos); free(vuv); free(vmx);
+				free(tri); free(vpos); free(vuv); free(vnr); free(vmx); free(vcl);
 				continue;
 			}
 			break;   // unknown opcode: stop this display list
@@ -566,13 +1129,14 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 			BrPart *pt = &m->parts[m->nparts++];
 			pt->mat = draws[di].mat;
 			pt->xlu = draws[di].xlu;
+			pt->bone = draws[di].bone;
 			pt->first = first;
 			pt->count = (int)vn - first;
 		}
 	}
-	free(draws); free(vtx); free(uvs);
+	free(draws); free(vtx); free(nrms); free(uvs);
 	m->nverts = (int)vn;
-	m->src = src; m->uv = uv; m->mix = mix;
+	m->src = src; m->uv = uv; m->nrm = nrm; m->clr = clr; m->mix = mix;
 	return m;
 }
 
@@ -580,7 +1144,7 @@ void brmodel_free(BrModel *m)
 {
 	if (!m) return;
 	free(m->bones); free(m->mats); free(m->parts);
-	free(m->src); free(m->uv); free(m->mix); free(m->skin_id);
+	free(m->src); free(m->uv); free(m->nrm); free(m->clr); free(m->mix); free(m->skin_id);
 	free(m->env_first); free(m->env_n); free(m->env_node); free(m->env_w);
 	free(m->mtx_to_node);
 	free(m);
@@ -761,18 +1325,19 @@ bool branim_loops(const BrAnim *a) { return a && a->loop; }
 
 #define MAX_BONES 512
 
-static void local_for(const BrBone *bn, const BrAnim *a, float f, M34 *out)
+static void srt_for(const BrBone *bn, const BrAnim *a, float f, float s[3], float r[3], float t[3])
 {
 	const AnimBone *ab = NULL;
 	if (a)
 		for (int i = 0; i < a->nbones; i++)
 			if (!strcmp(a->bones[i].name, bn->name)) { ab = &a->bones[i]; break; }
 	if (!ab) {
-		*out = m34_srt(bn->s, bn->r, bn->t);
+		memcpy(s, bn->s, sizeof(float) * 3);
+		memcpy(r, bn->r, sizeof(float) * 3);
+		memcpy(t, bn->t, sizeof(float) * 3);
 		return;
 	}
 	uint32_t code = ab->code;
-	float s[3], r[3], t[3];
 	bool iso = (code & (1u << 4)) != 0;
 	for (int i = 0; i < 3; i++) {
 		int si = (iso && ab->has[0]) ? 0 : i;
@@ -783,7 +1348,70 @@ static void local_for(const BrBone *bn, const BrAnim *a, float f, M34 *out)
 	if (code & (1u << 3)) s[0] = s[1] = s[2] = 1.0f;
 	if (code & (1u << 5)) r[0] = r[1] = r[2] = 0.0f;
 	if (code & (1u << 6)) t[0] = t[1] = t[2] = 0.0f;
+}
+
+static void local_for(const BrBone *bn, const BrAnim *a, float f, M34 *out)
+{
+	float s[3], r[3], t[3];
+	srt_for(bn, a, f, s, r, t);
 	*out = m34_srt(s, r, t);
+}
+
+// Turned about x, then y, then z, as m34_srt does.
+static void quat_of(const float r_deg[3], float q[4])
+{
+	const float k = 0.017453292519943295f * 0.5f;
+	float cx = cosf(r_deg[0] * k), sx = sinf(r_deg[0] * k);
+	float cy = cosf(r_deg[1] * k), sy = sinf(r_deg[1] * k);
+	float cz = cosf(r_deg[2] * k), sz = sinf(r_deg[2] * k);
+	q[0] = cx * cy * cz + sx * sy * sz;
+	q[1] = sx * cy * cz - cx * sy * sz;
+	q[2] = cx * sy * cz + sx * cy * sz;
+	q[3] = cx * cy * sz - sx * sy * cz;
+}
+
+static M34 m34_live(const float b[10])
+{
+	const float *s = b, *q = b + 3, *t = b + 7;
+	float w = q[0], x = q[1], y = q[2], z = q[3];
+	const float R[3][3] = {
+		{ 1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y) },
+		{ 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x) },
+		{ 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y) },
+	};
+	M34 m;
+	for (int i = 0; i < 3; i++) {
+		for (int j = 0; j < 3; j++)
+			m.m[i * 4 + j] = R[i][j] * s[j];
+		m.m[i * 4 + 3] = t[i];
+	}
+	return m;
+}
+
+void brlive_free(BrLive *l)
+{
+	free(l->bone);
+	*l = (BrLive){ 0 };
+}
+
+static M34 live_local(BrLive *l, int i, const BrBone *bn, const BrAnim *a, float f, float w)
+{
+	float s[3], r[3], t[3], q[4], *b = l->bone[i];
+	srt_for(bn, a, f, s, r, t);
+	quat_of(r, q);
+	float dot = b[3] * q[0] + b[4] * q[1] + b[5] * q[2] + b[6] * q[3], len = 0;
+	for (int c = 0; c < 3; c++) {
+		b[c] += (s[c] - b[c]) * w;
+		b[7 + c] += (t[c] - b[7 + c]) * w;
+	}
+	for (int c = 0; c < 4; c++) {          // the short way round
+		b[3 + c] += ((dot < 0 && w < 1.0f ? -q[c] : q[c]) - b[3 + c]) * w;
+		len += b[3 + c] * b[3 + c];
+	}
+	len = len > 1e-12f ? 1.0f / sqrtf(len) : 1.0f;
+	for (int c = 0; c < 4; c++)
+		b[3 + c] *= len;
+	return m34_live(b);
 }
 
 static int world_mats(const BrModel *m, const BrAnim *a, float frame, const float *root34, M34 *W)
@@ -818,10 +1446,8 @@ void brmodel_pose(const BrModel *m, const BrAnim *a, float frame, BrVert *out)
 	brmodel_pose_at(m, a, frame, NULL, out);
 }
 
-void brmodel_pose_at(const BrModel *m, const BrAnim *a, float frame, const float *root34, BrVert *out)
+static void skin(const BrModel *m, const M34 *W, int nb, BrVert *out)
 {
-	M34 W[MAX_BONES];
-	int nb = world_mats(m, a, frame, root34, W);
 	// skin matrices
 	M34 *sk = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof(M34));
 	for (int s = 0; s < m->nskin; s++) {
@@ -844,6 +1470,15 @@ void brmodel_pose_at(const BrModel *m, const BrAnim *a, float frame, const float
 		}
 		sk[s] = r;
 	}
+	// normals turn with the bones; undo each matrix's size so they still fit a byte
+	float *ns = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof(float));
+	for (int s = 0; s < m->nskin; s++) {
+		const float *e = sk[s].m;
+		float big = 0;
+		for (int c = 0; c < 3; c++)
+			big = fmaxf(big, e[c] * e[c] + e[c + 4] * e[c + 4] + e[c + 8] * e[c + 8]);
+		ns[s] = big > 1e-12f ? 1.0f / sqrtf(big) : 0.0f;
+	}
 	for (int i = 0; i < m->nverts; i++) {
 		const M34 *k = &sk[m->mix[i]];
 		float x = m->src[i * 3], y = m->src[i * 3 + 1], z = m->src[i * 3 + 2];
@@ -852,6 +1487,46 @@ void brmodel_pose_at(const BrModel *m, const BrAnim *a, float frame, const float
 		out[i].z = k->m[8] * x + k->m[9] * y + k->m[10] * z + k->m[11];
 		out[i].u = m->uv[i * 2];
 		out[i].v = m->uv[i * 2 + 1];
+		const int8_t *n = &m->nrm[i * 3];
+		float q = ns[m->mix[i]];
+		for (int r = 0; r < 3; r++) {
+			float v = (k->m[r * 4] * n[0] + k->m[r * 4 + 1] * n[1] + k->m[r * 4 + 2] * n[2]) * q;
+			out[i].n[r] = (int8_t)(v > 127 ? 127 : v < -127 ? -127 : v);
+		}
+		out[i].n[3] = 0;
+		memcpy(out[i].c, &m->clr[i * 4], 4);
 	}
+	free(ns);
 	free(sk);
+}
+
+void brmodel_pose_at(const BrModel *m, const BrAnim *a, float frame, const float *root34, BrVert *out)
+{
+	M34 W[MAX_BONES];
+	skin(m, W, world_mats(m, a, frame, root34, W), out);
+}
+
+void brmodel_pose_live(const BrModel *m, const BrAnim *a, float frame, BrLive *l, float w,
+                       const char *attach, float root34[12], BrVert *out)
+{
+	M34 W[MAX_BONES];
+	int nb = m->nbones < MAX_BONES ? m->nbones : MAX_BONES;
+	if (l->n != nb) {
+		brlive_free(l);
+		l->bone = calloc((size_t)(nb ? nb : 1), sizeof *l->bone);
+		if (!l->bone) {
+			brmodel_pose_at(m, a, frame, NULL, out);
+			return;
+		}
+		l->n = nb;
+		w = 1.0f;
+	}
+	for (int i = 0; i < nb; i++) {
+		M34 L = live_local(l, i, &m->bones[i], a, frame, w);
+		int par = m->bones[i].parent;
+		W[i] = par >= 0 && par < i ? m34_mul(&W[par], &L) : L;
+		if (attach && !strcmp(m->bones[i].name, attach))
+			memcpy(root34, W[i].m, sizeof W[i].m);
+	}
+	skin(m, W, nb, out);
 }

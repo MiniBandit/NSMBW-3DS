@@ -25,12 +25,15 @@ for i, (x, y) in enumerate(zip(a, b)):
     assert len(xs) == len(ys), f"line {i+1}: {x!r} vs {y!r}"
     for p, q in zip(xs, ys):
         try:
-            assert abs(float(p) - float(q)) < 2e-3, f"line {i+1}: {x!r} vs {y!r}"
+            tol = 0.03 if xs[0] == "n" else 2e-3   # normals are stored in bytes
+            assert abs(float(p) - float(q)) < tol, f"line {i+1}: {x!r} vs {y!r}"
         except ValueError:
             assert p == q, f"line {i+1}: {x!r} vs {y!r}"
 print("brres: C matches tools/brres.py on", len(a), "lines")
 PY
 "$OUT/brres_test" "$OUT/sample.brres" truncate
+gcc -Wall -Wextra -Wno-unused-function -O1 -g -fsanitize=address,undefined -o "$OUT/material_test" tests/material_test.c source/gxtex.c -lm
+"$OUT/material_test"
 
 # The game's message text (BMG)
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/msgtext_test" tests/msgtext_test.c source/msgtext.c
@@ -45,10 +48,37 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/wmgraph_test" tes
 python3 tests/rseq_test.py
 
 # sprites.cfg parsing
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/unpack_test" tests/unpack_test.c source/unpack.c
+rm -rf "$OUT/unpack" && mkdir -p "$OUT/unpack"
+"$OUT/unpack_test" "$OUT/unpack"
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/excfg_test" tests/excfg_test.c source/excfg.c
 "$OUT/excfg_test"
+
+# the disc reader: made-up ISO, WBFS, RVZ and NKit images
+python3 tests/disc_test.py
+
+# the player's movement, against the numbers in the game's program
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/player_test" tests/player_test.c source/player.c -lm
+"$OUT/player_test"
+
+# switches, turning and sliding lifts, the scrolling camera
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/gimmick_test" tests/gimmick_test.c source/gimmick.c source/rail.c source/player.c -lm
+"$OUT/gimmick_test"
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/rail_test" tests/rail_test.c source/rail.c -lm
+"$OUT/rail_test"
+gcc -Wall -Wextra -Wno-missing-field-initializers -O1 -g -fsanitize=address,undefined -Itests/stub -Isource -o "$OUT/carry_test" tests/carry_test.c source/enemies.c source/player.c -lm
+"$OUT/carry_test"
+gcc -Wall -Wextra -Wno-missing-field-initializers -O1 -g -fsanitize=address,undefined -Itests/stub -Isource -o "$OUT/critter_test" tests/critter_test.c source/critters.c source/enemies.c source/gimmick.c source/rail.c source/player.c -lm
+"$OUT/critter_test"
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/backdrop_test" tests/backdrop_test.c source/backdrop.c -lm
+"$OUT/backdrop_test"
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/playeranim_test" tests/playeranim_test.c source/playeranim.c -lm
+"$OUT/playeranim_test"
 
 # touch buttons / minimap
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/uicore_test" tests/uicore_test.c source/uicore.c
 "$OUT/uicore_test"
 python3 tests/findmodels_test.py "$OUT/sample.brres"
+
+# Zone backgrounds and their scroll rates; copying the game files to an SD card
+python3 tests/course_test.py

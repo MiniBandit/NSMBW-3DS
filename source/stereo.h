@@ -1,0 +1,13 @@
+#pragma once
+#include <stdbool.h>
+// Stereoscopic 3D. The top screen is drawn once per eye, following the slider.
+// In a side view each layer is moved sideways by its depth; the world map uses a
+// camera per eye (r3d_begin_world).
+
+void stereo_frame(float slider);     // at the start of a frame, 0 (off) to 1
+bool stereo_on(void);                // draw the right eye too?
+void stereo_eye(bool right);         // the eye drawn from here on
+bool stereo_second(void);            // drawing the right eye: nothing may move on
+void stereo_depth(float px);         // depth of what follows: 0 = the screen, more = behind it
+float stereo_shift(void);            // that depth in pixels sideways, for this eye
+float stereo_side(void);             // -slider (left eye), +slider (right eye), 0 when off

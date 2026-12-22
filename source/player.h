@@ -1,4 +1,4 @@
-// NSMBW-3DS - player (placeholder) movement and tile collision.
+// NSMBW-3DS - player movement and tile collision.
 #pragma once
 
 #include <stdbool.h>
@@ -13,22 +13,58 @@ enum {
 	C_COIN,
 	C_QBLOCK,
 	C_BRICK,
+	C_HARD,              // stone (1) or wooden (2) block
+	C_SPIKE,             // points left, right, up, down (0 to 3)
+	C_FENCE,             // a net to climb on
+	C_RAIL,              // a rail (rail.h): nothing to anyone else, coll_type() calls it empty
 };
+
+// what the ground is made of
+enum { GROUND_ICE = 1, GROUND_SNOW, GROUND_QUICKSAND, GROUND_BELT_RIGHT, GROUND_BELT_LEFT };
 
 #define TILE_PX 24
 
 typedef struct {
-	u16 *cells;          // per map cell: low byte type, high byte height id (RAM copy)
+	u16 *cells;          // per map cell: bits 0-3 type, 4-7 ground, 8-15 height id or detail
 	const u8 *heights;   // 24 bytes per height id
 	int w, h;            // map size in tiles
+	const struct Mover *mv;   // platforms and blocks that move; may be NULL
+	int nmv;
+	float vine_x, vine_top, vine_bottom;   // a vine to climb, bottom 0: none
+	const struct NetBox *nets;   // wire nets that move
+	int nnets;
 } CollMap;
+
+typedef struct NetBox { float x, y, hw, hh, dx, dy; } NetBox;   // middle, half sizes, how far it went
+
+// Something that moves and can be stood on. Box: the top from x0 to x1 (all of
+// it down to `bottom` when solid). Round: a hill of radius r turning by omega.
+typedef struct Mover {
+	bool round, solid;
+	float x0, x1, top, bottom;
+	float cx, cy, r, omega;
+	float dx, dy;        // how far it went this frame
+	// Tilted box (tilt): centre (cx, cy), half sizes, turned by ang (radians,
+	// clockwise), of which dang this frame. x0..bottom are its bounds. Solid.
+	bool tilt;
+	float hw, hh, ang, dang;
+	int id;              // whose it is: 1 + the index in Gimmicks, 0 nobody asks
+} Mover;
 
 typedef struct {
 	float x, y;          // feet centre, world pixels
 	float vx, vy;
 	bool on_ground;
 	bool facing_left;
-	bool jump_held;      // still holding A since the jump started
+	bool jump_held;      // rising from a jump with the button still held
+	bool jump_btn;       // the button is down
+	bool jumped;         // in the air because of a jump
+	bool skid;           // turning round at speed
+	int chain, chain_timer;   // jumps in a row, frames left to go on
+	int bumped_mover;    // Mover.id of what his head hit this frame, 0 none
+	int pounded_mover;   // and of what a ground pound came down on
+	bool on_bolt;        // stands on a bolt (gimmick.c), which he can turn
+	int bolt_t;          // turning on it, frames left
 	int coins;
 	int anim;            // frame counter for the walk animation
 	int bumped_tx, bumped_ty, bump_timer;  // last block hit from below
@@ -38,31 +74,73 @@ typedef struct {
 	float height;        // current hitbox height
 	int invuln;          // frames of flashing invulnerability after a hit
 	bool in_water;       // set by the caller each frame: swim physics
-	bool at_surface;
-	int wall_dir;
-	int star;            // frames of star invincibility left        // in the air against a wall: -1 left, 1 right, 0 none     // set by the caller: head out of the water (A jumps out)
+	bool at_surface;     // set by the caller: head out of the water (A jumps out)
+	int wall_dir;        // sliding down a wall: -1 left, 1 right, 0 not
+	int wall_away, wall_wait;   // frames pushed away from it, until the next hold
+	bool wall_lock;      // no steering yet after a wall jump
+	int climb;           // CLIMB_*: holding on to a net or a vine
+	int pound;           // POUND_*: the ground pound
+	int pound_t;         // frames in this part of it
+	int down_t;          // in the air: frames since Down was pressed, 0 not since take-off
+	bool crouch;
+	bool spin;           // in the air because of a spin jump
+	int twirl;           // the small spin in mid-air: frames left
+	int twirl_wait;      // until the next
+	bool dash;           // the run button is down: also takes hold of things and keeps it
+	bool carry;          // has something in his hands (its owner sets and clears this)
+	int throw_t;         // throwing it: frames so far, 0 not
+	int pole;            // sliding down the goal pole: frames so far
+	int star;            // frames of star invincibility left
 } Player;
 
+enum { POUND_NONE = 0, POUND_UP, POUND_HANG, POUND_FALL, POUND_DOWN, POUND_RISE };
+enum { CLIMB_NONE = 0, CLIMB_NET, CLIMB_VINE };
+
 void player_init(Player *p, float x, float y);
+// Off the top of an enemy, higher while jump is held.
+void player_bounce(Player *p);
 void player_set_big(Player *p, bool big);
 // Runs one 60 Hz step. Returns a bitmask of PLAYER_EV_* events.
 u32 player_update(Player *p, CollMap *m, u32 held, u32 down);
 
+// Where the thing in his hands is: between them, in the game's carrying pose.
+void player_hands(const Player *p, float *x, float *y);
+#define THROW_LEAVES 5       // the frame of the throw it leaves his hands on
+#define THROW_FRAMES 20      // and he can do something else
+
+// A leap into the course from below the screen, through whatever is in the way; false
+// once he is on his way down.
+bool player_leap_in(Player *p);
+
 #define PLAYER_EV_COIN   1   // collected a coin tile (cell already cleared)
 #define PLAYER_EV_BUMP   2   // hit a ? block or brick from below (see bumped_tx/ty)
 #define PLAYER_EV_FELL   4   // fell out of the level
+#define PLAYER_EV_SPIKED 1024 // touched a spike
+#define PLAYER_EV_POUND  2048 // starts a ground pound
+#define PLAYER_EV_LAND   4096 // and lands it
+#define PLAYER_EV_SPIN   8192 // a spin jump
+#define PLAYER_EV_TWIRL 16384 // a spin in mid-air
 #define PLAYER_EV_JUMP  512  // left the ground with a jump (sound)
 // 8 and 16 are used by enemies.h
 
 // Hitbox (pixels): half width and height above the feet point.
 #define PLAYER_HALF_W 8.0f
-#define PLAYER_HEIGHT 22.0f       // small
-#define PLAYER_HEIGHT_BIG 40.0f
+#define PLAYER_HEIGHT 24.0f       // small: 16 of the game's units
+#define PLAYER_HEIGHT_BIG 40.5f   // 27
+#define PLAYER_CROUCH 19.5f       // 13, and 21 when big
+#define PLAYER_CROUCH_BIG 31.5f
 
 int  coll_type(const CollMap *m, int tx, int ty);
+// A tilted box as a mover, with its bounds worked out.
+Mover mover_tilted(float cx, float cy, float hw, float hh, float ang, float dx, float dy, float dang);
 // Highest floor surface under column px between from_y and to_y, or -1.
 float coll_ground(const CollMap *m, float px, float from_y, float to_y);
 // True if a box (feet at x,y) overlaps a wall, ignoring the bottom step.
 bool coll_box_wall(const CollMap *m, float x, float y, float half_w, float height);
+// What stood at (x, y) before this frame's moves goes along with its platform.
+// Call it before the thing moves by itself. False if it stands on none.
+bool coll_carry(const CollMap *m, float *x, float *y, float half_w, float height);
+// Pushes a box out of solid blocks that moved into it; true if it is squeezed.
+bool coll_push(const CollMap *m, float *x, float *y, float half_w, float height);
 // Find a sensible spawn point: first column with ground, standing on it.
 void coll_find_spawn(const CollMap *m, float *x, float *y);

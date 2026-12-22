@@ -169,3 +169,35 @@ void c3d_swizzle_rgba8(const uint32_t *src, int w, int h, uint32_t *dst, int tw,
 		}
 	}
 }
+
+bool gx_decode_pal(int fmt, const uint8_t *s, int w, int h, int palfmt, const uint8_t *pal, int n,
+                   uint32_t *dst)
+{
+	if ((fmt != GX_C4 && fmt != GX_C8) || palfmt < 0 || palfmt > 2)
+		return false;
+	uint32_t c[256] = { 0 };
+	for (int i = 0; i < n && i < 256; i++) {
+		unsigned v = (unsigned)pal[i * 2] << 8 | pal[i * 2 + 1], r, g, b, a = 255;
+		if (palfmt == 0) {
+			r = g = b = v & 255;
+			a = v >> 8;
+		} else if (palfmt == 1) {
+			r = (v >> 11) * 255 / 31; g = ((v >> 5) & 63) * 255 / 63; b = (v & 31) * 255 / 31;
+		} else if (v & 0x8000) {
+			r = ((v >> 10) & 31) * 255 / 31; g = ((v >> 5) & 31) * 255 / 31; b = (v & 31) * 255 / 31;
+		} else {
+			r = ((v >> 8) & 15) * 17; g = ((v >> 4) & 15) * 17; b = (v & 15) * 17; a = (v >> 12) * 255 / 7;
+		}
+		c[i] = (uint32_t)r << 24 | g << 16 | b << 8 | a;
+	}
+	int bh = fmt == GX_C4 ? 8 : 4;             // blocks are 32 bytes: 8x8 or 8x4
+	for (int by = 0; by < h; by += bh)
+		for (int bx = 0; bx < w; bx += 8, s += 32)
+			for (int i = 0; i < 8 * bh; i++) {
+				int x = bx + i % 8, y = by + i / 8;
+				unsigned k = fmt == GX_C8 ? s[i] : i & 1 ? s[i / 2] & 15u : s[i / 2] >> 4;
+				if (x < w && y < h)
+					dst[y * w + x] = c[k];
+			}
+	return true;
+}
