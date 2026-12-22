@@ -299,7 +299,7 @@ static R3DAnims *get_anims(const char *arc, const char *brres)
 	return n->a = r3d_anims_load(arc, brres);
 }
 
-static float g_copies_yaw;
+static float g_copies_yaw, g_stretch;
 
 void act3d_copies_yaw(float deg) { g_copies_yaw = deg; }
 
@@ -307,7 +307,8 @@ bool act3d_copies(const char *arc, const char *model, const char *anim, const fl
                   float roll, int tick)
 {
 	float yaw = g_copies_yaw;
-	g_copies_yaw = 0;
+	float stretch = g_stretch;
+	g_copies_yaw = g_stretch = 0;
 	if (!act3d_ok())
 		return false;
 	char brres[40];
@@ -326,14 +327,12 @@ bool act3d_copies(const char *arc, const char *model, const char *anim, const fl
 	float frame = a ? fminf((float)tick, frames_of(a) - 1.0f) : 0.0f;
 	r3d_begin(400, 240);
 	for (int i = 0; i < n; i++) {
-		R3DPlace pl = { .x = at[i][0], .y = at[i][1], .scale = 1.5f, .tint = { 1, 1, 1, 1 }, .lit = true, .roll = roll, .yaw = yaw };
+		R3DPlace pl = { .x = at[i][0], .y = at[i][1], .scale = 1.5f, .tint = { 1, 1, 1, 1 }, .lit = true, .roll = roll, .yaw = yaw, .yscale = stretch };
 		r3d_draw(m, a, frame, &pl);
 	}
 	r3d_end();
 	return true;
 }
-
-static float g_stretch;
 
 void act3d_stretch(float k) { g_stretch = k; }
 

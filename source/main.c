@@ -325,6 +325,8 @@ static bool unhandled_known(int t)
 // one, so the background doesn't change. -1 without zones.
 static int current_zone(void)
 {
+	if (!G.lv.nzone)            // nothing loaded, or a course without any
+		return G.zone = -1;
 	const LvZone *z = level_zone_at(&G.lv, G.pl.x, G.pl.y);
 	if (z)
 		G.zone = (int)(z - G.lv.zone);

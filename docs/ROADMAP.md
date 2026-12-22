@@ -20,6 +20,9 @@ seen on a real 3DS.
 - [x] Settings and the first-start screen made from the game's own windows: music and sound
       volume, and all courses open or the story's order
 - [x] Backgrounds move at the course's own scroll rates (parallax)
+- [x] Haze over far scenery, from each scene's fog file
+- [x] Water, lava and poison drawn with the disc's own surfaces
+- [x] Lava bursts and sand geysers
 - [x] Mario's speeds, jumps and gravity are the numbers in the game's program, and so is
       where he appears at each entrance (exceptions below)
 - [x] Mario's animations, ground pound, spin jump, crouching, carrying shells
@@ -38,7 +41,7 @@ seen on a real 3DS.
 ## Courses
 
 - [ ] Every course can be finished from start to goal
-- [ ] Remaining objects, most used first: green coins, floor coins, lava bursts, barrels,
+- [ ] Remaining objects, most used first: green coins, floor coins, barrels,
       rotating and Banzai cannons, water streams, Ice Bros., crows, crabs, giant spike
       pillars, Lakitu, Wigglers, Monty Moles, the rarer lifts
 - [ ] Ice blocks: in place, but they can't be carried, slid or melted yet
@@ -53,6 +56,7 @@ seen on a real 3DS.
 - [ ] Hammer Bros. face the player
 - [ ] Coins stay collected when an area is entered again
 - [ ] The sky line in 6-2
+- [ ] Scene lighting (`light/*.blight`), and the slow drift of the water, lava and poison pictures
 - [ ] Bosses checked against the game: Kamek, Bowser Jr., Bowser and the castle bosses
 
 ## Player

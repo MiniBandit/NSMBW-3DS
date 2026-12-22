@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from course import shown_model, zone_backgrounds  # noqa: E402
+from course import layer_fog, shown_model, zone_backgrounds  # noqa: E402
 
 
 def bg(eid, xi, yi, *models, y=0, x=0, zoom=0):
@@ -48,4 +48,8 @@ with tempfile.TemporaryDirectory() as t:
     assert "Object: 1 copied" in subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
     assert "Object: 0 copied, 1 already" in subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
     assert os.path.exists(os.path.join(sd, "nsmbw/files/US/Layout/x.arc"))
+# haze: z where it starts and is complete, per layer; none for a scene without
+assert layer_fog({0: (16700.0, 20000.0, (220, 255, 255))}, 0, 0) == (300, -3000, (220, 255, 255))
+assert layer_fog({0: (16700.0, 20000.0, (220, 255, 255))}, 0, 1) == (1300, -2000, (220, 255, 255))
+assert layer_fog({}, 5, 1) == (0, 0, (0, 0, 0))
 print("course ok")

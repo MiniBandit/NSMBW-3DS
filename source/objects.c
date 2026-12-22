@@ -1725,6 +1725,30 @@ void objects_draw_front(const Objects *s, float cam_x, float cam_y, u32 frame)
 		float y0 = s->liquid[i].top - cam_y + 2.0f * sinf(frame * LOOK[k].rate), y1 = fminf(s->liquid[i].y1 - cam_y, 240);
 		if (x1 <= x0 || y1 <= y0 || y0 >= 240)
 			continue;
+		// the game's own pieces, 16 units square: a strip along the top, the rest below it
+		static const char *const PIECES[3][3] = {
+			{ "obj_waterhalf", "obj_waterhalf_top", "obj_waterhalf_under" }, { "obj_magma", "obj_magma_top", "obj_magma_under" },
+			{ "obj_poisonwater", "obj_poisonwater_top", "obj_poisonwater_under" } };
+		float at[20 * 11][2], left = x0 - fmodf(cam_x + x0, 24) + 12;
+		int nt = 0;
+		for (float yy = y0 + 12; yy < y1 + 12; yy += 24)
+			for (float xx = left; xx < x1 + 12 && nt < 220; xx += 24)
+				at[nt][0] = xx, at[nt++][1] = yy;
+		int across = (int)ceilf((x1 + 12 - left) / 24);
+		if (across > nt)
+			across = nt;
+		if (act3d_copies(PIECES[k][0], PIECES[k][1], NULL, at, across, 0, 0)) {
+			// water and poison darken once from the surface to the bottom; lava's pattern repeats
+			float deep = s->liquid[i].y1 - cam_y - (y0 + 24);
+			if (k != 1 && nt > across && deep > 0) {
+				for (int j = 0; j < across; j++)
+					at[across + j][1] = y0 + 24 + deep / 2;
+				nt = 2 * across;
+				act3d_stretch(deep / 24);
+			}
+			if (nt == across || act3d_copies(PIECES[k][0], PIECES[k][2], NULL, at + across, nt - across, 0, 0))
+				continue;
+		}
 		C2D_DrawRectSolid(x0, y0, 0, x1 - x0, y1 - y0, LOOK[k].body);
 		C2D_DrawRectSolid(x0, y0, 0, x1 - x0, LOOK[k].line, LOOK[k].top);
 	}

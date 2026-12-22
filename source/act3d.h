@@ -42,7 +42,7 @@ bool act3d_named(const char *arc, const char *brres, const char *model, const ch
 void act3d_copies_yaw(float deg);
 // One moving thing: at its model's origin, turned by yaw (degrees) and roll (radians,
 // clockwise); the animation goes round unless `once`.
-void act3d_stretch(float k);       // the next act3d_actor's extra height, 1 as it is
+void act3d_stretch(float k);       // the next act3d_actor's or act3d_copies' extra height, 1 as it is
 bool act3d_actor(const char *arc, const char *model, const char *anim, float x, float y, float scale,
                  float yaw, float roll, float frame, bool once);
 bool act3d_copies(const char *arc, const char *model, const char *anim, const float (*at)[2], int n,
