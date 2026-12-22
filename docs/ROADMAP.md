@@ -1,0 +1,105 @@
+# What is left before the port is finished
+
+Ticked items were run in the Azahar emulator with the game's own files. Nothing is
+ticked on the strength of compiling alone, and only what is marked "console" has been
+seen on a real 3DS.
+
+## Done
+
+- [x] 3D backgrounds, player, enemies and course objects drawn from the disc's models
+- [x] Mario's spare hair no longer shows through his cap
+- [x] Midway flag and goal flag animations, the walk into the fort
+- [x] Moving platforms and blocks carry, lift and push the player
+- [x] The disc's own sound effects only
+- [x] Music for courses, title, file select and each world map
+- [x] Menus from the disc's layouts: file select, map information, map menu, Star Coins,
+      pause, yes/no windows, course card, course clear, screen wipes
+- [x] Lives, coins and score kept with each save file; a death returns to the map
+- [x] Stereoscopic 3D following the slider (both eyes checked in Azahar, not on a console)
+- [x] First install on a real 3DS (console; an older build)
+- [x] Settings and the first-start screen made from the game's own windows: music and sound
+      volume, and all courses open or the story's order
+- [x] Backgrounds move at the course's own scroll rates (parallax)
+- [x] Mario's speeds, jumps and gravity are the numbers in the game's program, and so is
+      where he appears at each entrance (exceptions below)
+- [x] Mario's animations, ground pound, spin jump, crouching, carrying shells
+- [x] Turning, sliding, sinking and bolted platforms, moving nets, crates, water balls
+- [x] Rails, with what rides on them: lifts, mushroom cubes, Fuzzies
+- [x] The view that scrolls by itself, one for each zone, and the wide zones
+- [x] The snake blocks in 3-Castle
+- [x] Bob-ombs, Mechakoopas, mice, micro and giant Goombas, giant Dry Bones, Swoops,
+      urchins, walking and giant Piranha Plants, ceiling Spinies, iron balls, black Piranha
+      Plants, spike pillars and icicles
+- [x] Cloud trampolines, tilting lifts (with the console's tilt sensor), hidden blocks, pipes
+      that grow and shrink, Bloopers, Fire and Boomerang Bros.
+- [x] The floors of the boss rooms, and Kamek on his blocks
+- [x] Quick update: a small CIA with only the program in it (tested in Azahar)
+
+## Courses
+
+- [ ] Every course can be finished from start to goal
+- [ ] Remaining objects, most used first: green coins, floor coins, lava bursts, barrels,
+      rotating and Banzai cannons, water streams, Ice Bros., crows, crabs, giant spike
+      pillars, Lakitu, Wigglers, Monty Moles, the rarer lifts
+- [ ] Ice blocks: in place, but they can't be carried, slid or melted yet
+- [ ] Fireballs as the game's own effect (drawn circles for now)
+- [ ] Bob-ombs: the explosion's picture and sound, breaking blocks, being carried
+- [ ] Giant fire Piranha Plants, and the bite of the walking ones
+- [ ] The shine on icicles, black Piranha Plants and iron balls (its average for now)
+- [ ] Enemies hit by a star, shell or fire fly off the screen (they vanish now)
+- [ ] Sinking in quicksand, sliding down slopes
+- [ ] Platforms, springs, POW blocks and cannons as 3D models (flat pictures now)
+- [ ] 45 exits that leave the course, and the odd one in 05-02 area 2
+- [ ] Hammer Bros. face the player
+- [ ] Coins stay collected when an area is entered again
+- [ ] The sky line in 6-2
+- [ ] Bosses checked against the game: Kamek, Bowser Jr., Bowser and the castle bosses
+
+## Player
+
+- [ ] Compare size, pose, animation speed and shading with the real game
+- [ ] Carrying ice blocks, POW blocks and barrels
+- [ ] Propeller, Ice, Penguin and Mini forms
+- [ ] Yoshi
+- [ ] Two to four players
+
+## Numbers not found in the game's program yet
+
+Worked out by eye or by reasoning; each needs its place in the program found.
+
+- [ ] Springs, belts, fire bars, sinking and falling lifts, the wall of spikes
+- [ ] Boo, Hammer Bros., Venus fireballs, everything the castle bosses do
+- [ ] The death hop, the blink after a hit, the camera, coming out of pipes
+- [ ] How long a Mechakoopa lies still, how iron balls gain speed on each slope, how long
+      an icicle shakes, how fast a Swoop drops, how a kicked Bob-omb bounces
+
+## World map
+
+- [ ] The game's camera (Mario's cap hides his face from the present angle), View Map
+- [ ] 3D world-select screen
+- [ ] Enemies that walk the map and their battles
+- [ ] Toad houses, and the Items screen
+- [ ] World 3's second section, World 9
+- [ ] Moving clouds, palms, World 8's lava bubbles
+- [ ] World 7: clouds hide part of Mario at the start
+
+## Screens, sound and story
+
+- [ ] Continue and game over, time up, copy and erase checked against the game
+- [ ] Hint movies
+- [ ] Intro, castle scenes, ending and credits, from the game's own scenes
+- [ ] Coin filter and POW sound effects on the music
+
+## Building and updating
+
+- [ ] The Windows builder tried on a Windows PC
+- [ ] A public place for the quick update to be downloaded from
+
+## On a real 3DS
+
+- [ ] The tilt sensor: which way the lifts lean
+- [ ] Frame rate with 3D on, on both the old and the New 3DS
+- [ ] Depth comfortable at full slider
+- [ ] Walking speed on the map
+- [ ] Sounds judged by ear
+- [ ] A full playthrough of every world

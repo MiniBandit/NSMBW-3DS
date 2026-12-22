@@ -1,9 +1,12 @@
 # Status
 
+What is left to do is listed in [ROADMAP.md](ROADMAP.md).
+
 Written for contributors. "Compiled" means it builds with the devkitARM toolchain;
 "host-tested" means it ran on a PC against synthetic files; "verified" means it ran
-against the real game's files. Nothing in the list below has been run on a console yet,
-and the 3DS-facing code (drawing, input, audio) was only compiled.
+against the real game's files. An older build was installed on a real 3DS; the current one
+has only been run in the Azahar emulator. Where this table and ROADMAP.md disagree, go by
+ROADMAP.md, which is newer.
 
 | Area | State |
 | --- | --- |
@@ -12,8 +15,11 @@ and the 3DS-facing code (drawing, input, audio) was only compiled.
 | HUD (`hud.c`) | Native strip. It switches to a game layout automatically if a `gameScene`-style arc is found with text panes named like life/coin/score/time; unverified |
 | Save slots (`save.c`) | Compiled; three files, the old single save loads as slot 1 |
 | BRRES models, textures, CHR0 animation (`brres.c`) | Host-tested: identical output to `tools/brres.py` on a synthetic model using every track format, primitive type, envelopes and rigid bones |
-| 3D drawing (`r3d.c`, `act3d.c`, `r3d.v.pica`) | Compiled and linked; the shader assembles. Never run. Mario (body + head on `face_1`), the Goomba and both background layers (`bgA_`/`bgB_` models) draw through it, with the pre-rendered sprites as fallback. L toggles it in a course. Parallax speeds for the far layer and the Mario/Goomba scales are copied from the sprite tools or guessed |
+| 3D drawing (`r3d.c`, `act3d.c`, `r3d.v.pica`) | Run in Azahar with the game's files (USA Rev 2). Materials follow the file: two-colour ramps (skies, water), vertex colours, blend modes, texture layer and UV set, palette textures. Light maps are replaced by one soft light; extra additive and environment layers are not drawn. Not yet tried on a real 3DS. L toggles 3D in a course |
+| Parallax backgrounds (`course.py`, `act3d.c`) | Each zone uses its own bgA / bgB and the scroll rates stored in the course (blocks 4, 5 and 9). Every background model named in the 261 areas exists on the disc and the rates read as sensible values; the vertical position comes from the course file as well |
 | World map (`worldmap.c`) | Host-tested graph logic. The layout is generated from the course list, not read from the game's map files |
+| 3D world map (`wm3d.c`) | Worlds 1 to 8 open in Azahar with ground, water, paths and buildings (castles, towers, ghost and Toad houses, cannons, airships). World 6's white surround is the game's own fog sheet. Palm trees and World 8's lava bubbles are missing, and the camera is not the game's. The map and a course are not kept in memory together, so returning to the map reloads it (2.6 s for World 1 in Azahar) |
+| Water, lava, poison (`objects.c`) | Each pool fills its own zone or the area named in its settings |
 | Sound sequencer (`tools/rseq.py`, `tools/mksfx.py`) | Host-tested on hand-written sequences. The command set follows the NW4R format from memory and is unverified against the game; the jump and stomp sound names are guesses (`mksfx.py --find`, `--name jump=SE_...`); envelope times are approximations |
 | Missing enemies and objects (Kamek, Bowser Jr., Bowser, chain platforms, gears, rarer sprites) | Partly done: `source/extras.c` has the behaviour for Kamek, Bowser Jr., Bowser and spinning gears (placeholder shapes unless a model is configured), but the sprite ids are not in this repository, so they are mapped in `sdmc:/3ds/nsmbw-3ds/sprites.cfg` (see below). Chain platforms are not done. Compile-checked and linked only; the config parser is host-tested |
 | Hardware playthroughs | Not done |
@@ -42,7 +48,7 @@ The top screen shows the course (or the menu in the game's style). The bottom sc
 
 ## Enemy models (`models.cfg`)
 
-Koopa, Buzzy Beetle, Spiny and Dry Bones try to draw as live 3D models, from likely archive names (`nokonoko`, `met`, `togezo`, `karon`), falling back to the sprites if none load. The names are unverified guesses. To correct them without rebuilding, add lines to `sdmc:/3ds/nsmbw-3ds/models.cfg`:
+Koopa, Buzzy Beetle, Spiny and Dry Bones (`nokonokoA`, `met`, `togezo`, `karon`), the course objects and the items draw as live 3D models, falling back to the sprites if none load. The names are the ones `tools/mksprites.py` renders the sprites from; the table is `PROPS` in `source/act3d.c`. Models are lit from their own normals. Compiled, not yet run. To use other enemy models without rebuilding, add lines to `sdmc:/3ds/nsmbw-3ds/models.cfg`:
 
     <koopa|buzzy|spiny|drybones> <arc> <brres file> <model> [<animation> [<scale>]]
 

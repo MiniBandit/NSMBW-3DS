@@ -15,7 +15,12 @@ Everything the course select shows comes from these files; nothing is generated.
 - `WorldMap/RouteInfo.arc`: `pointWn.csv` and `routeWn.csv` per map section (`W1`, `W2a`, `W3a`,
   `W3b`, `W4`, `W5`, `W6a`, `W7`, `W8`, `W9`), Shift-JIS.
 - `WorldMap/cob*.arc`: props the map places at some bones (castle, tower, ghost house, Toad
-  houses, cannon, airship...). Not drawn yet; the map model already shows its own discs.
+  houses, cannon, airship...). The bone's name less its trailing number is the file and model
+  name (`cobKinokoRed3` -> `cobKinokoRed`); `cobKoopaShip90` is taken as turned by 90 degrees.
+  Toad houses rest below the ground until `cobKinokoAppear` has played, so they are drawn at its
+  last frame. `cobBubble##` (World 8) has no file of its own.
+- `CS_W2_Palm`, `CS_W3_Palm`, `CS_W4_Palm`: palm trees the game places from its own code. Their
+  positions are not in the map files, so they are not drawn.
 
 ## Point names
 

@@ -4,15 +4,35 @@ A homebrew port of New Super Mario Bros. Wii to the Nintendo 3DS. The program re
 game's own data (courses, models, textures, layouts, sound) from a disc dump you supply;
 this repository contains no game data and never will.
 
-## What you need
+## Get the game on your 3DS
 
-- A legally obtained copy of the game, dumped to `NSMBW/` (gitignored) and extracted for
-  the tools (`docs/DISC.md`). The 3DS build reads the files from `sdmc:/nsmbw/files`.
-- devkitPro with devkitARM, libctru, citro2d and citro3d, plus Python 3 with numpy and
-  Pillow for the asset tools. `docs/BUILDING.md` has the details.
+You need a 3DS with custom firmware and FBI, and your own copy of New Super Mario Bros.
+Wii (USA) as a disc image (ISO, WBFS, RVZ or NKit).
+
+1. Download the builder from the
+   [latest release](https://github.com/MiniBandit/NSMBW-3DS/releases/latest) and unzip it.
+2. Double-click `Build NSMBW CIA.bat` (Windows) or `Build NSMBW CIA.command` (macOS), and
+   drag your disc image into the window. `HOW TO BUILD.txt` has the details.
+3. Install `build/nsmbw3ds.cia` with FBI.
+
+After that you don't have to build again for every version: install the small
+`NSMBW-3DS-Update.cia` of a newer release over the game. It holds only the program and
+keeps your saves and the game files already on the console. A release says so when it
+needs a full build instead.
+
+The CIA you build holds files from your disc. Keep it to yourself.
+
+This is unfinished: `docs/ROADMAP.md` lists what works and what is missing.
+
+## Working on the code
+
+devkitPro with its 3DS tools (devkitARM, libctru, citro2d, citro3d) and Python 3.10 or
+newer with the packages in `requirements.txt`. `docs/BUILDING.md` has the details.
 
 ```
 make                 # build/nsmbw3ds.3dsx
+make cia             # build/nsmbw3ds.cia, with your disc's files in it
+make update          # the quick update, without any
 bash tests/run.sh    # host tests, no 3DS toolchain or game data needed
 ```
 
