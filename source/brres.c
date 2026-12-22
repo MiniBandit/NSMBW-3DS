@@ -451,6 +451,7 @@ static int read_shader(const Brres *b, size_t mo, size_t lim, BrMaterial *mt, co
 		mt->bsrc = (g.bp[0x41] >> 8) & 7;
 		mt->bdst = (g.bp[0x41] >> 5) & 7;
 	}
+	mt->fog = b->d[mo + 0x1E] == 1;
 	mt->zwrite = !g.have40 || (g.bp[0x40] & 16);
 
 	int stage = -1, layer = -1;

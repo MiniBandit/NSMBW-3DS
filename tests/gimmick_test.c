@@ -10,6 +10,7 @@ bool act3d_copies(const char *a, const char *b, const char *c, const float (*at)
 { (void)a; (void)b; (void)c; (void)at; (void)n; (void)r; (void)t; return true; }
 bool act3d_prop(int id, float x, float y, bool l, int t) { (void)id; (void)x; (void)y; (void)l; (void)t; return true; }
 void act3d_prop_preload(int id) { (void)id; }
+void act3d_stretch(float k) { (void)k; }
 bool act3d_actor(const char *a, const char *m, const char *n, float x, float y, float s, float w, float r, float f, bool o)
 { (void)a; (void)m; (void)n; (void)x; (void)y; (void)s; (void)w; (void)r; (void)f; (void)o; return true; }
 void act3d_copies_yaw(float d) { (void)d; }
@@ -195,6 +196,32 @@ int main(void)
 	printf("net carried him over %.0f units\n", (hi - lo) / 1.5f);
 	assert(fabsf((hi - lo) / 1.5f - 96) < 3);
 	M.nnets = 0;
+	// a burst of lava reaches its full height and goes away again; sand throws him up
+	const LvSprite jets[] = { { 268, 40 * 24, 24 * 24, { 0 } }, { 229, 60 * 24, 24 * 24, { 0 } } };
+	begin(jets, 2);
+	float peak[2] = { 0, 0 };
+	int again[2] = { 0, 0 };
+	for (int i = 0; i < 3000; i++) {
+		player_init(&p, 10 * 24, 10 * 24);
+		M.nmv = gimmick_move(&S, &p, 0, 0, mv, 0, 128);
+		for (int k = 0; k < 2; k++) {
+			peak[k] = fmaxf(peak[k], S.g[k].gone_by);
+			again[k] += peak[k] > 0.9f && S.g[k].gone_by == 0;
+		}
+	}
+	printf("lava rose to %.2f, sand to %.2f\n", peak[0], peak[1]);
+	assert(peak[0] >= 1.35f && peak[0] < 1.6f && peak[1] >= 0.95f && peak[1] < 1.1f && again[0] && again[1]);
+	while (S.g[1].gone_by < 0.9f)
+		gimmick_move(&S, &p, 0, 0, mv, 0, 128);
+	player_init(&p, S.g[1].ox, S.g[1].oy - 60);
+	gimmick_update(&S, &p, &M, &E);
+	assert(p.vy == -6.0f);
+	while (S.g[0].gone_by < 1.3f)
+		gimmick_move(&S, &p, 0, 0, mv, 0, 128);
+	player_init(&p, S.g[0].ox, S.g[0].oy - 60);
+	E.hurt = false;
+	gimmick_update(&S, &p, &M, &E);
+	assert(E.hurt);
 	puts("gimmicks ok");
 	return 0;
 }

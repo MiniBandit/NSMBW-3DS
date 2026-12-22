@@ -71,7 +71,7 @@ bool level_load(Level *lv, const char *name, const char **err)
 	u8 *b = read_file(path, &size);
 	if (!b) { *err = "level file missing"; return false; }
 	const LvHeader *hd = (const LvHeader *)b;
-	if (size < sizeof *hd || memcmp(hd->magic, "NLV5", 4) != 0) {
+	if (size < sizeof *hd || memcmp(hd->magic, "NLV6", 4) != 0) {
 		free(b);
 		*err = "bad level file";
 		return false;

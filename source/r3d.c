@@ -1153,6 +1153,21 @@ unsigned r3d_backdrop_prepare(R3DModel *r)
 	return groups;
 }
 
+// The haze over far scenery: the colour drawn is mixed with one of the scene's, more of
+// it the further back a part is (the Wii's linear fog; a part is close to flat).
+static void haze_on(bool on, const R3DBackdrop *p, float z)
+{
+	C3D_TexEnv *env = C3D_GetTexEnv(1);
+	C3D_TexEnvInit(env);
+	if (!on || p->haze_near == p->haze_far)
+		return;
+	float k = fminf(fmaxf((p->haze_near - z) / (p->haze_near - p->haze_far), 0.0f), 1.0f);
+	C3D_TexEnvSrc(env, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_CONSTANT);
+	C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+	C3D_TexEnvFunc(env, C3D_RGB, GPU_INTERPOLATE);
+	C3D_TexEnvColor(env, (u32)p->haze[0] | (u32)p->haze[1] << 8 | (u32)p->haze[2] << 16 | (u32)(k * 255.0f + 0.5f) << 24);
+}
+
 void r3d_backdrop(R3DModel *r, const R3DBackdrop *p)
 {
 	if (!g_ok || !r || !r->hang)
@@ -1182,6 +1197,7 @@ void r3d_backdrop(R3DModel *r, const R3DBackdrop *p)
 			if (!set && !part_state(r, i, white, &adding))
 				break;
 			set = true;
+			haze_on(m->mats[m->parts[i].mat].fog, p, (h->lo[2] + h->hi[2]) * 0.5f);
 			float c = 1, sn = 0;
 			if (h->turn != 0) {
 				float a = (x + h->pivot[0] * s - 200.0f) / 200.0f * h->turn;
@@ -1200,6 +1216,7 @@ void r3d_backdrop(R3DModel *r, const R3DBackdrop *p)
 			C3D_DrawArrays(GPU_TRIANGLES, m->parts[i].first, m->parts[i].count);
 		}
 	}
+	haze_on(false, p, 0);
 	parts_done(adding);
 	C3D_DepthMap(true, -1.0f, 0.0f);
 }

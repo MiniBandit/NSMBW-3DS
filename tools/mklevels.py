@@ -34,14 +34,15 @@ import numpy as np
 from u8 import read_archive
 from lz11 import decompress
 import rails
-from course import parse_bgdat, slot_of, obj_of, zone_backgrounds, shown_model
+from course import parse_bgdat, slot_of, obj_of, zone_backgrounds, zone_themes, read_fog, layer_fog, shown_model
 from render_bg import (tileset_names, load_objects, is_slope, expand,
                        expand_slope, STAGE_DIR, TEX_DIR, CELL, TILE, BORDER,
                        ATLAS_W, ATLAS_H)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EMPTY = 0xFFFF
-MAGIC = b"NLV5"
+MAGIC = b"NLV6"
+FOG = None                     # what read_fog found, once per process
 
 # collision types (keep in sync with source/player.h)
 C_EMPTY, C_SOLID, C_ONEWAY, C_SLOPE, C_COIN, C_QBLOCK, C_BRICK, C_HARD, C_SPIKE, C_FENCE, C_RAIL = range(11)
@@ -564,9 +565,15 @@ def build_area(arc, blob, course, area, outdir, pngdir):
     # each zone's own backgrounds: three model ids, x and y scroll rate, x and y
     # offset in game units, the share of a zoom it follows (rates in 1/1000)
     zbgs = zone_backgrounds(cdata)
-    for pair in zbgs:
-        for models, rx, ry, ox, oy, zoom in pair:
-            body += struct.pack("<HHHHHhhH", *models, round(rx * 1000), round(ry * 1000), ox, oy, round(zoom * 1000))
+    # and the haze its theme lays over them
+    global FOG
+    if FOG is None:
+        FOG = read_fog(os.path.join(os.path.dirname(STAGE_DIR), "Env", "Env_course.arc"))
+    for pair, theme in zip(zbgs, zone_themes(cdata)):
+        for layer, (models, rx, ry, ox, oy, zoom) in enumerate(pair):
+            near, far, rgb = layer_fog(FOG, theme, layer)
+            body += struct.pack("<HHHHHhhHhh4B", *models, round(rx * 1000), round(ry * 1000), ox, oy,
+                                round(zoom * 1000), near, far, *rgb, 0)
     # the course's named areas (block 10): a liquid can be limited to one
     o, s = blk[10]
     locs = [(cdata[i + 8],) + tuple(v * 3 // 2 for v in struct.unpack_from(">HHHH", cdata, i))

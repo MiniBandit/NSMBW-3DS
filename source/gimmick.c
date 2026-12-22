@@ -22,6 +22,7 @@ enum {                               // the game's sprite numbers
 	G_KAMEK = 383, G_JR_A = 211, G_JR_B = 405, G_JR_C = 406,   // bosses that bring the floor along
 	G_PIPE_UP = 377, G_PIPE_DOWN = 378, G_ZOOM_UP = 339, G_ZOOM_DOWN = 353,
 	G_TRAMP = 78, G_TILT_LIFT = 333, G_HIDDEN = 221,
+	G_LAVA_JET = 268, G_SAND_JET = 229,
 	G_PIECE = 1000,                      // a piece of it (not one of the game's numbers)
 	G_SPIKES = 462, G_LAVA_LIFT = 466, G_GATE = 467, G_POT = 471,
 };
@@ -55,13 +56,14 @@ static bool on_bolt(int t)              // goes as far as a bolt of its number i
 
 static bool on_rail(int t) { return t == G_LINE_CUBE || t == G_LINE_LIFT || t == G_TILT_LIFT; }
 static bool is_pipe(int t) { return t == G_PIPE_UP || t == G_PIPE_DOWN || t == G_ZOOM_UP || t == G_ZOOM_DOWN; }
+static bool is_jet(int t) { return t == G_LAVA_JET || t == G_SAND_JET; }
 static bool pipe_hangs(int t) { return t == G_PIPE_DOWN || t == G_ZOOM_DOWN; }
 static bool is_sinker(int t) { return t == G_FALL || t == G_SINK || t == G_SINK_WOOD; }
 
 bool gimmick_handles(int t)
 {
 	return is_logic(t) || is_slider(t) || is_turned(t) || is_sinker(t) || t == G_SWITCH ||
-	       on_rail(t) || t == G_SNAKE || t == G_ICE_BLOCK || is_pipe(t) || t == G_TRAMP || t == G_HIDDEN || t == G_NET || t == G_CRATE || t == G_BOLT || on_bolt(t) ||
+	       on_rail(t) || t == G_SNAKE || t == G_ICE_BLOCK || is_pipe(t) || is_jet(t) || t == G_TRAMP || t == G_HIDDEN || t == G_NET || t == G_CRATE || t == G_BOLT || on_bolt(t) ||
 	       t == G_BIG_SWITCH || t == G_ICE || t == G_RAFT ||
 	       t == G_WATER || t == G_MUSHROOM || t == G_MUSH_TIME || t == G_SCROLL || t == G_SWAY || t == G_SPIN || t == G_BLOCKS;
 }
@@ -196,6 +198,123 @@ static void pipe_size(Gim *g)           // grows from (ox, oy), its foot
 	g->y = g->oy + (pipe_hangs(g->type) ? g->hh : -g->hh);
 }
 
+// Bursts of lava (0x809d1e60) and sand (0x808c4920). gone_by is how far the model is
+// stretched, speed what that changes by, phase the speed it is heading for, ctrl how many
+// swings are left. The height is the model's own mark for its top.
+enum { JET_REST, JET_BEGIN, JET_SIMMER, JET_RISE, JET_TOP, JET_SINK };
+#define LAVA_TOP 108.44f                  // units, unstretched
+#define SAND_TOP 168.2f
+
+static float jet_height(const Gim *g) { return g->gone_by * (g->type == G_LAVA_JET ? LAVA_TOP : SAND_TOP) * U; }
+
+static float jet_full(const Gim *g)
+{
+	static const float LAVA[8] = { 1.35f, 1.215f, 1.08f, 0.945f, 0.81f, 0.675f, 0.0675f, 0.675f };
+	return g->type == G_LAVA_JET ? LAVA[nyb(g->set, 9) & 7] : 0.95f;
+}
+
+static void jet_go(Gim *g, int state)
+{
+	bool lava = g->type == G_LAVA_JET;
+	int n = nyb(g->set, state == JET_SIMMER ? 10 : 11) & 7;
+	g->state = (u8)state;
+	g->timer = 0;
+	g->ctrl = n ? n : 3;
+	switch (state) {
+	case JET_REST: g->timer = 150; g->gone_by = g->speed = g->phase = 0; break;
+	case JET_BEGIN: g->speed = g->phase = lava ? 0.0075f : 0.017f; g->gone_by = 0; break;
+	case JET_RISE: g->speed = 0.4f * 0.017f; g->phase = 0.017f; break;
+	case JET_TOP: g->phase = 0; g->timer = 120; break;
+	case JET_SINK: g->speed = 0; g->phase = -0.08f; break;
+	default: g->phase = 0; break;
+	}
+}
+
+// Swings through the height it hovers at. True when it turns at the top.
+static bool jet_hover(Gim *g, float at, float swing, float acc)
+{
+	float was = g->gone_by, v = g->speed;
+	bool top = false;
+	g->speed = v < g->phase ? fminf(v + acc, g->phase) : fmaxf(v - acc, g->phase);
+	g->gone_by += g->speed;
+	if (g->speed == 0) {
+		top = v > 0;
+		if (v != 0)
+			g->phase = v > 0 ? -swing : swing;
+	}
+	if ((was < at && g->gone_by >= at) || (was > at && g->gone_by <= at))
+		g->phase = 0;
+	return top;
+}
+
+static void jet_step(Gim *g)
+{
+	bool lava = g->type == G_LAVA_JET;
+	float full = jet_full(g);
+	switch (g->state) {
+	case JET_REST:
+		if (--g->timer <= 0)
+			jet_go(g, JET_BEGIN);
+		break;
+	case JET_BEGIN:
+		if (!lava && g->gone_by >= 0.8f * full)
+			g->phase = 0.25f * 0.017f;
+		g->speed = g->speed < g->phase ? fminf(g->speed + 0.0008f, g->phase) : fmaxf(g->speed - 0.0008f, g->phase);
+		g->gone_by += g->speed;
+		if (g->gone_by >= (lava ? 0.18f : full)) {
+			g->gone_by = lava ? 0.18f : full;
+			jet_go(g, lava ? JET_SIMMER : JET_TOP);
+		}
+		break;
+	case JET_SIMMER: {
+		float v = g->speed;
+		jet_hover(g, 0.18f, 0.0075f, 0.0002f);
+		if (g->speed == 0 && v < 0 && --g->ctrl <= 0)
+			jet_go(g, JET_RISE);
+		break;
+	}
+	case JET_RISE:
+		g->speed = g->speed < g->phase ? fminf(g->speed + 0.0003f, g->phase) : fmaxf(g->speed - 0.0003f, g->phase);
+		g->gone_by += g->speed;
+		if (g->gone_by >= full - 0.28f)
+			g->phase = 0.6f * 0.017f;
+		if (g->gone_by >= full) {
+			g->gone_by = full;
+			jet_go(g, JET_TOP);
+		}
+		break;
+	case JET_TOP:
+		if (lava) {
+			if (jet_hover(g, full, 0.6f * 0.017f, 0.0003f) && --g->ctrl <= 0)
+				jet_go(g, JET_SINK);
+		} else {
+			bool top = jet_hover(g, full, 0.017f, 0.00015f);
+			if (g->timer > 0)
+				g->timer--;
+			else if (top)
+				jet_go(g, JET_SINK);
+		}
+		break;
+	case JET_SINK:
+		if (lava) {
+			g->speed = fmaxf(g->speed - 0.0006f, g->phase);
+			g->gone_by += g->speed;
+			if (g->gone_by <= 0)
+				jet_go(g, JET_REST);
+		} else if (++g->timer >= 100) {      // the model's own animation of it falling apart
+			jet_go(g, JET_REST);
+		}
+		break;
+	}
+	// sand carries him: what he stands on is 6 below its top
+	float h = jet_height(g) - 6 * U;
+	bool solid = !lava && h > 0 && (g->state != JET_SINK || g->timer < 20);
+	g->hw = solid ? 32 * U : 0;
+	g->hh = solid ? 2 : 0;
+	g->x = g->ox;
+	g->y = g->oy - (solid ? h - 2 : 0);
+}
+
 static void set_up(Gim *g)
 {
 	const u8 *q = g->set;
@@ -273,6 +392,17 @@ static void set_up(Gim *g)
 	case G_TRAMP:                        // 0x80c6ff20: 64 or 128 units wide
 		g->look = nyb(q, 9) & 1;
 		place(g, g->look ? 128 : 64, 16, true);
+		break;
+	case G_LAVA_JET: case G_SAND_JET:    // (+8, -16 units; the lava another 8 up)
+		g->ox += 8 * U;
+		g->oy += (g->type == G_LAVA_JET ? 8 : 16) * U;
+		if (g->type == G_LAVA_JET && (nyb(q, 12) & 1)) {
+			g->gone_by = 0.1631f;            // some have begun already
+			jet_go(g, JET_RISE);
+		} else {
+			jet_go(g, JET_REST);
+			g->timer = 60;
+		}
 		break;
 	case G_HIDDEN:                       // not there until he hits it from below
 		g->ox += 12;
@@ -1061,6 +1191,8 @@ int gimmick_move(Gimmicks *s, const Player *p, float cam_x, float cam_y, Mover *
 				g->x = r->x;
 				g->y = r->y;
 			}
+		} else if (is_jet(g->type)) {
+			jet_step(g);
 		} else if (g->type == G_TILT_LIFT) {
 			if (g->rider >= 0)
 				tilt_lift_step(s, g, p);
@@ -1170,6 +1302,17 @@ void gimmick_update(Gimmicks *s, Player *p, const CollMap *cm, GimEvents *ev)
 				p->on_ground = false;
 				g->timer = 150;
 				ev->spring = true;
+			}
+		} else if (is_jet(g->type)) {
+			float h = jet_height(g), up = g->oy - p->y;       // how far his feet are above its foot
+			if (p->dead || h <= 0)
+				continue;
+			if (g->type == G_LAVA_JET) {
+				if (fabsf(p->x - g->ox) < 18 * U + PLAYER_HALF_W && up < h * 0.9f && up + p->height > 0)
+					ev->hurt = true;
+			} else if (fabsf(p->x - g->ox) < 32 * U && up < h - 10 * U && up + p->height > 0 && g->hh > 0) {
+				p->vy = -4.0f * U;               // 0x808c5590
+				p->on_ground = false;
 			}
 		} else if (g->type == G_HIDDEN && g->state == 0) {
 			float head = p->y - p->height;
@@ -1397,6 +1540,18 @@ static void draw_all(const Gimmicks *s, float cam_x, float cam_y, u32 frame)
 				act3d_actor("lift_trampoline", g->look ? "lift_trampoline_long" : "lift_trampoline",
 				            g->timer ? g->look ? "ridden_long" : "ridden" : NULL, x, y, 1, 0, 0, (float)(150 - g->timer), true);
 			break;
+		case G_LAVA_JET: case G_SAND_JET: {
+			const char *m = g->type == G_LAVA_JET ? "firepillar" : "sandpillar";
+			if (g_load_only) {
+				copies(m, m, NULL, at, 0, 0, 0);
+			} else if (g->gone_by > 0) {
+				bool ends = g->type == G_SAND_JET && g->state == JET_SINK;
+				act3d_stretch(g->gone_by);
+				act3d_actor(m, m, ends ? "sandpillar_end" : g->type == G_LAVA_JET ? "firepillar_loop" : NULL,
+				            g->ox - cam_x, g->oy - cam_y, 1, 0, 0, ends ? (float)g->timer : (float)frame, ends);
+			}
+			break;
+		}
 		case G_HIDDEN:
 			if (g->state)
 				draw_tile(s->lv, s->lv->used_block_cell, g, x, y, frame);

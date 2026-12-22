@@ -96,6 +96,42 @@ def zone_backgrounds(d):
             for i in range(off, off + size - 23, 24)]
 
 
+# The scenes of Env_course.arc, by a zone's theme number (table at 0x80a5035c).
+SCENES = ("Main Chika Water Fire Sabaku Kaigan Daishizen YukiDay Sora Iwaba Toride Shiro Obake KurayamiChika "
+          "ObakeOut Shinkai SabakuChika KoriChika Fire2 Koopa Fire3 KumoriSora Toride2").split()
+CAMERA_Z, LAYER_Z = 10000, (-7000, -8000)     # the game's camera, bgA and bgB
+
+
+def zone_themes(d):
+    off, size = struct.unpack_from(">II", d, 9 * 8)
+    return [struct.unpack_from(">H", d, i + 8)[0] for i in range(off, off + size - 23, 24)]
+
+
+def read_fog(env_arc):
+    """{theme: (start, end, (r, g, b))}: fog 1 of each scene, the haze over far scenery.
+    Depths are measured from the camera; nothing before start, only the colour at end."""
+    arc, blob = read_archive(env_arc)
+    out = {}
+    for t, n, a, size in arc.nodes:
+        name = n[:-len("Scene.bfog")]
+        if t == "file" and n.endswith("Scene.bfog") and name in SCENES and size >= 0x74:
+            e = a + 0x14 + 0x30
+            start, end = struct.unpack_from(">ff", blob, e + 0x10)
+            if end > start:
+                out[SCENES.index(name)] = (start, end, tuple(blob[e + 0x20:e + 0x23]))
+    return out
+
+
+def layer_fog(fog, theme, layer):
+    """What a background layer (0 bgA, 1 bgB) gets: model depths (z) where the haze
+    starts and where it is complete, and its colour. All 0 without."""
+    if theme not in fog:
+        return 0, 0, (0, 0, 0)
+    start, end, rgb = fog[theme]
+    base = CAMERA_Z - LAYER_Z[layer]
+    return round(base - start), round(base - end), rgb
+
+
 def shown_model(models):
     """The first model that is not the empty one."""
     return next((m for m in models if m not in (0, BG_EMPTY)), BG_NONE)

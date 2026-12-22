@@ -44,6 +44,8 @@ typedef struct {
 	const float *shift;    // per Scroll part: more pixels sideways, for the depth effect
 	float scale, step_x;   // pixels per unit, and from one tile to the next
 	float dy;              // added to every y
+	float haze_near, haze_far;   // model z where the haze starts and is complete; equal: none
+	const uint8_t *haze;   // its colour, rgb
 	int depth;             // as R3DPlace.backdrop
 } R3DBackdrop;
 // Draws the model as often as it takes to fill the width of the screen.

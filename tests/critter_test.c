@@ -15,6 +15,7 @@ bool act3d_prop(int k, float x, float y, bool l, int a) { (void)k; (void)x; (voi
 void act3d_enemy_preload(int k) { (void)k; }
 void act3d_prop_preload(int k) { (void)k; }
 void spr_draw(int id, float x, float y, bool f) { (void)id; (void)x; (void)y; (void)f; }
+void act3d_stretch(float k) { (void)k; }
 bool act3d_actor(const char *a, const char *m, const char *n, float x, float y, float s, float yaw, float r, float f, bool o)
 { (void)a; (void)n; (void)yaw; (void)o; assert(m && isfinite(x + y + s + r + f)); return true; }
 bool act3d_copies(const char *a, const char *m, const char *n, const float (*at)[2], int k, float r, int t)

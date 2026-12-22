@@ -248,7 +248,8 @@ static void layer(int i, float dx, float below, float above, float near, float f
 		while (id > 0 && !g_bg[i][id])       // the same model as a row above it
 			id--;
 		R3DBackdrop p = { .x = b.x, .y = b.y, .shift = shift, .scale = b.scale, .step_x = b.step_x,
-		                  .dy = b.step_y * (float)row, .depth = i ? 1 : 2 };
+		                  .dy = b.step_y * (float)row, .depth = i ? 1 : 2, .haze = g_bg_def[i].haze,
+		                  .haze_near = g_bg_def[i].haze_near, .haze_far = g_bg_def[i].haze_far };
 		r3d_backdrop(g_bg[i][id], &p);
 	}
 	r3d_end();
@@ -332,9 +333,15 @@ bool act3d_copies(const char *arc, const char *model, const char *anim, const fl
 	return true;
 }
 
+static float g_stretch;
+
+void act3d_stretch(float k) { g_stretch = k; }
+
 bool act3d_actor(const char *arc, const char *model, const char *anim, float x, float y, float scale,
                  float yaw, float roll, float frame, bool once)
 {
+	float stretch = g_stretch;
+	g_stretch = 0;
 	if (!act3d_ok())
 		return false;
 	char brres[40];
@@ -344,7 +351,7 @@ bool act3d_actor(const char *arc, const char *model, const char *anim, float x, 
 		return false;
 	const BrAnim *a = anim ? r3d_anim(get_anims(arc, brres), anim) : NULL;
 	float f = !a ? 0.0f : once ? fminf(frame, frames_of(a) - 1.0f) : fmodf(frame, frames_of(a));
-	R3DPlace pl = { .x = x, .y = y, .scale = 1.5f * scale, .yaw = yaw, .roll = roll, .tint = { 1, 1, 1, 1 }, .lit = true };
+	R3DPlace pl = { .x = x, .y = y, .scale = 1.5f * scale, .yaw = yaw, .roll = roll, .yscale = stretch, .tint = { 1, 1, 1, 1 }, .lit = true };
 	r3d_begin(400, 240);
 	r3d_draw(m, a, f, &pl);
 	r3d_end();

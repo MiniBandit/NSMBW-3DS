@@ -33,6 +33,8 @@ typedef struct {
 	u16 id[3], xrate, yrate;
 	s16 xoff, yoff;
 	u16 zoom;
+	s16 haze_near, haze_far; // model z where the theme's haze starts, and where only it is left
+	u8 haze[4];              // its colour
 } __attribute__((packed)) LvBg;
 
 // A named rectangle in the course.

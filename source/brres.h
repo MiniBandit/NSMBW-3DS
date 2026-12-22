@@ -32,6 +32,7 @@ typedef struct {
 	bool has_blend, blend;    // blend mode from the file; bsrc, bdst: GX factors
 	int bsrc, bdst;
 	bool zwrite;
+	bool fog;                 // takes the scene's haze (fog 1)
 	int uvset;                // UV set the picture uses
 	bool vtx_rgb, vtx_a;      // c comes from the vertices, not color
 	bool add_rgb;             // c is added to the picture instead of multiplied

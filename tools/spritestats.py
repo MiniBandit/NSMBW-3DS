@@ -35,7 +35,7 @@ def handled_ids():
 
 def sprites_of(blob):
     magic, w, h, sw, sh, cols, n, tlim, nh, bg, used = HEAD.unpack_from(blob, 0)
-    if magic != b"NLV5":
+    if magic != b"NLV6":
         raise ValueError("not a level package")
     p = HEAD.size + 4 * 8                       # four LvAnim records
     nspr, nent, nzone = struct.unpack_from("<HHH", blob, p)
