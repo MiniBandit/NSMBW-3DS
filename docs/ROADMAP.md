@@ -97,7 +97,7 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 ## Building and updating
 
 - [ ] The Windows builder tried on a Windows PC
-- [ ] A public place for the quick update to be downloaded from
+- [x] A public place for the builder and the quick update: the releases page
 
 ## On a real 3DS
 
