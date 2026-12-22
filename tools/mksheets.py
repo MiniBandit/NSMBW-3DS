@@ -6,6 +6,7 @@ Every PNG that is newer than its .t3x is converted, four at a time.
 import os
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 
@@ -21,10 +22,15 @@ def main():
 
     def one(job):
         png, t3x, fmt = job
-        r = subprocess.run([tex3ds, "-f", fmt, "-z", "auto", "-o", t3x, png], capture_output=True, text=True)
+        for wait in (0.5, 2, 0):         # again if it fails: a virus scanner can hold a new file
+            r = subprocess.run([tex3ds, "-f", fmt, "-z", "auto", "-o", t3x, png], capture_output=True, text=True,
+                               errors="replace")
+            if not r.returncode and os.path.isfile(t3x) and os.path.getsize(t3x):
+                return None
+            time.sleep(wait)
         if r.returncode and os.path.exists(t3x):
             os.remove(t3x)
-        return r.returncode and f"{png}: {r.stderr.strip()}"
+        return f"{png}: {r.stderr.strip() or 'tex3ds wrote nothing'}"
 
     with ThreadPoolExecutor(4) as pool:
         bad = [e for e in pool.map(one, jobs) if e]

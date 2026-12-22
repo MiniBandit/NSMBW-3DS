@@ -5,10 +5,11 @@
 
 "Build NSMBW CIA.command" (macOS, Linux) and "Build NSMBW CIA.bat" (Windows) run this.
 Steps: check the tools, unpack the disc, convert the game's files and compile (make cia).
-Finished steps are kept, so a build that stopped can simply be started again.
+Finished steps are kept (fresh.py), so a build that stopped can simply be started again.
 """
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -17,18 +18,25 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import check_disc  # noqa: E402
 import disc  # noqa: E402
+import fresh  # noqa: E402
+from host import patiently  # noqa: E402
 from sdcard import DIRS  # noqa: E402
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 NEEDS = ("devkitARM/bin/arm-none-eabi-gcc", "tools/bin/tex3ds", "tools/bin/3dsxtool", "tools/bin/picasso",
          "tools/bin/smdhtool")
+PACKAGES = ("numpy", "PIL", "Crypto")
+SYNCED = ("onedrive", "icloud", "dropbox", "google drive", "googledrive", "cloudstorage", "mobile documents")
 LIBS = ("libctru/lib/libctru.a", "libctru/lib/libcitro3d.a", "libctru/lib/libcitro2d.a")
 
 
@@ -38,6 +46,39 @@ def say(*a):
 
 def stop(text):
     sys.exit(f"\nThe build can't go on: {text}")
+
+
+def keep_running():
+    """A click in a Windows console starts selecting text, and the build stands still until
+    the selection is gone. Turn that off for this window."""
+    if not WINDOWS:
+        return
+    import ctypes
+    k = ctypes.WinDLL("kernel32")
+    k.GetStdHandle.restype = ctypes.c_void_p
+    k.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    k.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    console, mode = k.GetStdHandle(-10), ctypes.c_uint32()
+    if k.GetConsoleMode(console, ctypes.byref(mode)):
+        k.SetConsoleMode(console, (mode.value | 0x80) & ~0x40)
+
+
+def check_place(root=ROOT):
+    """Folders the build can't work in."""
+    if any(p.lower().startswith(SYNCED) for p in re.split(r"[/\\]", root)):
+        stop(f"this folder is inside a synced one ({root}), and syncing locks files while they are being "
+             "made. Move it somewhere that isn't synced, like " + ("C:\\NSMBW-3DS" if WINDOWS else "your home folder")
+             + ", and start again.")
+    if WINDOWS and not root.isascii():
+        stop("some of the tools can't open a folder whose path has accented or other non-English "
+             "letters. Move this folder somewhere like C:\\NSMBW-3DS and start again.")
+
+
+def check_packages():
+    missing = [m for m in PACKAGES if importlib.util.find_spec(m) is None]
+    if missing:
+        stop(f"Python packages are missing ({', '.join(missing)}). Delete the .venv folder and start again, "
+             f"or run: \"{sys.executable}\" -m pip install -r requirements.txt")
 
 
 def devkitpro():
@@ -68,13 +109,23 @@ def check_tools():
     if WINDOWS:
         if not os.path.isfile(os.path.join(dkp, "msys2/usr/bin/bash.exe")):
             stop(f"devkitPro in {dkp} lacks its msys2 folder: run its installer again.")
-        if not ROOT.isascii():
-            stop("some of the tools can't open a folder whose path has accented or other non-English "
-                 "letters. Move this folder somewhere like C:\\NSMBW-3DS and start again.")
     elif not shutil.which("make"):
         stop("'make' is missing. " + ("In a terminal: xcode-select --install" if sys.platform == "darwin"
                                       else "Install it with your package manager."))
     return dkp
+
+
+def outdated(dkp):
+    """An older libctru than this was written for: it may lack what the code uses."""
+    try:
+        with open(os.path.join(dkp, "libctru", "include", "3ds", "types.h"), "rb") as f:
+            return b"CTR_ALIGN" not in f.read()
+    except OSError:
+        return True
+
+
+UPDATE = ("Update devkitPro: " + ("run its installer again, or dkp-pacman -Syu in its MSYS2 window." if WINDOWS
+                                  else "in a terminal: sudo dkp-pacman -Syu"))
 
 
 def host():
@@ -83,6 +134,22 @@ def host():
     if system == "windows":
         cpu = "x86_64"             # Windows on ARM runs x64 programs too
     return f"{system}-{cpu}"
+
+
+def download(url):
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            return r.read()
+    except OSError as e:
+        # Python from python.org trusts no certificate on a Mac until its "Install
+        # Certificates" has run; curl uses the system's. What arrives is checked either way.
+        if not shutil.which("curl"):
+            raise
+        print(f"   Python could not download it ({getattr(e, 'reason', e)}); trying curl", flush=True)
+        r = subprocess.run(["curl", "-fsSL", "--max-time", "300", url], capture_output=True)
+        if r.returncode:
+            raise OSError(r.stderr.decode(errors="replace").strip() or "curl failed") from e
+        return r.stdout
 
 
 def fetch_tool(name, spec):
@@ -95,8 +162,7 @@ def fetch_tool(name, spec):
     url, want, member = spec[host()]
     say(f"downloading {name}: {url}")
     try:
-        with urllib.request.urlopen(url, timeout=60) as r:
-            blob = r.read()
+        blob = download(url)
     except OSError as e:
         stop(f"{name} could not be downloaded ({e}). Check the internet connection and start again.")
     if hashlib.sha256(blob).hexdigest() != want:
@@ -105,30 +171,55 @@ def fetch_tool(name, spec):
     with zipfile.ZipFile(io.BytesIO(blob)) as z, open(to + ".part", "wb") as o:
         o.write(z.read(member))
     os.chmod(to + ".part", 0o755)
-    os.replace(to + ".part", to)
+    patiently(lambda: os.replace(to + ".part", to))
+
+
+def need_space(gb):
+    if shutil.disk_usage(ROOT).free < gb * (1 << 30):
+        stop(f"this drive needs {gb} GB of free space.")
+
+
+def checked(out, revision):
+    """Compares what is unpacked with the known disc; its receipt says it was fine."""
+    is_, bad = check_disc.write_receipt(out, revision)
+    if bad:
+        open(os.path.join(out, "unfinished"), "w").close()     # so that another image is asked for
+        stop("the disc's files are not those of an unmodified New Super Mario Bros. Wii (USA) disc. Different: "
+             + ", ".join("the files outside folders" if b == "." else b for b in bad)
+             + ". Use a clean dump of your disc, without mods.")
+    say(f"disc checked: every file is right (revision {is_})" if is_ is not None else
+        f"this is revision {revision} of the disc; only revision 2 has been tried, so please report anything that is off")
 
 
 def unpacked():
-    files = os.path.join(ROOT, "extracted", "files")
-    return all(os.path.isdir(os.path.join(files, d)) for d in DIRS + ["Stage", "Sound"]) \
-        and not os.path.exists(os.path.join(ROOT, "extracted", "unfinished"))
+    """The disc is there, whole. Files unpacked by an older builder are checked now."""
+    out = os.path.join(ROOT, "extracted")
+    if os.path.exists(os.path.join(out, "unfinished")):
+        return False
+    if check_disc.receipt(out):
+        return True
+    return not os.path.exists(os.path.join(out, check_disc.RECEIPT)) and \
+        all(os.path.isdir(os.path.join(out, "files", d)) for d in DIRS + ["Stage", "Sound"])
 
 
 def unpack(image):
+    out = os.path.join(ROOT, "extracted")
     if unpacked():
         say("the disc is already unpacked")
+        if not check_disc.receipt(out):
+            checked(out, None)
         return
     if not image:
         stop("give the path to your disc image: New Super Mario Bros. Wii (USA), as ISO, WBFS, RVZ or NKit.")
     if not os.path.isfile(image):
         stop(f"there is no disc image at {image}")
-    if shutil.disk_usage(ROOT).free < 3 << 30:
-        stop("this drive needs 3 GB of free space.")
+    need_space(3)
     say("unpacking your disc")
-    out = os.path.join(ROOT, "extracted")
     os.makedirs(out, exist_ok=True)
     mark = os.path.join(out, "unfinished")
     open(mark, "w").close()
+    if os.path.isdir(os.path.join(out, "files")):      # of an attempt that stopped, or another image
+        patiently(lambda: shutil.rmtree(os.path.join(out, "files")))
     shown = [-1]
 
     def progress(done, total):
@@ -140,13 +231,29 @@ def unpack(image):
         rev, n, _ = disc.extract(image, out, progress)
     except disc.DiscError as e:
         stop(str(e))
-    os.remove(mark)
+    except OSError as e:
+        stop(f"the disc could not be unpacked: {e}")
     say(f"unpacked {n} files (USA disc, revision {rev})")
+    checked(out, rev)
+    os.remove(mark)
+
+
+def scrub():
+    """macOS puts "._" files next to every file on USB sticks and SD cards (exFAT, FAT)."""
+    if sys.platform != "darwin":
+        return
+    for top in ("extracted", "build", "source", "tools"):
+        for d, _, names in os.walk(os.path.join(ROOT, top)):
+            for n in names:
+                if n.startswith("._"):
+                    os.remove(os.path.join(d, n))
 
 
 def make_command(dkp, target, jobs):
     """The make command and its environment. Windows uses the shell devkitPro brings."""
     env = dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
+    if sys.platform == "darwin":               # on Windows make's own shell would garble the path
+        env["PYTHONPATH"] = os.pathsep.join(p for p in (os.path.join(ROOT, "tools", "hooks"), env.get("PYTHONPATH")) if p)
     try:
         python = os.path.relpath(sys.executable, ROOT).replace(os.sep, "/")
     except ValueError:                         # on another drive
@@ -162,27 +269,78 @@ def make_command(dkp, target, jobs):
     return [os.path.join(dkp, "msys2", "usr", "bin", "bash.exe"), "-lc", line], env
 
 
+def run_make(dkp, jobs, every=120):
+    """True if it worked. Says now and then that it is still going."""
+    cmd, env = make_command(dkp, "cia", jobs)
+    began, over = time.monotonic(), threading.Event()
+
+    def pulse():
+        while not over.wait(every):
+            say(f"still working ({int((time.monotonic() - began) / 60)} minutes so far)")
+    threading.Thread(target=pulse, daemon=True).start()
+    try:
+        return subprocess.run(cmd, cwd=ROOT, env=env).returncode == 0
+    except OSError as e:
+        stop(f"make could not be started: {e}")
+    finally:
+        over.set()
+
+
+def build(dkp, jobs):
+    need_space(2)
+    scrub()
+    tools = subprocess.run([os.path.join(dkp, NEEDS[0] + EXE), "--version"], capture_output=True, text=True,
+                           errors="replace").stdout
+    for lib in LIBS:
+        with open(os.path.join(dkp, lib), "rb") as f:
+            tools += hashlib.sha256(f.read()).hexdigest()
+    now = fresh.fingerprints((check_disc.receipt(os.path.join(ROOT, "extracted")) or {}).get("digest", ""), tools)
+    again = patiently(lambda: fresh.prepare(now))
+    if again:
+        say("changed since the last build, so done again:", ", ".join(again))
+    say("converting the game's files and compiling (a few minutes on a fast computer, longer on others)")
+    cia = os.path.join(ROOT, "build", "nsmbw3ds.cia")
+    if os.path.exists(cia):
+        patiently(lambda: os.remove(cia))      # what is there at the end is from this build
+    ok = run_make(dkp, jobs)
+    if not ok:
+        # one at a time: files held by a virus scanner are free by now, too little memory is
+        # enough, and if it is a real fault its message is the last thing shown
+        say("a step failed; trying once more, one step at a time")
+        ok = run_make(dkp, 1)
+    empty = fresh.finished(now)
+    if not ok:
+        stop("a step failed; the lines above say which." + (f" devkitPro looks out of date. {UPDATE}" if outdated(dkp) else ""))
+    if empty:
+        stop(f"a step made nothing: {', '.join(empty)}. Start again; if it stays, share build-log.txt.")
+    if not fresh.filled(cia):
+        stop("no CIA came out of the build.")
+    return cia
+
+
 def main():
     ap = argparse.ArgumentParser(description="Build the installable game from your own disc image.")
     ap.add_argument("image", nargs="?", help="New Super Mario Bros. Wii (USA): ISO, WBFS, RVZ or NKit")
     ap.add_argument("--jobs", type=int, default=max(1, min(os.cpu_count() or 1, 8)))
     ap.add_argument("--check", action="store_true", help="only check that the tools are there")
+    ap.add_argument("--unpacked", action="store_true", help="leave with 0 if the disc is unpacked, else 1")
     args = ap.parse_args()
+    if args.unpacked:
+        sys.exit(not unpacked())
+    keep_running()
+    check_place()
+    check_packages()
     dkp = check_tools()
     say(f"devkitPro: {dkp}")
+    if outdated(dkp):
+        say(f"devkitPro is older than the one this was made with; if the build fails, that may be why. {UPDATE}")
     if args.check:
         return
     unpack(args.image)
     with open(os.path.join(ROOT, "tools", "toolchain.json"), encoding="utf-8") as f:
         for name, spec in json.load(f).items():
             fetch_tool(name, spec)
-    say("converting the game's files and compiling (a few minutes on a fast computer, longer on others)")
-    cmd, env = make_command(dkp, "cia", args.jobs)
-    if subprocess.run(cmd, cwd=ROOT, env=env).returncode:
-        stop("a step failed; the lines above say which.")
-    cia = os.path.join(ROOT, "build", "nsmbw3ds.cia")
-    if not os.path.isfile(cia):
-        stop("no CIA came out of the build.")
+    cia = build(dkp, max(1, args.jobs))
     say(f"done: {cia} ({os.path.getsize(cia) / 1e6:.0f} MB)")
     say("Copy it to your SD card and install it with FBI. It holds files from your disc: don't share it.")
 

@@ -48,13 +48,18 @@ function Find-DevkitPro {
 
 function Install-Python {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Write-Host "This Windows has no winget. Install Python 3.13 yourself: https://www.python.org/downloads/" -ForegroundColor Yellow
+        Write-Host "This Windows has no winget, which installs Python. Get 'App Installer' from the Microsoft Store" -ForegroundColor Yellow
+        Write-Host "and start again, or install Python 3.13 yourself: https://www.python.org/downloads/" -ForegroundColor Yellow
         return
     }
     Write-Host "Installing Python 3.13..." -ForegroundColor Cyan
     # Windows on ARM: x64 Python, so its packages match
     $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { @('--architecture', 'x64') } else { @() }
     & winget install --id Python.Python.3.13 --exact --silent --scope user --accept-package-agreements --accept-source-agreements @arch
+    # 0: installed; the others: it already was, and nothing newer
+    if ($LASTEXITCODE -notin 0, -1978335189, -1978335135) {
+        Write-Host "winget could not install Python (code $LASTEXITCODE)." -ForegroundColor Yellow
+    }
     Update-SessionPath
 }
 
@@ -76,6 +81,12 @@ function Install-DevkitPro {
         return
     }
     Write-Host "devkitPro's installer opens now. Keep its choices, but make sure '3DS Development' is ticked." -ForegroundColor Cyan
+    foreach ($d in 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J') {
+        if (Test-Path "$($d):\devkitPro") {
+            Write-Host "Part of devkitPro is already there: choose to change or update it, and tick '3DS Development'."
+            break
+        }
+    }
     Write-Host "Let it finish and close it; this window then carries on."
     Start-Process -FilePath $file -Wait
     Remove-Item $file -ErrorAction SilentlyContinue
@@ -109,5 +120,7 @@ if ($missing.Count -gt 0) {
     exit 1
 }
 # in this console's code page, for "set /p" in the .bat
+$folder = Split-Path $PythonOut
+if ($folder) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 [IO.File]::WriteAllText((Join-Path (Get-Location).Path $PythonOut), $python, [Text.Encoding]::GetEncoding([Console]::OutputEncoding.CodePage))
 exit 0

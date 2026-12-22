@@ -25,6 +25,7 @@ from concurrent.futures import ProcessPoolExecutor
 import brsar
 import brstm
 import rseq
+from host import workers
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRSAR = "extracted/files/Sound/wii_mj2d_sound.brsar"
@@ -99,7 +100,7 @@ def main():
             if f.endswith(".pcm") and f[:-4] not in names:
                 os.remove(os.path.join(outdir, f))
     bad = 0
-    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as ex:
+    with ProcessPoolExecutor(workers(200)) as ex:
         for name, r, err in ex.map(work, names):
             if err:
                 bad += 1

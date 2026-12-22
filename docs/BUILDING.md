@@ -6,6 +6,22 @@ run it with bash). It checks the tools, unpacks your disc image and runs `make c
 `HOW TO BUILD.txt` explains it for people who only want to play. The same thing from a
 terminal: `python3 tools/build_cia.py "<disc image>"`.
 
+What it guards against, so that a build either works or says why:
+- the wrong disc, a damaged dump or one with mods: every file is compared with
+  `tools/disc_usa.json` (digests only; `tools/check_disc.py`)
+- a newer builder unzipped over an old folder, a build that was stopped, times in the
+  future: each step is kept only if its scripts, its disc and its results still match
+  (`tools/fresh.py`, `build/made.json`)
+- files held by a virus scanner, or too little memory: fewer jobs, and a failed step is
+  tried once more, one at a time
+- synced folders, paths Windows tools can't read, little disk space, an old devkitPro,
+  missing Python packages: said at the start
+- a click in the Windows console freezing the build, macOS's `._` files on USB sticks,
+  a Python that can't check certificates
+
+`tests/builder_test.py` covers these; the "Builder check" workflow runs it on Windows,
+macOS and Linux.
+
 The rest of this page is for working on the code.
 
 ## What you need

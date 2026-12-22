@@ -33,6 +33,7 @@ import numpy as np
 
 from u8 import read_archive
 from lz11 import decompress
+from host import patiently, workers
 import rails
 from course import parse_bgdat, slot_of, obj_of, zone_backgrounds, zone_themes, read_fog, layer_fog, shown_model
 from render_bg import (tileset_names, load_objects, is_slope, expand,
@@ -236,7 +237,7 @@ def render_bg_layer(kind, bid, pngdir):
         if len(rgb) and rgb.mean() > 232 and rgb.std() < 18:
             print(f"  background {name}: plain white, skipped")
             if os.path.exists(out):
-                os.replace(out, out + ".skipped")
+                patiently(lambda: os.replace(out, out + ".skipped"))
             return
         Image.fromarray(img).save(out)
         print(f"  background {name}: {w}x{h}")
@@ -652,8 +653,8 @@ def main():
     render_hills(pngdir)
     render_goal(pngdir)
     index = []
-    # four courses at a time: each one is on its own
-    with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+    # a few courses at a time: each one is on its own
+    with ProcessPoolExecutor(workers(250)) as pool:
         for tags, lines in pool.map(build_course, [(c, args.force, outdir, pngdir) for c in courses]):
             index += tags
             for line in lines:

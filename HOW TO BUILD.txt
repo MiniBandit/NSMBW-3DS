@@ -38,4 +38,8 @@ UPDATING LATER
   its page says so.
 
 IF IT STOPS
-  Start it again: finished steps are kept. build-log.txt says what went wrong.
+  Start it again: finished steps are kept. build-log.txt says what went wrong; add its
+  text if you open an issue.
+  - Keep the folder out of OneDrive, iCloud, Dropbox and Google Drive.
+  - Use a clean dump of your disc: images with mods or damage are refused.
+  - A newer version of this builder can be unzipped over the old folder.

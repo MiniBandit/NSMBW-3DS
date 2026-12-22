@@ -56,6 +56,7 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/excfg_test" tests
 
 # the disc reader: made-up ISO, WBFS, RVZ and NKit images
 python3 tests/disc_test.py
+python3 tests/builder_test.py
 
 # the player's movement, against the numbers in the game's program
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/player_test" tests/player_test.c source/player.c -lm
