@@ -1,21 +1,45 @@
-MIT License
+NSMBW 3DS Licence, version 1.0
+Copyright (c) 2026 MiniBandit. All rights reserved.
 
-Copyright (c) 2026 MiniBandit
+What this licence covers
+------------------------
+This licence covers MiniBandit's work in this repository ("the covered code"):
+the source code, tools, tests and documentation. It replaces the MIT licence
+that earlier commits carried.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+It does not cover:
+  - New Super Mario Bros. Wii itself. The game, its characters, graphics,
+    levels, music and sounds belong to Nintendo. None of them are included
+    here, and nothing in this licence gives anyone rights to them;
+  - third-party components, which keep their own terms;
+  - other people's contributions, except as section 2 says.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. You may read and study the covered code, and build it for your own
+   personal, non-commercial use, with game files from your own copy of the
+   game.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. You may change the covered code in order to contribute the changes back
+   to the official project (github.com/MiniBandit/NSMBW-3DS), for example in
+   a pull request. By contributing, you allow MiniBandit to use, change and
+   publish your contribution under this licence or any other terms.
+
+3. You may not copy, publish or share the covered code, changed versions of
+   it, code taken from it, or any build that contains any of these, except:
+   a. official builds published by MiniBandit, and
+   b. complete, unchanged copies of the official repository (including a
+      GitHub fork you use to prepare a contribution under section 2).
+   Code taken from the covered code includes code copied in part, code
+   rewritten from it line by line, and code translated from it into another
+   language or into another project, such as another port or fork.
+
+4. You may not use the covered code, or builds containing it, for any
+   commercial purpose.
+
+5. Anyone who breaks these terms loses the permissions above, and MiniBandit
+   may ask for copies published against these terms to be taken down.
+
+6. THE COVERED CODE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. IN NO
+   EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY ARISING FROM IT OR ITS USE.
+
+For other permission, ask MiniBandit through the official repository.

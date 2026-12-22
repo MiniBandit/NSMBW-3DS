@@ -34,4 +34,4 @@ emulator and what you could only compile.
 
 ## Licence
 
-The code in this repository is under the MIT licence (see `LICENSE`). It covers the code only. The game's data (models, textures, sounds, levels) belongs to Nintendo, is not included and must come from your own copy of the game.
+No copying: you may read the code and build it for yourself, but not republish it, share builds of it or use it in another project (see `LICENSE`). It covers the code only. The game's data (models, textures, sounds, levels) belongs to Nintendo, is not included and must come from your own copy of the game.
