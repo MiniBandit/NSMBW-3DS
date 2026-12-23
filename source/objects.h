@@ -90,6 +90,7 @@ typedef struct {
 void objects_init(Objects *s, Level *lv, int star_have, bool past_midway);
 // A star or a slide at (x, y): out goes what it touches. row: how many so far.
 int objects_freeze(Objects *s, float x, float y, float r, FrozenBox *box);        // as sprites_freeze
+int objects_ball(const Objects *s, float x, float y, float r);     // which fire of a foe's is there, -1 none
 void objects_star(Objects *s, float x, float y, float r, int *row);
 void objects_exit(void);   // frees the cached rolling hill textures
 // A P-switch comes out of the block at tile (tx, ty).

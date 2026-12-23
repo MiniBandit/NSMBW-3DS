@@ -95,6 +95,10 @@ void r3d_draw_attached(R3DModel *body, R3DModel *head, const char *attach, const
                        float frame, const R3DPlace *p);
 // The same for a body whose pose carries over from frame to frame: w is the share of
 // the way it goes to the animation now. Call it once per eye; it poses on the first.
+// Him and what he rides: seat (3x4) is his place from the mount's bone `on`.
+void r3d_draw_rider(R3DModel *mount, const char *on, const BrAnim *ma, BrLive *ml, const float seat[12],
+                    R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a, BrLive *live,
+                    float frame, float w, const R3DPlace *p);
 void r3d_draw_live(R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a, float frame,
                    BrLive *live, float w, const R3DPlace *p);
 

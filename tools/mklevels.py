@@ -159,12 +159,16 @@ def key_background(tile, among=None):
         stack += [(y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)]
 
 
-def surface(tile):
-    """Per-column y of the first opaque pixel (24 = none)."""
-    op = tile[..., 3] >= 128
-    has = op.any(0)
-    first = op.argmax(0)
-    return bytes(np.where(has, first, NO_SURFACE).astype(np.uint8))
+# Floor slopes: how far below the top of the tile they are at its left and right edge,
+# by the entry's last byte (Pa0_jyotyu draws one of each).
+SLOPES = {0: (24, 0), 1: (0, 24), 2: (24, 12), 3: (12, 0), 4: (0, 12), 5: (12, 24), 10: (0, 0),
+          11: (24, 18), 12: (18, 12), 13: (12, 6), 14: (6, 0), 15: (0, 6), 16: (6, 12), 17: (12, 18), 18: (18, 24)}
+
+
+def surface(entry):
+    """How far down the floor is in each column of a slope tile."""
+    a, b = SLOPES.get(entry[7], (0, 0))
+    return bytes(min(TILE - 1, int(a + (b - a) * (x + 0.5) / TILE)) for x in range(TILE))
 
 
 def classify(entry):
@@ -356,7 +360,9 @@ def build_area(arc, blob, course, area, outdir, pngdir):
     W = max(x + w for _, x, _, w, _ in recs_all)
     H = max(y + h for _, _, y, _, h in recs_all)
 
-    def canvas(recs):
+    items = np.zeros((H, W), np.uint8)      # what the ? blocks and bricks of the main layer hold
+
+    def canvas(recs, main=False):
         cv = np.full((H, W), -1, np.int32)
         for t, x, y, w, h in recs:
             slot, objnum = slot_of(t), obj_of(t)
@@ -364,6 +370,7 @@ def build_area(arc, blob, course, area, outdir, pngdir):
             if ts is None or objnum >= len(ts.objs) or ts.objs[objnum] is None:
                 continue
             obj = ts.objs[objnum]
+            holds = {c[1]: c[2] for row in obj[2] for c in row if len(c) == 3} if main and slot == 0 else {}
             try:
                 grid = expand_slope(obj, w, h) if is_slope(obj) else expand(obj, w, h)
             except Exception:
@@ -378,9 +385,11 @@ def build_area(arc, blob, course, area, outdir, pngdir):
                         s = idx >> 8
                         if s < len(sets) and sets[s] is not None:
                             cv[yy, xx] = idx
+                            if main:
+                                items[yy, xx] = holds.get(idx, 0)
         return cv
 
-    cvs = {L: canvas(layers[L]) for L in (0, 1, 2)}
+    cvs = {L: canvas(layers[L], L == 1) for L in (0, 1, 2)}
 
     # --- collision from the main layer (before the ? block remap)
     main = cvs[1]
@@ -396,7 +405,11 @@ def build_area(arc, blob, course, area, outdir, pngdir):
         typ = classify(e)
         hid = 0
         if typ == C_QBLOCK and e[2] & 0x20:
-            hid = min(e[7] + 1, 255)
+            hid = min(e[7] + 1, 15)       # one nobody sees until it is hit
+        elif idx == 0x31 and items[ty, tx]:
+            hid = 16 + int(items[ty, tx])
+        elif idx == 0x30 and 0 < items[ty, tx] < 12:      # a brick with something in it
+            typ, hid = C_QBLOCK, 32 + int(items[ty, tx])
         elif typ in (C_HARD, C_SPIKE, C_FENCE):
             hid = e[7]              # stone or wood; which way it points; which part of the net
         elif typ == C_EMPTY and e[7] and "rail" in names[idx >> 8]:
@@ -406,7 +419,7 @@ def build_area(arc, blob, course, area, outdir, pngdir):
             if idx not in height_id:
                 if len(heights) < 255:
                     height_id[idx] = len(heights)
-                    heights.append(surface(ts.tile(idx & 0xFF)))
+                    heights.append(surface(e) if typ == C_SLOPE else bytes(TILE))
                 else:
                     height_id[idx] = 0
             hid = height_id[idx]

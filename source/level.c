@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "level.h"
+#include "player.h"
 #include "gamefiles.h"
 #include "spr.h"
 
@@ -195,6 +196,11 @@ void level_reset(Level *lv)
 	size_t cells = (size_t)lv->w * lv->h;
 	memcpy(lv->map, lv->map_src, cells * 2);
 	memcpy(lv->coll, lv->coll_src, cells * 2);
+	for (size_t i = 0; i < cells; i++)
+		if ((lv->coll[i] & 0x0F) == C_QBLOCK && lv->coll[i] >> 8 > 0 && lv->coll[i] >> 8 < 16) {
+			lv->coll[i] = (u16)((lv->coll[i] & ~0x0F) | C_HIDDEN);
+			lv->map[i] = LV_EMPTY;
+		}
 }
 
 u16 level_anim_cell(const Level *lv, u16 c, u32 frame)

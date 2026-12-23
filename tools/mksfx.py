@@ -71,6 +71,11 @@ def convert(name, seconds=rseq.MAX_SECONDS):
     """-> (rate, pcm, notes, commands not played)"""
     global _arc
     b = _arc = _arc or brsar.Brsar(BRSAR)
+    w = b.wave_of(name) if name in b.sounds else None
+    if w:                              # a recording by itself, no notes to play
+        pcm = brstm.decode_dsp(w["data"], w["coefs"], w["nsamples"])
+        v = b.volume.get(name, 127) / 127.0
+        return w["rate"], [max(-32768, min(32767, int(s * v))) for s in pcm], 1, []
     if name not in b.seq_bank:
         raise ValueError("not a sequence in the archive")
     bank, d, base, start = brsar.seq_info(b, name)

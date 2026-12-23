@@ -134,6 +134,10 @@ bool brmodel_bone_world(const BrModel *m, const BrAnim *a, float frame, const ch
 typedef struct {
 	float (*bone)[10];
 	int n;
+	const float *base;       // 3x4: where the whole of it is, NULL as it is
+	const BrAnim *over;      // the bone over_from and all it carries are in this one instead
+	float over_frame;
+	const char *over_from;
 } BrLive;
 void brlive_free(BrLive *l);
 // As brmodel_pose; also gives the world matrix of the bone `attach` in root34 (left

@@ -292,7 +292,7 @@ static bool solid_at(const Level *lv, int tx, int ty)
 	if (tx < 0 || ty < 0 || tx >= lv->w || ty >= lv->h)
 		return false;
 	int t = lv->coll[ty * lv->w + tx] & 0x0F;
-	return t != C_EMPTY && t != C_COIN && t != C_FENCE && t != C_RAIL;
+	return t != C_EMPTY && t != C_COIN && t != C_FENCE && t != C_RAIL && t != C_HIDDEN;
 }
 
 void objects_add_spring(Objects *s, int tx, int ty)
@@ -838,6 +838,14 @@ static bool hit_at(Objects *s, float x, float y, float r, int *star)
 }
 
 bool objects_hit(Objects *s, float x, float y, float r) { return hit_at(s, x, y, r, NULL); }
+int objects_ball(const Objects *s, float x, float y, float r)
+{
+	for (int i = 0; i < s->count; i++)
+		if (s->o[i].alive && !s->o[i].frozen && s->o[i].type == O_PROJ_BALL && fabsf(s->o[i].x + 12 - x) < 12 + r && fabsf(s->o[i].y + 12 - y) < 12 + r)
+			return i;
+	return -1;
+}
+
 int objects_freeze(Objects *s, float x, float y, float r, FrozenBox *box)
 {
 	for (int i = 0; i < s->count; i++) {

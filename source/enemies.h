@@ -56,7 +56,8 @@ typedef struct {
 	int hop_wait;      // and frames it walks before the next
 	int grace;         // frames a just-kicked shell can't hurt the player
 	bool held;         // in Mario's hands
-	bool frozen;       // in a block of ice (ice.c), which moves it
+	bool frozen;       // in a block of ice (ice.c), which moves it, or on Yoshi's tongue
+	bool inside;       // and in his mouth
 	int sleep;         // a shell: frames until whoever is inside comes out, 0 never
 	int down;          // dry bones: frames left lying in a heap
 } Enemy;

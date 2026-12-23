@@ -308,7 +308,7 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 			if (!still) {
 				bool shelled = e->kind == EK_KOOPA || e->kind == EK_BUZZY || is_shell(e);
 				shout(p->pound ? SFX_POUNDED : e->kind == EK_DRYBONES ? SFX_BONES : shelled ? SFX_SHELL_STOMP : SFX_STOMP, -1, 0, e->x, e->y);
-				shout_nth(SFX_STOMP_1, s->stomps++, FX_HIT, p->x, p->y);
+				shout_nth(p->ride ? SFX_YOSHI_STOMP_1 : SFX_STOMP_1, s->stomps++, FX_HIT, p->x, p->y);
 			}
 			if (e->kind == EK_BUZZY) {
 				e->kind = EK_BUZZY_SHELL;
@@ -376,7 +376,7 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 	for (int i = 0; i < s->count; i++) {
 		const Enemy *e = &s->e[i];
 		act3d_tumble(0, 0, 0);
-		if (!e->alive && e->squash <= 0 && !e->fall.on)
+		if (e->inside || (!e->alive && e->squash <= 0 && !e->fall.on))
 			continue;
 		float x = e->x - cam_x, y = e->y - cam_y;
 		if (x < -40 || x > view_w() + 40 || y < -8 || y > view_h() + 60)

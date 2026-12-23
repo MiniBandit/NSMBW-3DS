@@ -59,6 +59,8 @@ const PlayerAnimDef PLAYER_ANIMS[PA_COUNT] = {
 	[PA_BELLY]      = { "P_slip",        false, 1.0f, 30 },
 	[PA_BELLY_JUMP] = { "P_slip_jump",   true,  0.7f,  0 },
 	[PA_BELLY_FALL] = { "P_slip_jump2",  true,  0.1f, 40 },
+	[PA_RIDE_ON]    = { "ride_on",       true,  1.0f,  0 },     // on Yoshi, as all that have an R before it
+	[PA_FLUTTER]    = { "RFjump",        false, 3.0f,  0 },
 	[PA_DEAD]       = { "dead",          true,  1.5f,  0 },
 };
 
@@ -147,7 +149,11 @@ void player_anim_step(PlayerAnim *m, const Player *p, const float frames[PA_COUN
 	} else if (p->dead) {
 		want = m->yaw = 0;
 		set(m, PA_DEAD);
-	} else if (p->in_water) {
+	} else if (p->ride && p->mount_t > 0) {
+		set(m, PA_RIDE_ON);
+	} else if (p->ride && p->flutter) {
+		set(m, PA_FLUTTER);
+	} else if (p->in_water && !p->ride) {
 		swim(m, p, frames, v);
 		if (threw)
 			set(m, PA_SWIM_FIRE);
@@ -204,10 +210,10 @@ void player_anim_step(PlayerAnim *m, const Player *p, const float frames[PA_COUN
 		if (!air && v > 0)
 			m->rate = fmaxf(v, 0.5f);
 	} else if (air) {
-		if (!m->air || m->water || m->id == PA_WALL || (m->id >= PA_NET && m->id <= PA_THROW)) {
-			m->combo = p->jumped ? p->chain : 0;
-			if (p->jumped)
-				set(m, p->star > 0 ? PA_STAR : m->combo == 2 ? PA_JUMP_C : m->combo == 1 ? PA_JUMP_B : PA_JUMP);
+		if (!m->air || m->water || m->id == PA_WALL || (m->id >= PA_NET && m->id <= PA_THROW) || m->id == PA_FLUTTER) {
+			m->combo = p->jumped && !p->ride ? p->chain : 0;
+			if (p->jumped && m->id != PA_FLUTTER)
+				set(m, p->star > 0 && !p->ride ? PA_STAR : m->combo == 2 ? PA_JUMP_C : m->combo == 1 ? PA_JUMP_B : PA_JUMP);
 		}
 		if (threw)
 			set(m, PA_FIRE);

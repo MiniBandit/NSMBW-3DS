@@ -37,7 +37,13 @@ static BrLive g_mario_pose;
 static const R3DModel *g_mario_body;     // whose pose that is
 static const BrAnim *g_mario_anim[PA_COUNT];
 static float g_mario_frames[PA_COUNT], g_mario_w = 1.0f;
+static const BrAnim *g_mount_anim[PA_COUNT], *g_eat_anim[2][2][5];     // Yoshi's to go with them; and his and Mario's for the tongue, [2]: ducking
+static BrLive g_mount_pose;
+static bool g_rode;
 static int g_form, g_anim_set = -1;      // what he wears, and whose animations those are
+
+static R3DModel *get_model(const char *arc, const char *brres, const char *model, char variant, const char *prefix);
+static R3DAnims *get_anims(const char *arc, const char *brres);
 
 static R3DModel *g_bg[2][3];         // [0] bgA, [1] bgB; one per different model id
 static unsigned g_bg_groups[2];      // which Scroll parts they have
@@ -117,6 +123,7 @@ void act3d_exit(void)
 	r3d_anims_free(g_pa);
 	memset(g_mario_anim, 0, sizeof g_mario_anim);
 	brlive_free(&g_mario_pose);
+	brlive_free(&g_mount_pose);
 	r3d_anims_free(g_ga);
 	g_goomba = NULL;
 	g_pa = g_ga = NULL;
@@ -134,6 +141,9 @@ void act3d_release_props(void)
 	for (int i = 0; i < g_nanims; i++)
 		r3d_anims_free(g_anims[i].a);
 	g_nmodels = g_nanims = 0;
+	if (g_anim_set == 3)                     // half of them were Yoshi's
+		g_anim_set = -1;
+	g_mount_pose.over = NULL;
 	for (int i = 0; i < EN_COUNT; i++) {
 		r3d_free(g_en[i].m);
 		r3d_anims_free(g_en[i].a);
@@ -158,25 +168,67 @@ void act3d_player_reset(void)
 	g_mario_w = 1.0f;
 }
 
+// The table's second and third column, where they are not just the name with an R.
+static const char *riding_name(int id)
+{
+	switch (id) {
+	case PA_POLE_START: return "tree_start";
+	case PA_POLE: return "tree_wait";
+	case PA_GOAL_POSE: return "tree_pose";
+	case PA_JUMP_B: case PA_JUMP_C: case PA_STAR: return "jump";
+	case PA_FALL_B: return "jump2";
+	case PA_LAND_B: return "jumped";
+	default: return PLAYER_ANIMS[id].name;
+	}
+}
+
+static void eat_anims(void)
+{
+	static const char *const NAME[5] = { "eat", "eat_fail", "eat_success", "eat_successB", "eat_out" };
+	for (int low = 0; low < 2; low++)
+		for (int i = 0; i < 5; i++) {
+			char n[40];
+			snprintf(n, sizeof n, "YB_R%s%s", low ? "S" : "", NAME[i]);
+			g_eat_anim[0][low][i] = r3d_anim(get_anims("Y_rcha", "model.brres"), n);
+			g_eat_anim[1][low][i] = r3d_anim(g_pa, n + 3);
+		}
+}
+
 void act3d_player_step(const Player *p, bool threw)
 {
 	if (!g_pa)
 		return;
 	g_form = p->form;
 	// the suits have some of their own
-	int suit = g_form == FORM_PENGUIN ? 1 : g_form == FORM_PROPELLER ? 2 : 0;
+	int suit = p->ride ? 3 : g_form == FORM_PENGUIN ? 1 : g_form == FORM_PROPELLER ? 2 : 0;
 	if (!g_mario_anim[PA_WAIT] || suit != g_anim_set) {
 		g_anim_set = suit;
 		for (int i = 0; i < PA_COUNT; i++) {
 			char own[40];
-			snprintf(own, sizeof own, "%s%s", suit == 1 ? "P_" : "PL_", PLAYER_ANIMS[i].name);
+			snprintf(own, sizeof own, "%s%s", suit == 1 ? "P_" : suit == 2 ? "PL_" : i == PA_RIDE_ON || i == PA_FLUTTER ? "" : "R",
+			         suit == 3 ? riding_name(i) : PLAYER_ANIMS[i].name);
 			g_mario_anim[i] = suit ? r3d_anim(g_pa, own) : NULL;
+			if (!g_mario_anim[i] && suit == 3)
+				snprintf(own, sizeof own, "Rwait"), g_mario_anim[i] = r3d_anim(g_pa, own);
+			if (suit == 3) {
+				char his[48];
+				snprintf(his, sizeof his, "YB_%s", own);
+				g_mount_anim[i] = r3d_anim(get_anims("Y_rcha", "model.brres"), his);
+			}
 			if (!g_mario_anim[i])
 				g_mario_anim[i] = r3d_anim(g_pa, PLAYER_ANIMS[i].name);
 			g_mario_frames[i] = frames_of(g_mario_anim[i]);
 		}
 	}
 	player_anim_step(&g_mario, p, g_mario_frames, threw);
+	g_mario_pose.over = g_mount_pose.over = NULL;
+	if (p->ride && p->eat) {
+		eat_anims();
+		g_mount_pose.over = g_eat_anim[0][p->crouch][p->eat - 1];
+		g_mario_pose.over = g_eat_anim[1][p->crouch][p->eat - 1];
+		g_mount_pose.over_from = g_mario_pose.over_from = "spin";
+		g_mount_pose.over_frame = g_mario_pose.over_frame = p->eat_f;
+	}
 	g_mario_w = g_mario.blend > 0 ? 1.0f / (g_mario.blend + 1.0f) : 1.0f;
 	g_mario.blend = fmaxf(g_mario.blend - 1.0f, 0);
 }
@@ -195,6 +247,35 @@ int act3d_step(const Player *p)
 }
 
 static float g_rotor;
+
+static R3DModel *mount(void) { return get_model("Yoshi", "model.brres", "YB_model", 0, ""); }
+
+// His place on Yoshi's hips (0x801456bc): moved by so much, by what he wears, turned -125
+// degrees about z and -90 about y, at the size he has.
+static void seat_of(int form, float size, float m[12])
+{
+	static const float AT[4][2] = { { -9.2f, -6.5f }, { -2.5f, -7 }, { 1, -6.5f }, { -5.5f, -6 } };
+	const float *at = AT[form == FORM_SMALL ? 1 : form == FORM_MINI ? 2 : form == FORM_PENGUIN ? 3 : 0];
+	const float c = -0.5735764f, s = -0.8191520f;
+	const float r[12] = { 0, -s, -c, at[0], 0, c, -s, at[1], 1, 0, 0, 0 };
+	for (int i = 0; i < 12; i++)
+		m[i] = (i & 3) == 3 ? r[i] : r[i] * size;
+}
+
+bool act3d_yoshi(const char *anim, float x, float y, bool left, float frame, bool once)
+{
+	if (!act3d_ok())
+		return false;
+	R3DModel *m = mount();
+	const BrAnim *a = r3d_anim(get_anims("Y_rcha", "model.brres"), anim);
+	if (!m)
+		return false;
+	R3DPlace pl = { .x = x, .y = y, .scale = 1.5f, .yaw = left ? -67.5f : 67.5f, .tint = { 1, 1, 1, 1 }, .lit = true };
+	r3d_begin(400, 240);
+	r3d_draw(m, a, once ? fminf(frame, frames_of(a) - 1.0f) : fmodf(frame, frames_of(a)), &pl);
+	r3d_end();
+	return true;
+}
 
 bool act3d_player(const Player *p, float x, float y)
 {
@@ -225,8 +306,18 @@ bool act3d_player(const Player *p, float x, float y)
 		const float *c = cols[(p->star / 4) & 3];
 		pl.tint[0] = c[0]; pl.tint[1] = c[1]; pl.tint[2] = c[2];
 	}
+	if (p->ride != g_rode)
+		g_mario_w = 1.0f;
+	g_rode = p->ride;
 	r3d_begin(400, 240);
-	r3d_draw_live(body, head, "face_1", a, frame, &g_mario_pose, g_mario_w, &pl);
+	if (p->ride && mount()) {
+		float seat[12];
+		seat_of(p->form, sc / 1.5f, seat);
+		pl.scale = 1.5f;
+		r3d_draw_rider(mount(), "skl_root", g_mount_anim[g_mario.id], &g_mount_pose, seat, body, head, "face_1", a, &g_mario_pose,
+		               frame, g_mario_w, &pl);
+	} else
+		r3d_draw_live(body, head, "face_1", a, frame, &g_mario_pose, g_mario_w, &pl);
 	r3d_end();
 	return true;
 }

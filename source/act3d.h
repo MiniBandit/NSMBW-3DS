@@ -22,6 +22,7 @@ void act3d_player_step(const Player *p, bool threw);
 // Player at world feet (x, y) minus the camera.
 void act3d_form_preload(int form);       // FORM_*: reads that suit now, not when it is put on
 bool act3d_player(const Player *p, float x, float y);
+bool act3d_yoshi(const char *anim, float x, float y, bool left, float frame, bool once);     // on his own
 // Goomba; squashed shows the flattened body.
 bool act3d_goomba(float x, float y, bool facing_left, int anim, bool squashed);
 

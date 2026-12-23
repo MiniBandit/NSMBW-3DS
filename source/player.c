@@ -48,6 +48,12 @@ static const float MINI_HELD[6]  = { -0.04f, -0.06f, -0.09f, -0.06f, -0.09f, -0.
 #define MINI_FALL     2.5f
 #define MINI_SLIDE    0.75f      // down a wall
 
+// On Yoshi (0x802ef074), and his treading the air (0x8014d070).
+static const float YOSHI_HELD[6] = { -0.06f, -0.25f, -0.34f, -0.1f, -0.1f, -0.1f };
+#define FLUTTER_FROM  -2.0f      // falling faster than this with the button down
+#define FLUTTER_TO    2.4f       // until he rises like that
+#define FLUTTER_SIDE  1.5f
+
 // The propeller suit (0x8013c520 to 0x8013ca7c, numbers at 0x802f570c).
 #define PROP_GROUND_T 38         // frames it lifts him from the ground, at 3 units
 #define PROP_AIR_T    50         // and from the air, at 2.5
@@ -162,7 +168,9 @@ static float tile_surface(const CollMap *m, int tx, int ty, float px, int *type_
 	*type_out = t;
 	if (is_wall(t))
 		return (float)(ty * TILE_PX);
-	if (t == C_SLOPE || t == C_ONEWAY) {
+	if (t == C_ONEWAY)
+		return (float)(ty * TILE_PX);
+	if (t == C_SLOPE) {
 		int hid = m->cells[ty * m->w + tx] >> 8;
 		int col = (int)floorf(px) - tx * TILE_PX;
 		if (col < 0) col = 0;
@@ -464,6 +472,23 @@ void player_set_big(Player *p, bool big)
 		player_set_form(p, big ? FORM_BIG : FORM_SMALL);
 }
 
+static float standing(const Player *p)
+{
+	return p->big || p->ride ? PLAYER_HEIGHT_BIG : player_mini(p) ? PLAYER_HEIGHT_MINI : PLAYER_HEIGHT;
+}
+
+void player_ride(Player *p, bool on)
+{
+	p->ride = on;
+	p->mount_t = p->eat = 0;
+	p->flutter = p->fluttered = p->crouch = p->belly = p->spin = false;
+	p->pound = POUND_NONE;
+	p->slide = SLIDE_NONE;
+	p->prop = PROP_NONE;
+	p->twirl = p->wall_dir = p->chain = 0;
+	p->height = standing(p);
+}
+
 void player_set_form(Player *p, int form)
 {
 	if (form < 0 || form >= FORM_COUNT)
@@ -473,7 +498,7 @@ void player_set_form(Player *p, int form)
 	p->big = form != FORM_SMALL && form != FORM_MINI;
 	p->crouch = p->belly = false;
 	p->prop = PROP_NONE;
-	p->height = p->big ? PLAYER_HEIGHT_BIG : form == FORM_MINI ? PLAYER_HEIGHT_MINI : PLAYER_HEIGHT;
+	p->height = standing(p);
 }
 
 void coll_find_spawn(const CollMap *m, float *x, float *y)
@@ -698,9 +723,9 @@ static float air_accel(const MoveTable *t, float v, int dir, bool dash)
 	return s < t->mid ? a[4] : a[5];
 }
 
-static float gravity(float vy, bool held, bool mini)
+static float gravity(float vy, bool held, bool mini, bool ride)
 {
-	const float *g = mini ? held ? MINI_HELD : MINI_FREE : held ? GRAV_HELD : GRAV_FREE;
+	const float *g = ride && held ? YOSHI_HELD : mini ? held ? MINI_HELD : MINI_FREE : held ? GRAV_HELD : GRAV_FREE;
 	const float *limit = mini ? MINI_LIMIT : GRAV_LIMIT;
 	for (int i = 0; i < 5; i++)
 		if (vy > limit[i])
@@ -711,7 +736,7 @@ static float gravity(float vy, bool held, bool mini)
 bool player_leap_in(Player *p)
 {
 	float up = -p->vy / U;
-	up += gravity(up, true, player_mini(p));
+	up += gravity(up, true, player_mini(p), false);
 	p->vy = -up * U;
 	p->x += p->vx;
 	p->y += p->vy;
@@ -723,7 +748,8 @@ static void take_off(Player *p, float speed)
 	p->spin = false;
 	p->pound = POUND_NONE;
 	p->twirl = p->down_t = 0;
-	p->vy = -speed * U * (player_mini(p) ? MINI_JUMP : 1.0f);
+	p->vy = -speed * U * (player_mini(p) && !p->ride ? MINI_JUMP : 1.0f);
+	p->flutter = p->fluttered = false;
 	p->slide = SLIDE_NONE;
 	p->prop = PROP_NONE;
 	p->on_ground = false;
@@ -743,7 +769,7 @@ void player_bounce(Player *p)
 // feet to 19 (11 when small); what is higher or lower does not stop him.
 static bool side_hit(const CollMap *m, const Player *p, float px, float *left, float *right)
 {
-	float y1 = p->y - 4.0f * U - 0.01f, y0 = p->y - (p->big ? p->crouch || p->belly ? 11.0f : 19.0f : player_mini(p) ? 7.0f : 11.0f) * U;
+	float y1 = p->y - 4.0f * U - 0.01f, y0 = p->y - (p->big || p->ride ? p->crouch || p->belly ? 11.0f : 19.0f : player_mini(p) ? 7.0f : 11.0f) * U;
 	int tx = fdiv24(px);
 	for (int ty = fdiv24(y0); ty <= fdiv24(y1); ty++)
 		if (is_wall(coll_type(m, tx, ty))) {
@@ -803,11 +829,11 @@ void player_hands(const Player *p, float *x, float *y)
 static void set_crouch(Player *p, const CollMap *m, bool on)
 {
 	bool mini = player_mini(p);
-	float tall = p->big ? PLAYER_HEIGHT_BIG : mini ? PLAYER_HEIGHT_MINI : PLAYER_HEIGHT;
+	float tall = standing(p);
 	if (!on && p->crouch && coll_box_wall(m, p->x, p->y, PLAYER_HALF_W * 0.5f, tall))
 		return;
 	p->crouch = on;
-	p->height = !on ? tall : p->big ? PLAYER_CROUCH_BIG : mini ? PLAYER_CROUCH_MINI : PLAYER_CROUCH;
+	p->height = !on ? tall : p->ride ? PLAYER_CROUCH_RIDE : p->big ? PLAYER_CROUCH_BIG : mini ? PLAYER_CROUCH_MINI : PLAYER_CROUCH;
 }
 
 // The ground pound (0x80049050 to 0x80049880): up a little, a moment's rest, then
@@ -852,7 +878,7 @@ static u32 pound(Player *p, u32 held)
 
 int player_ground(const Player *p, const CollMap *m) { return ground_kind(m, p); }
 
-u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
+static u32 step(Player *p, CollMap *m, u32 held, u32 down)
 {
 	u32 ev = 0;
 	p->bumped_mover = p->pounded_mover = 0;
@@ -873,7 +899,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	p->jump_btn = btn;
 	float v = p->vx / U;               // the game's units from here on
 	float belt = 0;                    // carried along by what he stands on
-	bool mini = player_mini(p), penguin = p->form == FORM_PENGUIN;
+	bool mini = player_mini(p) && !p->ride, penguin = p->form == FORM_PENGUIN && !p->ride;
 	int kind = p->on_ground ? ground_kind(m, p) : 0;
 	bool icy = kind == GROUND_ICE;
 	if (penguin && icy && !p->belly)           // his feet hold
@@ -899,7 +925,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	bool on_net = on_vine || net_at(m, p->x, p->y - p->height * 0.5f);
 	if (p->climb && (!on_net || p->in_water || (p->on_ground && !(held & (KEY_UP | KEY_CPAD_UP)))))
 		p->climb = CLIMB_NONE;
-	if (!p->climb && on_net && !p->in_water && (held & (KEY_UP | KEY_CPAD_UP)) && p->vy >= 0 && !p->wall_dir) {
+	if (!p->climb && !p->ride && on_net && !p->in_water && (held & (KEY_UP | KEY_CPAD_UP)) && p->vy >= 0 && !p->wall_dir) {
 		p->climb = on_vine ? CLIMB_VINE : CLIMB_NET;
 		p->jumped = p->wall_lock = false;
 		p->chain = 0;
@@ -1062,10 +1088,12 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		// speed, and the third goes higher still
 		float s = fabsf(v), speed = JUMP_SPEED;
 		speed += s >= t->run ? 0.3f : s < 0.7f ? 0.0f : s < 1.5f ? 0.18f : s < 2.8f ? 0.24f : 0.3f;
-		if (p->chain_timer == 0 || s < 3.0f)
+		if (p->chain_timer == 0 || s < 3.0f || p->ride)
 			p->chain = 0;
 		if (p->chain == 2)
 			speed *= JUMP_THIRD;
+		if (p->wet)
+			speed = 2.3f + (p->at_surface ? 1.2f : 0);
 		take_off(p, speed);
 		ev |= PLAYER_EV_JUMP;
 	}
@@ -1126,7 +1154,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 			p->skid = false;
 		float target = (float)dir * (dash ? t->run : t->walk);
 		if (dir)
-			target *= slope_factor(slope, dir == downhill);
+			target *= slope_factor(slope, dir == downhill) * (p->wet ? 0.5f : 1.0f);
 		bool ice = kind == GROUND_ICE;
 		float skid = !ice ? t->skid : t->ice_skid[fabsf(v) >= t->mid];
 		float a = p->skid ? skid : ground_accel(t, v, target, dir, dash, ice);
@@ -1137,6 +1165,10 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		}
 		v = chase(v, target, a);
 		belt = kind == GROUND_BELT_RIGHT ? 0.5f : kind == GROUND_BELT_LEFT ? -0.5f : 0;
+		if (dir)
+			p->facing_left = dir < 0;
+	} else if (p->flutter) {
+		v = chase(fmaxf(-FLUTTER_SIDE, fminf(FLUTTER_SIDE, v)), (float)dir * FLUTTER_SIDE, dir ? 0.05f : 0);
 		if (dir)
 			p->facing_left = dir < 0;
 	} else if (!p->wall_lock) {
@@ -1170,6 +1202,10 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		if (btn && !rise)
 			rise = 1;
 		up = chase(fmaxf(up, -PENGUIN_SWIM), (float)rise * PENGUIN_SWIM, rise ? 0.0546875f : 0.015625f);
+	} else if (p->flutter) {
+		up += up > -1.0f ? 0.07f : 0.2f;
+		if (!btn || up > FLUTTER_TO)
+			p->flutter = false;
 	} else if (p->twirl > 0 && up < 0) {   // it holds him up (0x80127c74)
 		up = chase(up, 0, fminf(fmaxf(-0.15f * up, 0.1f), 1.0f));
 	} else if (p->in_water) {
@@ -1178,9 +1214,13 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		float target = btn ? -SWIM_SINK_HELD : -SWIM_SINK;
 		up = chase(up, target, up >= 0 ? 0.0429688f : up >= target ? 0.0273438f : 0.09375f);
 	} else {
-		up += gravity(up, (btn || p->spin) && !p->on_ground, mini);
+		up += gravity(up, (btn || p->spin) && !p->on_ground, mini, p->ride) * (p->wet ? 0.3f : 1.0f);
+		if (p->wet)
+			up = fmaxf(up, -SWIM_SINK);
 		up = fmaxf(up, p->wall_dir ? mini ? -MINI_SLIDE : -SLIDE_MAX : mini ? -MINI_FALL : -FALL_MAX);
 	}
+	if (p->ride && p->jumped && btn && !p->on_ground && !p->wet && !p->pound && !p->fluttered && up < FLUTTER_FROM)
+		p->flutter = p->fluttered = true;
 	p->vy = -up * U;
 
 	// --- move X, stop at walls ---
@@ -1208,7 +1248,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	if (p->wall_dir != 0) {
 		if (touch != p->wall_dir)
 			p->wall_dir = 0;
-	} else if (!p->on_ground && !p->in_water && !p->climb && dir != 0 && touch == dir && p->vy > 0 && p->wall_wait == 0 && !p->belly && p->prop != PROP_DRILL) {
+	} else if (!p->on_ground && !p->in_water && !p->climb && dir != 0 && touch == dir && p->vy > 0 && p->wall_wait == 0 && !p->belly && !p->ride && p->prop != PROP_DRILL) {
 		p->wall_dir = dir;
 		p->wall_away = 0;
 		p->facing_left = dir < 0;
@@ -1262,7 +1302,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 				p->chain = (p->chain + 1) % 3;
 				p->chain_timer = CHAIN_FRAMES;
 			}
-			p->jumped = false;
+			p->jumped = p->flutter = false;
 			p->wall_dir = 0;
 			p->on_ground = true;
 		} else {
@@ -1278,7 +1318,8 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 		for (int i = -1; i <= 1; i++) {        // his head is 3 units wide
 			float px = p->x + (float)i * 1.5f * U;
 			int tx = fdiv24(px);
-			if (is_wall(coll_type(m, tx, ty))) {
+			int t = coll_type(m, tx, ty);
+			if (is_wall(t) || (t == C_HIDDEN && p->y - p->height >= (float)((ty + 1) * TILE_PX) - 1.0f)) {
 				// prefer the block nearest the centre
 				if (hit_tx < 0 || i == 0)
 					hit_tx = tx;
@@ -1293,7 +1334,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 				p->vy = 1.5f * U;
 			}
 			int t = coll_type(m, hit_tx, ty);
-			if (t == C_QBLOCK || t == C_BRICK) {
+			if (t == C_QBLOCK || t == C_BRICK || t == C_HIDDEN) {
 				p->bumped_tx = hit_tx;
 				p->bumped_ty = ty;
 				p->bump_timer = 8;
@@ -1356,5 +1397,21 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	    spike(m, p->x, p->y - p->height - 2.0f, 3) ||
 	    spike(m, p->x + side + 2.0f, mid, 0) || spike(m, p->x - side - 2.0f, mid, 1))
 		ev |= PLAYER_EV_SPIKED;
+	return ev;
+}
+
+u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
+{
+	if (!p->ride || p->dead)
+		return step(p, m, held, down);
+	// on Yoshi: he doesn't swim, he wades
+	bool water = p->in_water, top = p->at_surface;
+	p->wet = water;
+	p->in_water = false;
+	if (p->mount_t > 0)
+		p->mount_t--, held = down = 0;
+	u32 ev = step(p, m, held & ~(u32)KEY_R, down & ~(u32)KEY_R);
+	p->in_water = water;
+	p->at_surface = top;
 	return ev;
 }

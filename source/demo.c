@@ -14,7 +14,7 @@
 #define DIR "sdmc:/3ds/nsmbw-3ds/demo/"
 
 static FILE *g_script, *g_log;
-static u32 g_keys, g_prev;
+static u32 g_keys, g_prev, g_keep;
 static int g_left;               // frames of the current command still to run
 static char g_shot[40];
 int demo_flag;
@@ -168,6 +168,7 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 		else if (!strcmp(cmd, "tilt")) demo_tilt = strtof(a, NULL);
 		else if (!strcmp(cmd, "slider")) demo_slider = strtof(a, NULL);
 		else if (!strcmp(cmd, "steps")) demo_steps = atoi(a);
+		else if (!strcmp(cmd, "keep")) g_keep = keys_of(a);
 		else if (!strcmp(cmd, "press")) g_keys = keys_of(a), g_left = 2;
 		else if (!strcmp(cmd, "shot")) snprintf(g_shot, sizeof g_shot, "%s", a), g_left = 1;
 		else {
@@ -184,6 +185,7 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 		g_prev = 0;
 	}
 	g_left--;
+	g_keys |= g_keep;
 	*down = g_keys & ~g_prev;
 	*held = g_keys;
 	g_prev = g_keys;

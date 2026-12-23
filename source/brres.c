@@ -2031,14 +2031,16 @@ void brmodel_pose_live(const BrModel *m, const BrAnim *a, float frame, BrLive *l
 		l->n = nb;
 		w = 1.0f;
 	}
+	static bool up[MAX_BONES];
 	for (int i = 0; i < nb; i++) {
 		bool own;
-		M34 L = live_local(l, i, &m->bones[i], a, frame, w, &own);
 		int par = m->bones[i].parent;
+		up[i] = l->over && ((par >= 0 && par < i && up[par]) || !strcmp(m->bones[i].name, l->over_from));
+		M34 L = live_local(l, i, &m->bones[i], up[i] ? l->over : a, up[i] ? l->over_frame : frame, w, &own);
 		memcpy(g_size[i], l->bone[i], sizeof g_size[i]);
 		if (own && par >= 0)
 			keep_size(&L, g_size[par]);
-		W[i] = par >= 0 && par < i ? m34_mul(&W[par], &L) : L;
+		W[i] = par >= 0 && par < i ? m34_mul(&W[par], &L) : l->base ? m34_mul((const M34 *)l->base, &L) : L;
 		if (attach && !strcmp(m->bones[i].name, attach))
 			memcpy(root34, W[i].m, sizeof W[i].m);
 	}

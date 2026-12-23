@@ -617,7 +617,7 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 			p->on_ground = false;
 			ev |= PLAYER_EV_STOMP;
 			shout(p->pound ? SFX_POUNDED : how == K_BONES ? SFX_BONES : how == K_MECHA ? SFX_MECHA : how == K_SPLIT ? (K[c->kind].type == 199 ? SFX_SPLIT_L : SFX_SPLIT_M) : SFX_STOMP, -1, 0, c->x, c->y);
-			shout_nth(SFX_STOMP_1, spr->stomps++, FX_HIT, p->x, p->y);
+			shout_nth(p->ride ? SFX_YOSHI_STOMP_1 : SFX_STOMP_1, spr->stomps++, FX_HIT, p->x, p->y);
 			stomped(s, c, spr);
 		} else if (p->invuln == 0 && p->star == 0) {
 			ev |= PLAYER_EV_HURT;
@@ -629,6 +629,8 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 	audio_sfx_while(SFX_FUSE, fuse);
 	return ev;
 }
+
+bool critters_bomb(const Critter *c) { return K[c->kind].how == K_BOMB; }
 
 int critters_freeze(Critters *s, float x, float y, float r, FrozenBox *box)
 {
@@ -716,7 +718,7 @@ void critters_draw(const Critters *s, float cam_x, float cam_y)
 	for (int i = 0; i < s->n; i++) {
 		const Critter *c = &s->c[i];
 		int how = K[c->kind].how, type = K[c->kind].type;
-		if ((!c->alive && !c->fall.on) || (how == K_ICICLE && c->state == 3))
+		if (c->inside || (!c->alive && !c->fall.on) || (how == K_ICICLE && c->state == 3))
 			continue;
 		float x0, y0, x1, y1;
 		box_of(c, &x0, &y0, &x1, &y1);

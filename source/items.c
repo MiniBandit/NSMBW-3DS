@@ -16,6 +16,8 @@
 #define I_GRAVITY 0.28125f
 #define I_FALL_MAX 12.0f
 #define RISE_FRAMES 30
+#define EGG_WAIT 40           // not confirmed: how long it lies there,
+#define EGG_OUT  20           // and cracks
 #define PROP_UP_SPEED 1.8f    // the propeller mushroom (0x80c6e420), units a frame
 #define PROP_SIDE     1.8f
 
@@ -37,10 +39,14 @@ int block_item(int code, const Player *p)
 {
 	static const s8 SPRITE[16] = { ITEM_COIN, ITEM_COIN, ITEM_FIRE, ITEM_FIRE, ITEM_PROPELLER, ITEM_PENGUIN, ITEM_MINI,
 	                               ITEM_STAR, -1, ITEM_EGG, ITEM_COINS, ITEM_1UP, ITEM_VINE, ITEM_SPRING, -2, ITEM_ICE };
-	static const s8 TILE[10] = { ITEM_COIN, ITEM_FIRE, ITEM_STAR, ITEM_COIN, ITEM_VINE, ITEM_1UP, ITEM_SPRING, ITEM_MINI, ITEM_PROPELLER, ITEM_ICE };
+	static const s8 TILE[48] = {
+		ITEM_COIN, ITEM_FIRE, ITEM_STAR, ITEM_COIN, ITEM_VINE, ITEM_1UP, ITEM_MINI, ITEM_PROPELLER, ITEM_PENGUIN, ITEM_ICE,
+		[16] = ITEM_COIN, ITEM_FIRE, ITEM_STAR, -1, ITEM_VINE, ITEM_SPRING, ITEM_MINI, ITEM_PROPELLER, ITEM_PENGUIN, ITEM_EGG, ITEM_ICE,
+		[33] = ITEM_COIN, ITEM_COINS, ITEM_FIRE, ITEM_STAR, ITEM_1UP, ITEM_VINE, ITEM_MINI, ITEM_PROPELLER, ITEM_PENGUIN, ITEM_EGG, ITEM_ICE,
+	};
 	int k = code == BLOCK_1UP ? ITEM_1UP : code == BLOCK_STAR ? ITEM_STAR : code == BLOCK_POWERUP ? ITEM_FIRE :
 	        code > BLOCK_COINS && code < BLOCK_PSWITCH ? ITEM_COINS :
-	        code >= BLOCK_SPRITE ? SPRITE[code & 15] : code < 10 ? TILE[code] : ITEM_COIN;
+	        code >= BLOCK_SPRITE ? SPRITE[code & 15] : code < 44 && (code < 10 || TILE[code]) ? TILE[code] : ITEM_COIN;
 	if (k == -1)                             // another star while the first one lasts
 		k = p->star > 0 ? ITEM_STAR : ITEM_COIN;
 	if (k == -2)
@@ -54,6 +60,24 @@ void items_init(Items *s)
 {
 	for (int i = 0; i < MAX_ITEMS; i++)
 		s->it[i].alive = false;
+	s->hatched = false;
+}
+
+void items_drop(Items *s, float x, float y, int kind)
+{
+	for (int i = 0; i < MAX_ITEMS; i++)
+		if (!s->it[i].alive) {
+			bool stays = kind == ITEM_FIRE || kind == ITEM_ICE;
+			s->it[i] = (Item){ .x = x, .y = y - 2, .vx = stays ? 0 : I_SPEED, .vy = -4.5f, .right = true, .alive = true, .kind = kind };
+			return;
+		}
+}
+
+u32 items_take(Items *s, int kind)
+{
+	if (kind != ITEM_1UP && kind != ITEM_STAR)
+		s->got = kind;
+	return kind == ITEM_1UP ? PLAYER_EV_1UP : kind == ITEM_STAR ? PLAYER_EV_STAR : PLAYER_EV_POWERUP;
 }
 
 void items_spawn(Items *s, int tx, int ty, bool moving_right, int kind)
@@ -63,6 +87,7 @@ void items_spawn(Items *s, int tx, int ty, bool moving_right, int kind)
 		if (it->alive)
 			continue;
 		it->alive = true;
+		it->held = false;
 		it->x = (float)(tx * TILE_PX + TILE_PX / 2);
 		it->y = (float)(ty * TILE_PX + TILE_PX);   // starts inside the block
 		it->vx = moving_right ? I_SPEED : -I_SPEED;
@@ -84,14 +109,20 @@ u32 items_update(Items *s, CollMap *m, Player *p)
 	u32 ev = 0;
 	for (int i = 0; i < MAX_ITEMS; i++) {
 		Item *it = &s->it[i];
-		if (!it->alive)
+		if (!it->alive || it->held)
 			continue;
+		if (it->kind == ITEM_EGG && it->rise == 0 && ++it->flutter >= EGG_WAIT + EGG_OUT) {
+			it->alive = false;
+			s->hatched = true;
+			s->hatch_x = it->x, s->hatch_y = it->y;
+			continue;
+		}
 		if (it->rise > 0) {
 			it->y -= (float)TILE_PX / RISE_FRAMES;
 			it->rise--;
-			if (it->rise == 0 && it->flutter)
+			if (it->rise == 0 && it->flutter && it->kind != ITEM_EGG)
 				it->vy = -PROP_UP_SPEED * 1.5f, it->vx = it->right ? PROP_SIDE * 1.5f : -PROP_SIDE * 1.5f;
-		} else if (it->flutter) {
+		} else if (it->flutter && it->kind != ITEM_EGG) {
 			// up in the air on its propeller, then slowly down
 			it->flutter++;
 			it->vx = coll_walk(m, &it->x, it->y, it->vx, I_HALF_W, I_HEIGHT);
@@ -128,13 +159,11 @@ u32 items_update(Items *s, CollMap *m, Player *p)
 				continue;
 			}
 		}
-		if (!p->dead &&
+		if (!p->dead && it->kind != ITEM_EGG &&
 		    fabsf(p->x - it->x) < PLAYER_HALF_W + I_HALF_W &&
 		    p->y > it->y - I_HEIGHT && p->y - p->height < it->y) {
 			it->alive = false;
-			if (it->kind != ITEM_1UP && it->kind != ITEM_STAR)
-				s->got = it->kind;
-			ev |= it->kind == ITEM_1UP ? PLAYER_EV_1UP : it->kind == ITEM_STAR ? PLAYER_EV_STAR : PLAYER_EV_POWERUP;
+			ev |= items_take(s, it->kind);
 		}
 	}
 	return ev;
@@ -151,6 +180,10 @@ void items_draw(const Items *s, float cam_x, float cam_y)
 		if (x < -40 || x > 440 || y < -8 || y > 300)
 			continue;
 		static const u8 LOOKS[] = { A3_MUSHROOM, A3_FIRE, A3_1UP, A3_STAR, A3_PROPELLER, A3_ICE, A3_PENGUIN, A3_MINI, A3_EGG };
+		if (it->kind == ITEM_EGG && it->flutter > 0 &&
+		    act3d_actor("I_yoshi_egg", "I_yoshi_egg", it->flutter > EGG_WAIT ? "out" : "wait", x, y, 1, 0, 0,
+		                (float)(it->flutter > EGG_WAIT ? it->flutter - EGG_WAIT : it->flutter), it->flutter > EGG_WAIT))
+			continue;
 		int id = LOOKS[it->kind];
 		static int tick;
 		if (act3d_prop(id, x, y, false, tick++))

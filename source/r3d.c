@@ -1257,6 +1257,31 @@ void r3d_draw_live(R3DModel *body, R3DModel *head, const char *attach, const BrA
 		draw_parts(head, p, body->live_head);
 }
 
+void r3d_draw_rider(R3DModel *mount, const char *on, const BrAnim *ma, BrLive *ml, const float seat[12],
+                    R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a, BrLive *live,
+                    float frame, float w, const R3DPlace *p)
+{
+	if (!g_ok || !mount || !body)
+		return;
+	static float base[12];
+	if (mount->live_frame != g_frame || !mount->live_frame) {
+		float b[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+		mount->live = free_pose(mount);
+		brmodel_pose_live(mount->m, ma, frame, ml, w, on, b, mount->tmp);
+		upload_pose(mount, mount->pose[mount->live].v);
+		mount->pose[mount->live].keyed = false;
+		mount->live_frame = g_frame;
+		for (int r = 0; r < 3; r++)
+			for (int c = 0; c < 4; c++)
+				base[r * 4 + c] = b[r * 4] * seat[c] + b[r * 4 + 1] * seat[c + 4] + b[r * 4 + 2] * seat[c + 8] + (c == 3 ? b[r * 4 + 3] : 0);
+	}
+	mount->pose[mount->live].used = g_frame;
+	draw_parts(mount, p, mount->live);
+	live->base = base;
+	r3d_draw_live(body, head, attach, a, frame, live, w, p);
+	live->base = NULL;
+}
+
 void r3d_draw_attached(R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a,
                        float frame, const R3DPlace *p)
 {

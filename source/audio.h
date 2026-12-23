@@ -220,12 +220,38 @@ void audio_volume(int music, int sound);   // 0 to 10 each
 	X(BOWSER_LAND, "SE_BOSS_KOOPA_LAND") \
 	X(BOWSER_FIRE, "SE_BOSS_KOOPA_FIRE_SHOT") \
 	X(BOWSER_HURT, "SE_VOC_KP_DAMAGE_HPDP") \
-	X(BOWSER_LOSE, "SE_VOC_KP_LOSE_BY_FIRE")
+	X(BOWSER_LOSE, "SE_VOC_KP_LOSE_BY_FIRE") \
+	X(YOSHI_VOICE, "SE_VOC_YS_YOSHI") \
+	X(YOSHI_GULP, "SE_VOC_YS_GOKUN") \
+	X(YOSHI_HURT, "SE_VCO_YS_DAMAGE") \
+	X(YOSHI_EAT, "SE_VOC_YS_EAT") \
+	X(YOSHI_TONGUE, "SE_PLY_YOSHI_TONGUE") \
+	X(YOSHI_TONGUE_HIT, "SE_PLY_YOSHI_TONGUE_HIT") \
+	X(YOSHI_FLUTTER, "SE_PLY_YOSHI_FJUMP") \
+	X(YOSHI_SPIT, "SE_PLY_YOSHI_FIRE") \
+	X(YOSHI_OFF, "SE_PLY_BREAK_FREE_YOSHI") \
+	X(YOSHI_EGG, "SE_PLY_YOSHI_EGG_APPEAR") \
+	X(YOSHI_LAY, "SE_PLY_YOSHI_LAY_EGG") \
+	X(YOSHI_HATCH, "SE_PLY_YOSHI_EGG_BREAK") \
+	X(YOSHI_FRUIT_1, "SE_PLY_YOSHI_EAT_NUT") \
+	X(YOSHI_FRUIT_2, "SE_PLY_YOSHI_EAT_NUT_2") \
+	X(YOSHI_FRUIT_3, "SE_PLY_YOSHI_EAT_NUT_3") \
+	X(YOSHI_FRUIT_4, "SE_PLY_YOSHI_EAT_NUT_4") \
+	X(YOSHI_FRUIT_5, "SE_PLY_YOSHI_EAT_NUT_5") \
+	X(YOSHI_JUMP, "SE_VOC_MA_YOSHI_JUMP") \
+	X(YOSHI_STOMP_1, "SE_EMY_YOSHI_FUMU_1") \
+	X(YOSHI_STOMP_2, "SE_EMY_YOSHI_FUMU_2") \
+	X(YOSHI_STOMP_3, "SE_EMY_YOSHI_FUMU_3") \
+	X(YOSHI_STOMP_4, "SE_EMY_YOSHI_FUMU_4") \
+	X(YOSHI_STOMP_5, "SE_EMY_YOSHI_FUMU_5") \
+	X(YOSHI_STOMP_6, "SE_EMY_YOSHI_FUMU_6") \
+	X(YOSHI_STOMP_7, "SE_EMY_YOSHI_FUMU_7")
 #define X(id, name) SFX_##id,
 enum { SFX_LIST(X) SFX_COUNT };
 #define SFX_BOSSES SFX_FENCE_HIT      // from here on only loaded where they are needed: the Toad houses', the bosses'
 #undef X
 void audio_sfx(int id);
+void audio_drop(int first, int last);   // and lets them go again
 void audio_need(int first, int last);   // loads these sounds of the bosses
 
 // The story scenes' own sounds (tools/mksfx.py --film), by their number in the game.

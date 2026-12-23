@@ -17,6 +17,7 @@ enum {
 	C_SPIKE,             // points left, right, up, down (0 to 3)
 	C_FENCE,             // a net to climb on
 	C_RAIL,              // a rail (rail.h): nothing to anyone else, coll_type() calls it empty
+	C_HIDDEN,            // a ? block nobody sees or touches until a head hits it from below
 };
 
 // what the ground is made of
@@ -112,9 +113,17 @@ typedef struct {
 	bool looks;          // looks up at something in the distance (rooftop.h)
 	int star;            // frames of star invincibility left
 	int punch;           // hitting the net he hangs on: frames so far, 0 not
+	bool ride;           // on Yoshi (yoshi.c)
+	int mount_t;         // getting on: frames left
+	bool flutter;        // Yoshi treads the air
+	bool fluttered;      // once a jump
+	bool wet;            // and wades
+	int eat;             // EAT_*: Yoshi's tongue, at that frame of its animation
+	float eat_f;
 	float swing;         // degrees he is turned with a panel of the net (house.h)
 } Player;
 
+enum { EAT_NONE = 0, EAT_OUT, EAT_MISS, EAT_KEEP, EAT_GULP, EAT_SPIT };
 enum { POUND_NONE = 0, POUND_UP, POUND_HANG, POUND_FALL, POUND_DOWN, POUND_RISE };
 enum { PROP_NONE = 0, PROP_UP, PROP_DOWN, PROP_DRILL };
 enum { SLIDE_NONE = 0, SLIDE_GO, SLIDE_STAND, SLIDE_STOOP };
@@ -127,6 +136,7 @@ void player_init(Player *p, float x, float y);
 void player_bounce(Player *p);
 void player_set_big(Player *p, bool big);     // big keeps what he already wears
 void player_set_form(Player *p, int form);
+void player_ride(Player *p, bool on);          // on to Yoshi or off him
 static inline bool player_mini(const Player *p) { return p->form == FORM_MINI; }
 // Who throws ice.
 static inline bool player_icy(const Player *p) { return p->form == FORM_ICE || p->form == FORM_PENGUIN; }
@@ -161,6 +171,7 @@ bool player_leap_in(Player *p);
 #define PLAYER_HALF_W 8.0f
 #define PLAYER_HEIGHT 24.0f       // small: 16 of the game's units
 #define PLAYER_HEIGHT_BIG 40.5f   // 27
+#define PLAYER_CROUCH_RIDE 24.0f  // 16
 #define PLAYER_HEIGHT_MINI 18.0f  // 12
 #define PLAYER_CROUCH_MINI 13.5f  // 9
 #define PLAYER_CROUCH 19.5f       // 13, and 21 when big

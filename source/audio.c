@@ -188,6 +188,19 @@ void audio_need(int first, int last)
 		load_range(first, last);
 }
 
+void audio_drop(int first, int last)
+{
+	for (int i = first; g_ok && i <= last; i++) {
+		bool on = false;
+		for (int c = 0; c < SFX_CHANNELS; c++)
+			on |= g_sfx[i] && g_sfx_buf[c].data_pcm16 == g_sfx[i] && g_sfx_buf[c].status != NDSP_WBUF_FREE && g_sfx_buf[c].status != NDSP_WBUF_DONE;
+		if (g_sfx[i] && !on) {
+			linearFree(g_sfx[i]);
+			g_sfx[i] = NULL;
+		}
+	}
+}
+
 static void load_sfx(void)
 {
 	load_range(0, SFX_BOSSES - 1);

@@ -22,6 +22,7 @@
 #include "house.h"
 #include "housedraw.h"
 #include "ice.h"
+#include "yoshi.h"
 #include "items.h"
 #include "spr.h"
 #include "objects.h"
@@ -173,6 +174,7 @@ typedef struct {
 	Objects objs;
 	Extras ext;
 	Ice ice;
+	Yoshi yoshi;
 	int stars;               // star coins this course (bit per coin)
 	bool cp_set;             // midway flag taken: respawn there
 	int cp_area;
@@ -359,7 +361,7 @@ static void snap_camera(void)
 // Load an area of the current course. ent_id < 0: course start.
 static bool unhandled_known(int t)
 {
-	return sprites_handles(t) || critters_handles(t) || objects_handles(t) || extras_handles(t);
+	return sprites_handles(t) || critters_handles(t) || objects_handles(t) || extras_handles(t) || yoshi_handles(t);
 }
 
 // The zone the player is in; outside every zone (falling into a pit) the last
@@ -468,6 +470,8 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	objects_init(&G.objs, &G.lv, G.stars, G.cp_set && G.cp_area == area);
 	extras_init(&G.ext, &G.lv);
 	ice_init(&G.ice, &G.spr, &G.crit, &G.objs);
+	bool ride = keep_big && G.pl.ride && !G.pl.dead;
+	yoshi_init(&G.yoshi, &G.lv, &G.spr, &G.crit, &G.objs, &G.its, ride);
 	house_open(&g_house, &G.lv, (int)(svcGetSystemTick() % 6));
 	house_preload(&g_house);
 	house_view();
@@ -485,6 +489,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 			e = &G.lv.ent[0];
 	}
 	place_at_entrance(e, keep_big);
+	player_ride(&G.pl, ride);
 	G.goal = -1;
 	for (int i = 0; i < G.spr.ngoal; i++) {
 		float g = coll_ground(&G.cm, G.spr.goal[i].x, G.spr.goal[i].y, (float)(G.lv.h * LV_TILE));
@@ -629,7 +634,7 @@ static bool g_threw;         // a fireball left this step
 static void update_fireballs(Player *pl, u32 down)
 {
 	bool ice = player_icy(pl);
-	if ((pl->fire || ice) && !pl->dead && !pl->carry && !pl->belly && (down & (KEY_B | KEY_Y))) {
+	if ((pl->fire || ice) && !pl->ride && !pl->dead && !pl->carry && !pl->belly && (down & (KEY_B | KEY_Y))) {
 		for (int i = 0; i < MAX_FIREBALLS; i++) {
 			Fireball *f = &g_fb[i];
 			if (f->alive)
@@ -757,7 +762,7 @@ static void block_gives(int kind, int tx, int ty)
 		audio_sfx(SFX_ITEM);
 	} else {
 		items_spawn(&G.its, tx, ty, !pl->facing_left, kind);
-		audio_sfx(kind == ITEM_PROPELLER ? SFX_ITEM_PROP : SFX_ITEM);
+		audio_sfx(kind == ITEM_PROPELLER ? SFX_ITEM_PROP : kind == ITEM_EGG ? SFX_YOSHI_EGG : SFX_ITEM);
 	}
 }
 
@@ -776,17 +781,19 @@ static void vine_step(void)
 // The models of what the area's blocks hold, before he needs them.
 static void blocks_preload(void)
 {
-	bool form[FORM_COUNT] = { false };
+	bool form[FORM_COUNT] = { false }, egg = false;
 	const Player big = { .big = true };
 	for (int i = 0; i < G.lv.w * G.lv.h; i++)
-		if ((G.lv.coll[i] & 0x0F) == C_QBLOCK && G.lv.coll[i] != POW_TILE) {
-			int f = items_form(block_item(G.lv.coll[i] >> 8, &big));
+		if (((G.lv.coll[i] & 0x0F) == C_QBLOCK || (G.lv.coll[i] & 0x0F) == C_HIDDEN) && G.lv.coll[i] != POW_TILE) {
+			int k = block_item(G.lv.coll[i] >> 8, &big), f = items_form(k);
+			egg |= k == ITEM_EGG;
 			if (f >= 0)
 				form[f] = true;
 		}
 	for (int i = FORM_MINI; i < FORM_COUNT; i++)
 		if (form[i] || G.pl.form == i)
 			act3d_form_preload(i);
+	yoshi_preload(&G.yoshi, egg);
 	if (form[FORM_PROPELLER]) act3d_prop_preload(A3_PROPELLER);
 	if (form[FORM_ICE]) act3d_prop_preload(A3_ICE);
 	if (form[FORM_PENGUIN]) act3d_prop_preload(A3_PENGUIN);
@@ -1130,6 +1137,7 @@ static void update_play(u32 held, u32 down)
 		G.cm.nmv = G.objs.nmv = staff_movers(pl, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	G.cm.nmv = G.objs.nmv = house_movers(&g_house, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	G.cm.nmv = G.objs.nmv = ice_movers(&G.ice, G.objs.mv, G.objs.nmv, MAX_MOVERS);
+	yoshi_buttons(&G.yoshi, pl, &down);
 	float prev_y = pl->y;
 	bool off_wall = !pl->on_ground && pl->wall_dir != 0, swam = pl->in_water;
 	if (house_carries(&g_house))
@@ -1293,6 +1301,13 @@ static void update_play(u32 held, u32 down)
 		}
 	}
 	ev |= items_update(&G.its, &G.cm, pl);
+	ev |= yoshi_update(&G.yoshi, &G.cm, pl, G.camX);
+	if (G.yoshi.fire) {
+		G.yoshi.fire = false;
+		float d = pl->facing_left ? -1.0f : 1.0f;
+		g_fb[0] = (Fireball){ pl->x + d * 24.0f, pl->y - 22.0f, d * 5.4375f, 4.5f, 150, true, false };
+	}
+	audio_sfx_while(SFX_YOSHI_FLUTTER, pl->ride && pl->flutter);
 	if (ev & PLAYER_EV_POWERUP) {
 		G.score += 1000;
 		points_add(pl->x, pl->y - pl->height, 1000);
@@ -1311,6 +1326,10 @@ static void update_play(u32 held, u32 down)
 	}
 	if (pl->star > 0)
 		ev &= ~PLAYER_EV_HURT;
+	if ((ev & PLAYER_EV_HURT) && pl->ride && !(ev & PLAYER_EV_FELL)) {
+		yoshi_lose(&G.yoshi, pl);
+		ev &= ~PLAYER_EV_HURT;
+	}
 	if ((ev & PLAYER_EV_HURT) && pl->big && !(ev & PLAYER_EV_FELL)) {
 		player_set_form(pl, pl->form == FORM_BIG ? FORM_SMALL : FORM_BIG);   // the suit first
 		audio_sfx(SFX_SHRINK);
@@ -1320,6 +1339,7 @@ static void update_play(u32 held, u32 down)
 	update_fireballs(pl, down);
 	if (ev & (PLAYER_EV_HURT | PLAYER_EV_FELL)) {
 		pl->dead = true;
+		pl->ride = false;
 		keep_power();
 		G.dead_timer = 110;
 		if (!(ev & PLAYER_EV_FELL))
@@ -1381,7 +1401,7 @@ static void update_play(u32 held, u32 down)
 			bits_break(pl->bumped_tx, pl->bumped_ty);
 			audio_sfx(SFX_BREAK);
 			G.score += 10;
-		} else if (i >= 0 && i < MW * MH && (lv->coll[i] & 0x0F) == C_QBLOCK &&
+		} else if (i >= 0 && i < MW * MH && ((lv->coll[i] & 0x0F) == C_QBLOCK || (lv->coll[i] & 0x0F) == C_HIDDEN) &&
 		           lv->coll[i] != POW_TILE) {
 			int code = lv->coll[i] >> 8, left = 0;
 			if (code == BLOCK_PSWITCH) {
@@ -1550,6 +1570,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 		if (cut)
 			C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	}
+	yoshi_draw_bushes(&G.yoshi, (float)icx, (float)icy);
 	objects_draw(&G.objs, (float)icx, (float)icy, g_anim_frame);
 	r3d_behind(0.0f);
 
@@ -1560,6 +1581,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	ice_draw(&G.ice, (float)icx, (float)icy, true);
 	r3d_one_side(false);
 	r3d_behind(0.0f);
+	yoshi_draw(&G.yoshi, (float)icx, (float)icy, g_anim_frame);
 	critters_draw(&G.crit, (float)icx, (float)icy);
 	sprites_draw(&G.spr, (float)icx, (float)icy);
 	extras_draw(&G.ext, (float)icx, (float)icy);
@@ -2202,7 +2224,12 @@ int main(void)
 			movie_seek(strtof(darg, NULL));
 			break;
 		case DEMO_SIZE:              // FORM_*
-			player_set_form(&G.pl, atoi(darg));
+			if (!strcmp(darg, "ride")) {
+				G.yoshi.state = YOSHI_RIDDEN;
+				audio_need(SFX_YOSHI_VOICE, SFX_YOSHI_STOMP_7);
+				player_ride(&G.pl, true);
+			} else
+				player_set_form(&G.pl, atoi(darg));
 			break;
 		case DEMO_MATCH: {     // hangs him before the next panel to hit; b: Bowser's
 			bool bad = darg[0] == 'b';
