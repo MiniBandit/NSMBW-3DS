@@ -107,7 +107,6 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 - [ ] Toad houses close once they were played (they stay open now); the rescue houses
 - [ ] Using a Propeller Mushroom, Ice Flower, Penguin Suit or Mini Mushroom from the stock
 - [ ] Moving clouds, palms, World 8's lava bubbles
-- [ ] World 7: clouds hide part of Mario at the start
 
 ## Screens, sound and story
 
