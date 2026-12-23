@@ -47,6 +47,8 @@
 #include "rooftop.h"
 #include "act3d.h"
 #include "extras.h"
+#include "bosses.h"
+#include "bowser.h"
 #include "ui2.h"
 #include "demo.h"
 #include "wm3d.h"
@@ -173,6 +175,8 @@ typedef struct {
 	Items its;
 	Objects objs;
 	Extras ext;
+	Bosses boss;
+	Bowser bowser;
 	Ice ice;
 	Yoshi yoshi;
 	int stars;               // star coins this course (bit per coin)
@@ -361,7 +365,7 @@ static void snap_camera(void)
 // Load an area of the current course. ent_id < 0: course start.
 static bool unhandled_known(int t)
 {
-	return sprites_handles(t) || critters_handles(t) || objects_handles(t) || extras_handles(t) || yoshi_handles(t);
+	return sprites_handles(t) || critters_handles(t) || objects_handles(t) || extras_handles(t) || bosses_handles(t) || bowser_handles(t) || yoshi_handles(t);
 }
 
 // The zone the player is in; outside every zone (falling into a pit) the last
@@ -469,6 +473,8 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	memset(g_fb, 0, sizeof g_fb);
 	objects_init(&G.objs, &G.lv, G.stars, G.cp_set && G.cp_area == area);
 	extras_init(&G.ext, &G.lv);
+	bosses_init(&G.boss, &G.lv);
+	bowser_init(&G.bowser, &G.lv);
 	ice_init(&G.ice, &G.spr, &G.crit, &G.objs);
 	bool ride = keep_big && G.pl.ride && !G.pl.dead;
 	yoshi_init(&G.yoshi, &G.lv, &G.spr, &G.crit, &G.objs, &G.its, ride);
@@ -700,7 +706,8 @@ static void update_fireballs(Player *pl, u32 down)
 			continue;
 		}
 		if (f->ice) {
-			if (ice_ball(&G.ice, f->x, f->y - 5.0f, 6.0f) || extras_hit(&G.ext, f->x, f->y - 5.0f, 6.0f)) {
+			if (ice_ball(&G.ice, f->x, f->y - 5.0f, 6.0f) || extras_hit(&G.ext, f->x, f->y - 5.0f, 6.0f) ||
+			    bosses_hit(&G.boss, f->x, f->y - 5.0f, 6.0f, true) || bowser_hit(&G.bowser, f->x, f->y - 5.0f, 6.0f)) {
 				f->alive = false;
 				bits_fx(FX_ICE_MISS, f->x, f->y - 5.0f);
 			}
@@ -710,7 +717,8 @@ static void update_fireballs(Player *pl, u32 down)
 		    sprites_hit(&G.spr, f->x, f->y - 5.0f, 6.0f) ||
 		    critters_hit(&G.crit, f->x, f->y - 5.0f, 6.0f) ||
 		    objects_hit(&G.objs, f->x, f->y - 5.0f, 6.0f) ||
-		    extras_hit(&G.ext, f->x, f->y - 5.0f, 6.0f)) {
+		    extras_hit(&G.ext, f->x, f->y - 5.0f, 6.0f) ||
+		    bosses_hit(&G.boss, f->x, f->y - 5.0f, 6.0f, false) || bowser_hit(&G.bowser, f->x, f->y - 5.0f, 6.0f)) {
 			f->alive = false;
 			bits_fx(FX_FIREBALL_HIT, f->x, f->y - 5.0f);
 			points_add(f->x, f->y - 16.0f, 200);
@@ -1128,6 +1136,9 @@ static void update_play(u32 held, u32 down)
 	int before = pl->coins;
 	vine_step();
 	G.objs.gim.tilt = console_tilt();
+	if (G.boss.water > 0 || G.boss.pool >= 0)
+		objects_pool(&G.objs, &G.boss.pool, G.boss.left_wall - 48, G.boss.right_wall + 48,
+		             G.boss.water > 0 ? G.boss.water : 30000, G.boss.floor + 200);
 	objects_move(&G.objs, pl, G.camX, G.camY);
 	G.cm.mv = G.objs.mv;
 	G.cm.nmv = G.objs.nmv;
@@ -1137,7 +1148,11 @@ static void update_play(u32 held, u32 down)
 		G.cm.nmv = G.objs.nmv = staff_movers(pl, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	G.cm.nmv = G.objs.nmv = house_movers(&g_house, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	G.cm.nmv = G.objs.nmv = ice_movers(&G.ice, G.objs.mv, G.objs.nmv, MAX_MOVERS);
+	G.cm.nmv = G.objs.nmv = bosses_movers(&G.boss, G.objs.mv, G.objs.nmv, MAX_MOVERS);
+	G.cm.nmv = G.objs.nmv = bowser_movers(&G.bowser, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	yoshi_buttons(&G.yoshi, pl, &down);
+	bosses_hold(&G.boss, pl, &held, &down);
+	bowser_hold(&G.bowser, pl, &held, &down);
 	float prev_y = pl->y;
 	bool off_wall = !pl->on_ground && pl->wall_dir != 0, swam = pl->in_water;
 	if (house_carries(&g_house))
@@ -1220,6 +1235,20 @@ static void update_play(u32 held, u32 down)
 	if (xe.hurt && pl->invuln == 0)
 		ev |= PLAYER_EV_HURT;
 	if (xe.boss_clear)
+		oe.boss_clear = true;
+	BossEvents be;
+	bosses_update(&G.boss, pl, &G.cm, &be);
+	G.score += be.score;
+	if (be.hurt && pl->invuln == 0 && pl->star == 0)
+		ev |= PLAYER_EV_HURT;
+	if (be.clear)
+		oe.boss_clear = true;
+	BowserEvents ke;
+	bowser_update(&G.bowser, pl, &G.lv, &G.cm, G.camX, (float)g_vw, &ke);
+	G.score += ke.score;
+	if (ke.hurt && pl->invuln == 0 && pl->star == 0)
+		ev |= PLAYER_EV_HURT;
+	if (ke.clear)
 		oe.boss_clear = true;
 	if (oe.boss_clear && G.clear_timer == 0) {   // tower / castle beaten
 		G.clear_timer = 240;
@@ -1453,12 +1482,28 @@ static void update_play(u32 held, u32 down)
 	}
 }
 
+#define BOSS_VIEW_W 540
+
 static void clamp_camera(void)
 {
 	if (g_house.kind == HOUSE_PANELS && g_house.npanel == HOUSE_PANELS_MAX) {      // the whole fence, all the time
 		G.camX = (g_house.panel[0].x + g_house.panel[5].x) / 2 - (float)g_vw / 2;
 		for (int i = 0; i < g_house.npanel; i++)
 			G.camX = fminf(G.camX, g_house.panel[i].x - 60);
+	}
+	float mid, high = -1;
+	float wide = bosses_view(&G.boss, &mid) ? G.boss.view : bowser_view(&G.bowser, &mid, &high) ? G.bowser.view : 0;
+	if (wide > 0 && G.goal < 0) {                        // a boss's room is seen whole
+		float k = wide >= 1 ? 1 + (wide - 1) : wide * wide * (3 - 2 * wide);
+		int h = g_vh;
+		g_vw = SCREEN_W + (int)((BOSS_VIEW_W - SCREEN_W) * k);
+		g_vh = g_vw * SCREEN_H / SCREEN_W;
+		G.camY -= (float)(g_vh - h);
+		if (mid >= 0)
+			G.camX += (mid - (float)g_vw / 2 - G.camX) * fminf(k, 1);
+		if (high >= 0)
+			G.camY += (high - G.camY) * fminf(k, 1);
+		G.camX = fmaxf(fminf(G.camX, G.pl.x - 36), G.pl.x + 36 - (float)g_vw);     // and he is in it
 	}
 	float x0 = 0, y0 = 0;
 	float x1 = (float)(G.lv.w * LV_TILE - g_vw);
@@ -1585,6 +1630,8 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	critters_draw(&G.crit, (float)icx, (float)icy);
 	sprites_draw(&G.spr, (float)icx, (float)icy);
 	extras_draw(&G.ext, (float)icx, (float)icy);
+	bosses_draw(&G.boss, (float)icx, (float)icy);
+	bowser_draw(&G.bowser, (float)icx, (float)icy);
 	r3d_behind(-60.0f);         // the front of the ice is in front of who is in it
 	r3d_one_side(true);
 	ice_draw(&G.ice, (float)icx, (float)icy, false);

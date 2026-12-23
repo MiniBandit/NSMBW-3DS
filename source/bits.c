@@ -27,7 +27,7 @@ static Bump g_bump[MAX_BUMPS];
 static Coin g_coin[MAX_COINS];
 static Piece g_piece[MAX_PIECES];
 static Fx g_fx[MAX_FX];
-static struct { float x, y; int fx; } g_fire[MAX_FIRE];
+static struct { float x, y, size; int fx; } g_fire[MAX_FIRE];
 static Fx g_tail[MAX_TAILS];
 static int g_next_piece, g_next_fx, g_next_tail, g_nfire;
 static u32 g_tick, g_tail_tick;
@@ -111,7 +111,9 @@ void bits_break(int tx, int ty)
 	}
 }
 
-bool bits_fire(FireKind kind, float x, float y)
+bool bits_fire(FireKind kind, float x, float y) { return bits_fire_sized(kind, x, y, 1); }
+
+bool bits_fire_sized(FireKind kind, float x, float y, float size)
 {
 	static const u8 BALL[] = { FX_FIREBALL, FX_FIREBAR, FX_FOE_FIRE, FX_MAGIC_IGGY, FX_MAGIC_LARRY, FX_MAGIC_LUDWIG,
 	                           FX_MAGIC_MORTON, FX_MAGIC_ROY, FX_MAGIC_KAMEK, FX_FLAME, FX_FLAME_JR, FX_ICEBALL };
@@ -121,6 +123,7 @@ bool bits_fire(FireKind kind, float x, float y)
 	if (g_nfire < MAX_FIRE) {
 		g_fire[g_nfire].x = x;
 		g_fire[g_nfire].y = y;
+		g_fire[g_nfire].size = size;
 		g_fire[g_nfire++].fx = BALL[kind];
 	}
 	if (tail && g_tick % 4 == 0 && g_tick != g_tail_tick) {
@@ -243,7 +246,7 @@ void bits_draw_fx(float cam_x, float cam_y, float view_w, float view_h)
 		if (g_tail[i].t > 0)
 			filmfx_add(g_tail[i].fx, (float)(TAIL_LIFE - g_tail[i].t), g_tail[i].x / U, -g_tail[i].y / U, 2000.0f, 1);
 	for (int i = 0; i < g_nfire; i++)
-		filmfx_add(g_fire[i].fx, (float)(g_fire[i].fx == FX_FIREBAR ? g_tick % 16 : g_fire[i].fx >= FX_MAGIC_IGGY ? g_tick % 44 : 0), g_fire[i].x / U, -g_fire[i].y / U, 2000.0f, 1);
+		filmfx_add(g_fire[i].fx, (float)(g_fire[i].fx == FX_FIREBAR ? g_tick % 16 : g_fire[i].fx >= FX_MAGIC_IGGY ? g_tick % 44 : 0), g_fire[i].x / U, -g_fire[i].y / U, 2000.0f, g_fire[i].size);
 	g_nfire = 0;
 	g_tail_tick = g_tick;
 	r3d_begin_film(400, 240, (cam_x + view_w / 2) / U, -(cam_y + view_h / 2) / U, view_h / U);

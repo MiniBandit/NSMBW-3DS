@@ -174,6 +174,7 @@ class Emitter:
         self.hidden = S(">H", d, ds)[0] & 0x400       # only starts others
         self.layers = 2 if d[ds + 5] == 3 else 1
         self.add = d[ds + 0x5E] == 1
+        self.times = self.layers == 2 and d[ds + 20:ds + 24] == b"\x0f\x06\x00\x0f"   # one picture through the other
         self.pivot = S(">b", d, ds + 0xAA)[0]
         self.type, self.axis = d[ds + 0xAC], d[ds + 0xAF]
         p = 0x158
@@ -337,6 +338,9 @@ class Effect:
                 continue
             if e.pivot:
                 at = at - np.array([0, sy * e.pivot / 100, 0])
+            if e.times and tex and e.tex[1]:
+                self.put(t + age, at, rot, sx, sy, e.add, e.wrap & 3, tex + "*" + e.tex[1], col[0], col[1])
+                continue
             self.put(t + age, at, rot, sx, sy, e.add, e.wrap & 3, tex, col[0], col[1])
             if e.layers == 2:
                 self.put(t + age, at, rot, sx / max(tscale, 1), sy / max(tscale, 1), True, e.wrap >> 4 & 3, e.tex[1], col[2], col[3])
@@ -384,16 +388,30 @@ def main():
     effects = [Effect(em, name) for name in wanted]
     used = {q[8] for fx in effects for f in fx.frames.values() for q in f}
     names = [n for n in pics if not n.startswith("#") and "ind" not in n and (n in used or not course)]
+    def picture(n):
+        w, h = S(">HH", pics[n], 4)
+        head = struct.pack(">16xi8xHHI", 0x40, w, h, pics[n][12]).ljust(0x40, b"\0")
+        return np.array(Image.fromarray(decode_tex0(head + pics[n][0x40:], 0)[2]).resize((CELL, CELL), Image.BILINEAR))
+
+    made = {}
+    for n in sorted(n for n in used if "*" in n):
+        a, b = n.split("*")
+        if a in pics and b in pics:
+            made[n] = (picture(a).astype(int) * picture(b) // 255).astype(np.uint8)
+            pics[n] = b"\0" * 4 + n.encode()          # (its own, for the names below)
+            names.append(n)
+    # several bosses' files hold the same picture under names of their own: one cell is enough
+    first_of, same = {}, {}
+    for n in names:
+        same[n] = first_of.setdefault(pics[n][4:], n)
+    names = [n for n in names if same[n] == n]
     down = ACROSS * (2 if len(names) > ACROSS * ACROSS - 1 else 1)
     if len(names) > ACROSS * down - 1:
         print(f"{len(names)} pictures do not fit the sheet")
         names = names[:ACROSS * down - 1]
     atlas = np.zeros((CELL * down, SIDE, 4), np.uint8)
     for i, n in enumerate(names):
-        w, h = S(">HH", pics[n], 4)
-        head = struct.pack(">16xi8xHHI", 0x40, w, h, pics[n][12]).ljust(0x40, b"\0")
-        _, _, px = decode_tex0(head + pics[n][0x40:], 0)
-        im = np.array(Image.fromarray(px).resize((CELL, CELL), Image.BILINEAR))
+        im = made[n] if n in made else picture(n)
         atlas[i // ACROSS * CELL:i // ACROSS * CELL + CELL, i % ACROSS * CELL:i % ACROSS * CELL + CELL] = im
     atlas[-CELL:, -CELL:] = 255
     Image.fromarray(atlas).save(png)
@@ -406,6 +424,7 @@ def main():
         for f in range(n):
             starts.append(len(body) // 24)
             for z, x, y, rot, sx, sy, add, flip, tex, a, b in sorted(fx.frames.get(f, []), key=lambda q: q[0]):
+                tex = same.get(tex, tex)
                 cell = names.index(tex) if tex in names else ACROSS * down - 1
                 body += struct.pack("<hhhhHHBBH4B4B", *(clip(v * 16, -32767, 32767) for v in (x, y, z)),
                                     clip(math.remainder(rot, 2 * math.pi) * 10000, -32767, 32767), clip(sx * 16, 0, 65535), clip(sy * 16, 0, 65535),

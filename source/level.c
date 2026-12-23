@@ -187,8 +187,22 @@ void level_free(Level *lv)
 	free(lv->subs);
 	free(lv->map);
 	free(lv->coll);
+	free(lv->l2_cut);
 	free(lv->blob);
 	memset(lv, 0, sizeof *lv);
+}
+
+void level_cut(Level *lv, int c)
+{
+	size_t cells = (size_t)lv->w * lv->h;
+	if (!lv->l2_cut && (lv->l2_cut = malloc(cells * 2))) {
+		memcpy(lv->l2_cut, lv->map_l2, cells * 2);
+		lv->map_l2 = lv->l2_cut;
+	}
+	lv->map[c] = LV_EMPTY;
+	lv->coll[c] = 0;
+	if (lv->l2_cut)
+		lv->l2_cut[c] = LV_EMPTY;
 }
 
 void level_reset(Level *lv)
@@ -196,6 +210,8 @@ void level_reset(Level *lv)
 	size_t cells = (size_t)lv->w * lv->h;
 	memcpy(lv->map, lv->map_src, cells * 2);
 	memcpy(lv->coll, lv->coll_src, cells * 2);
+	if (lv->l2_cut)
+		memcpy(lv->l2_cut, lv->map_src + 2 * cells, cells * 2);
 	for (size_t i = 0; i < cells; i++)
 		if ((lv->coll[i] & 0x0F) == C_QBLOCK && lv->coll[i] >> 8 > 0 && lv->coll[i] >> 8 < 16) {
 			lv->coll[i] = (u16)((lv->coll[i] & ~0x0F) | C_HIDDEN);

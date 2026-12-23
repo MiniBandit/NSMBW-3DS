@@ -58,8 +58,6 @@ enum {
 	O_HAMMERBRO = 95, O_FIREBRO = 80, O_BOOMBRO = 94,
 	O_LINE_QBLOCK = 402,
 	O_LINE_BRICK = 403,
-	O_LARRY = 189, O_WENDY = 336, O_IGGY = 337, O_LEMMY = 340,
-	O_MORTON = 344, O_ROY = 347, O_LUDWIG = 348,
 	O_FIREBAR = 62,
 	O_MUSHROOM = 441,
 	O_TOWER_BLOCK = 356,
@@ -75,28 +73,12 @@ enum {
 	O_SIGN = 310,
 	// made at run time
 	O_BULLET = 1003,
-	O_PROJ_RING = 1002,
 	O_PROJ_FIRE = 1000,
 	O_PROJ_HAMMER = 1001,
 	O_PROJ_BALL = 1010,      // a Fire Bro's: bounces
 	O_PROJ_BOOM = 1011,      // a boomerang
 
 };
-
-// The castle fights use the same seven bosses as the towers.
-static int tower_boss(int t)
-{
-	switch (t) {
-	case 192: return O_LARRY;
-	case 364: return O_ROY;
-	case 381: return O_LEMMY;
-	case 375: return O_WENDY;
-	case 372: return O_IGGY;
-	case 349: return O_MORTON;
-	case 365: return O_LUDWIG;
-	}
-	return t;
-}
 
 // True for sprite ids the code handles by name (for the unhandled-sprite log).
 bool objects_handles(int t)
@@ -112,13 +94,10 @@ bool objects_handles(int t)
 		O_DOOR_GHOST, O_DOOR_TOWER, O_DOOR_CASTLE, O_PIRANHA_DOWN,
 		O_PIRANHA_RIGHT, O_PIRANHA_LEFT, O_VENUS_UP, O_CHEEP, O_CHEEP_BIG,
 		O_CHEEP_SPINY, O_THWOMP, O_THWOMP_BIG, O_HAMMERBRO, O_FIREBRO, O_BOOMBRO, O_LINE_QBLOCK,
-		O_LINE_BRICK, O_LARRY, O_WENDY, O_IGGY, O_LEMMY, O_MORTON, O_ROY,
-		O_LUDWIG, O_FIREBAR, O_MUSHROOM, O_TOWER_BLOCK, O_MUSHROOM_V,
+		O_LINE_BRICK, O_FIREBAR, O_MUSHROOM, O_TOWER_BLOCK, O_MUSHROOM_V,
 		O_PIPE_GEN, O_PODOBOO, O_BOO, O_LAUNCHER, O_PSWITCH, O_PSWITCH_BLOCK,
 		O_BLUE_COIN, O_EXIT, O_SIGN,
 	};
-	if (tower_boss(t) != t)
-		return true;
 	for (unsigned i = 0; i < sizeof ids / sizeof *ids; i++)
 		if (ids[i] == t)
 			return true;
@@ -183,30 +162,11 @@ static int nyb(const u8 *set, int n)
 	return (n & 1) ? (b >> 4) : (b & 15);
 }
 
-static bool is_boss(int t)
-{
-	return t == O_LARRY || t == O_WENDY || t == O_IGGY || t == O_LEMMY ||
-	       t == O_MORTON || t == O_ROY || t == O_LUDWIG;
-}
-
-// sprite frames per boss: wait (2 frames), jump, hurt, shell (2 frames)
-static void boss_frames(int t, int *wait, int *jump, int *hurt, int *shell)
-{
-	switch (t) {
-#define B(T, N) case T: *wait = SPR_BOSS_##N##_WAIT; *jump = SPR_BOSS_##N##_JUMP; \
-	*hurt = SPR_BOSS_##N##_HURT; *shell = SPR_BOSS_##N##_SHELL; break;
-	B(O_WENDY, WENDY) B(O_IGGY, IGGY) B(O_LEMMY, LEMMY) B(O_MORTON, MORTON)
-	B(O_ROY, ROY) B(O_LUDWIG, LUDWIG)
-	default: B(O_LARRY, LARRY)
-#undef B
-	}
-}
-
 static bool tracked(int type)
 {
 	if (type == O_MUSHROOM || type == O_MUSHROOM_V || type == O_PIPE_GEN || type == O_TOWER_BLOCK)
 		return true;
-	if (is_boss(type) || type == O_FIREBAR || type == O_PODOBOO || type == O_BOO ||
+	if (type == O_FIREBAR || type == O_PODOBOO || type == O_BOO ||
 	    type == O_LAUNCHER)
 		return true;
 	switch (type) {
@@ -375,7 +335,7 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			ring_events[nrings++] = lv->spr[i].settings[1];
 	for (int i = 0; i < lv->nspr; i++) {
 		const LvSprite *sp = &lv->spr[i];
-		int type = tower_boss(sp->type);
+		int type = sp->type;
 		int tx = sp->x / LV_TILE, ty = sp->y / LV_TILE;
 
 		if (type == O_WATER || type == O_LAVA || type == O_POISON) {
@@ -487,12 +447,6 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 		case O_CHEEP_BIG:
 			o->vx = -0.75f;
 			o->timer = 200;
-			break;
-		case O_LARRY: case O_WENDY: case O_IGGY: case O_LEMMY:
-		case O_MORTON: case O_ROY: case O_LUDWIG:
-			o->hp = 3;
-			o->timer = 90;                       // shot timer
-			o->anim = 0;
 			break;
 		case O_MUSHROOM:
 		case O_MUSHROOM_V: {
@@ -652,6 +606,21 @@ void objects_arrive(Objects *s, int ent)
 	}
 }
 
+// The water of a room that fills and drains: made the first time, moved after that.
+void objects_pool(Objects *s, int *pool, float x0, float x1, float top, float bottom)
+{
+	if (*pool < 0 && s->nliquid < (int)(sizeof s->liquid / sizeof *s->liquid))
+		*pool = s->nliquid++;
+	if (*pool < 0)
+		return;
+	s->liquid[*pool].kind = 0;
+	s->liquid[*pool].x0 = x0;
+	s->liquid[*pool].x1 = x1;
+	s->liquid[*pool].y0 = top;
+	s->liquid[*pool].top = top;
+	s->liquid[*pool].y1 = bottom;
+}
+
 void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 {
 	s->nmv = gimmick_move(&s->gim, p, cam_x, cam_y, s->mv, 0, MAX_MOVERS - 32);
@@ -752,7 +721,7 @@ static void spawn_proj(Objects *s, int type, float x, float y, float vx, float v
 	for (int i = 0; i < s->count; i++) {
 		Obj *o = &s->o[i];
 		if (!o->alive && (o->type == O_PROJ_FIRE || o->type == O_PROJ_HAMMER ||
-		                  o->type == O_PROJ_RING || o->type == O_BULLET || o->type == O_PROJ_BALL || o->type == O_PROJ_BOOM)) {
+		                  o->type == O_BULLET || o->type == O_PROJ_BALL || o->type == O_PROJ_BOOM)) {
 			*o = (Obj){ .type = type, .alive = true, .x = x, .y = y, .vx = vx, .vy = vy,
 			            .timer = 240, .ent = -1 };
 			s->shot = o;
@@ -784,13 +753,6 @@ static void knock(Obj *o, float x)
 	}
 }
 
-static int boss_sfx(int type)       // of its four sounds the first
-{
-	return type == O_LARRY ? SFX_LARRY_SHOT : type == O_WENDY ? SFX_WENDY_SHOT : type == O_IGGY ? SFX_IGGY_SHOT :
-	       type == O_LEMMY ? SFX_LEMMY_SHOT : type == O_MORTON ? SFX_MORTON_SHOT : type == O_ROY ? SFX_ROY_SHOT : SFX_LUDWIG_SHOT;
-}
-enum { V_SHOT, V_OUT, V_HURT, V_LOSE };
-
 static bool hit_at(Objects *s, float x, float y, float r, int *star)
 {
 	for (int i = 0; i < s->count; i++) {
@@ -812,14 +774,6 @@ static bool hit_at(Objects *s, float x, float y, float r, int *star)
 			cx = o->x + 12; cy = o->y + 12; half = 14; break;
 		case O_PIRANHA_GROUND:
 			cx = o->x + 12; cy = o->y + 6; half = 14; break;
-		case O_LARRY: case O_WENDY: case O_IGGY: case O_LEMMY:
-		case O_MORTON: case O_ROY: case O_LUDWIG:
-			if (o->state != 0 || star) continue;
-			if (fabsf(x - (o->x + 12)) < 18 + r && y > o->y - 20 && y < o->y + 24 + r) {
-				o->w += 1.0f;   // counted in objects_update
-				return true;
-			}
-			continue;
 		default:
 			continue;
 		}
@@ -871,8 +825,6 @@ int objects_freeze(Objects *s, float x, float y, float r, FrozenBox *box)
 				return FREEZE_NOTHING;
 			continue;
 		default:
-			if (is_boss(o->type) && o->state == 0 && fabsf(x - (o->x + 12)) < 18 + r && y > o->y - 20 && y < o->y + 24 + r)
-				return FREEZE_NOTHING;
 			continue;
 		}
 		if (fabsf(x - cx) >= hw + r || fabsf(y - cy) >= h / 2 + r)
@@ -924,8 +876,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		if (o->x < cam_x - 200 || o->x > cam_x + 600) {
 			if (o->type != O_PLATFORM_H && o->type != O_PLATFORM_V && !is_hill(o->type) &&
 			    o->type != O_MUSHROOM && o->type != O_MUSHROOM_V && o->type != O_TOWER_BLOCK &&
-			    o->type != O_EXIT &&
-			    !is_boss(o->type))
+			    o->type != O_EXIT)
 				continue;
 		}
 		switch (o->type) {
@@ -1189,89 +1140,6 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			}
 			break;
 		}
-		case O_LARRY: case O_WENDY: case O_IGGY: case O_LEMMY:
-		case O_MORTON: case O_ROY: case O_LUDWIG: {
-			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
-			float fx = o->x + 12, fy = o->y + 24;   // feet
-			if (o->state == 2) {                    // beaten: spin away
-				o->y -= 2.0f;
-				if (++o->anim > 70) {
-					o->alive = false;
-					ev->boss_clear = true;
-				}
-				break;
-			}
-			if (o->state == 0 && fabsf(p->x - fx) > 320 && o->anim == 0)
-				break;                              // waits until the player is near
-			o->anim++;
-			bool shell = o->state == 1;
-			if (shell) {                            // slides about in its shell
-				if (o->vx == 0) o->vx = p->x < fx ? -3.2f : 3.2f;
-				if (--o->timer <= 0) { o->state = 0; o->timer = 90; o->vx = 0; shout(boss_sfx(o->type) + V_OUT, -1, 0, fx, fy); }
-			} else {
-				float dx = p->x - fx;
-				o->vx = fabsf(dx) > 40 ? (dx < 0 ? -0.9f : 0.9f) : 0;
-				if (o->anim % 150 == 0 && o->vy == 0)
-					o->vy = -8.0f, shout(SFX_BOSS_JUMP, -1, 0, fx, fy);
-				if (--o->timer <= 0) {              // magic shot at the player
-					o->timer = 110;
-					float dy = (p->y - p->height / 2) - (fy - 30);
-					float d = sqrtf(dx * dx + dy * dy);
-					if (d > 1) {
-						spawn_proj(s, O_PROJ_RING, fx, fy - 30, dx / d * 2.2f, dy / d * 2.2f);
-						if (s->shot)
-							s->shot->hp = o->type;      // whose it is
-						shout(SFX_BOSS_MAGIC, -1, 0, fx, fy);
-						shout(boss_sfx(o->type) + V_SHOT, -1, 0, fx, fy);
-					}
-				}
-			}
-			float nx = fx + o->vx;
-			// turn at walls, and at ledges while on the ground
-			bool ledge = o->vy == 0 && o->vx != 0 &&
-			             coll_ground(&cm, nx + (o->vx > 0 ? 14 : -14), fy - 4, fy + 30) < 0;
-			if (coll_box_wall(&cm, nx, fy, 14, 40) || ledge)
-				o->vx = shell ? -o->vx : 0;
-			else
-				fx = nx;
-			o->vy += 0.4f;
-			if (o->vy > 7.0f) o->vy = 7.0f;
-			float g = coll_ground(&cm, fx, fy, fy + o->vy + 1.0f);
-			if (o->vy > 3.0f && g >= 0)
-				shout(SFX_BOSS_LAND, FX_LAND, 0, fx, g);
-			if (o->vy >= 0 && g >= 0) { fy = g; o->vy = 0; }
-			else fy += o->vy;
-			if (fy > s->lv->h * LV_TILE + 48) {     // fell out: counts as beaten
-				o->state = 2; o->anim = 60;
-			}
-			o->x = fx - 12;
-			o->y = fy - 24;
-			// fireballs land through objects_hit (4 make one hit)
-			if (o->w >= 4.0f) {
-				o->w = 0;
-				if (--o->hp <= 0) { o->state = 2; o->anim = 0; ev->score += 10000; }
-				shout(boss_sfx(o->type) + (o->hp <= 0 ? V_LOSE : V_HURT), FX_HIT, 0, fx, fy - 24);
-			}
-			if (p->dead || o->state == 2)
-				break;
-			float top = fy - (shell ? 22.0f : 44.0f);
-			if (player_overlaps(p, fx - 16, top, fx + 16, fy)) {
-				if (p->vy > 0.5f && p->y < top + 16) {          // stomp
-					p->vy = -8.0f;
-					p->on_ground = false;
-					if (!shell) {
-						ev->score += 1000;
-						if (--o->hp <= 0) { o->state = 2; o->anim = 0; ev->score += 10000; }
-						else { o->state = 1; o->timer = 150; o->vx = 0; shout(SFX_BOSS_SHELL, -1, 0, fx, fy); }
-						shout(o->hp <= 0 ? SFX_BOSS_LAST : SFX_BOSS_HIT, FX_HIT, 0, p->x, p->y);
-						shout(boss_sfx(o->type) + (o->hp <= 0 ? V_LOSE : V_HURT), -1, 0, fx, fy);
-					}
-				} else {
-					ev->hurt = true;
-				}
-			}
-			break;
-		}
 		case O_FIREBAR: {
 			o->ang += o->omega;
 			for (int k = 0; k < o->hp; k++) {
@@ -1391,7 +1259,6 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			else if (!p->dead && player_overlaps(p, o->x - 8, o->y - 8, o->x + 8, o->y + 8))
 				ev->hurt = true;
 			break;
-		case O_PROJ_RING:
 		case O_PROJ_FIRE:
 		case O_PROJ_HAMMER:
 			o->x += o->vx;
@@ -1486,16 +1353,6 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		ev->kill = true;
 }
 
-// The first model of a boss (see A3_BOSS), -1 for anything else.
-static int boss_model(int t)
-{
-	static const int order[A3_BOSSES] = { O_LARRY, O_WENDY, O_IGGY, O_LEMMY, O_MORTON, O_ROY, O_LUDWIG };
-	for (int i = 0; i < A3_BOSSES; i++)
-		if (order[i] == t)
-			return A3_BOSS + i * A3_BOSS_POSES;
-	return -1;
-}
-
 static const char *const DOOR[4][2] = {
 		{ "obj_door", "obj_doorA" }, { "obj_door_obake", "obj_obake_door" },
 		{ "obj_door_torideboss", "obj_door_torideboss" }, { "obj_door_shiroboss", "obj_door_shiroboss" },
@@ -1522,11 +1379,7 @@ void objects_preload(const Objects *s)
 		for (int k = 1; k < 3; k++)
 			act3d_copies(LIQUID[s->liquid[i].kind][0], LIQUID[s->liquid[i].kind][k], NULL, nowhere, 0, 0, 0);
 	for (int i = 0; i < s->count; i++) {
-		int t = s->o[i].type, b = boss_model(t);
-		if (is_boss(t)) {
-			audio_need(SFX_BOSS_JUMP, SFX_BOSS_MAGIC);
-			audio_need(boss_sfx(t), boss_sfx(t) + V_LOSE);
-		}
+		int t = s->o[i].type;
 		switch (t) {
 		case O_COIN: act3d_prop_preload(A3_COIN); break;
 		case O_PSWITCH: act3d_prop_preload(A3_PSWITCH); break;
@@ -1558,10 +1411,6 @@ void objects_preload(const Objects *s)
 			break;
 		case O_PODOBOO: act3d_prop_preload(A3_PODOBOO); break;
 		default: break;
-		}
-		if (b >= 0) {
-			act3d_prop_preload(b + A3_WAIT);
-			act3d_prop_preload(b + A3_SPIN);
 		}
 	}
 }
@@ -1811,42 +1660,6 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 			if (!act3d_prop(A3_BULLET, x, y + 12, o->vx < 0, 0))
 				spr_draw(SPR_BULLET, x, y + 12, o->vx < 0);
 			break;
-		case O_PROJ_RING: {
-			const float at[1][2] = { { x, y } };
-			if (o->hp == O_WENDY ? act3d_copies("wendy", "wendy_ring", NULL, at, 1, 0, 0)
-			                     : bits_fire(o->hp == O_LARRY ? FIRE_LARRY : o->hp == O_LUDWIG ? FIRE_LUDWIG : o->hp == O_MORTON ? FIRE_MORTON :
-			                                 o->hp == O_ROY ? FIRE_ROY : FIRE_IGGY, x + cam_x, y + cam_y))
-				break;
-			C2D_DrawCircleSolid(x, y, 0, 8.0f, C2D_Color32(0xF0, 0x40, 0xC0, 0xFF));
-			C2D_DrawCircleSolid(x, y, 0, 5.0f, C2D_Color32(0xFF, 0xE0, 0x60, 0xFF));
-			C2D_DrawCircleSolid(x, y, 0, 2.5f, C2D_Color32(0x60, 0x10, 0x60, 0xFF));
-			break;
-		}
-		case O_LARRY: case O_WENDY: case O_IGGY: case O_LEMMY:
-		case O_MORTON: case O_ROY: case O_LUDWIG: {
-			int wait, jump, hurt, shell;
-			boss_frames(o->type, &wait, &jump, &hurt, &shell);
-			bool left = o->vx < 0;
-			int bm = boss_model(o->type);
-			bool drawn;
-			if (o->state == 2)
-				drawn = act3d_prop_rot(bm + A3_SPIN, x + 12, y, -1.0f, frame * 0.3f, 0);
-			else if (o->state == 1)
-				drawn = act3d_prop(bm + (o->timer > 130 ? A3_HURT : A3_SPIN), x + 12, y + 24, false, (int)frame);
-			else
-				drawn = act3d_prop(bm + (o->vy != 0 ? A3_JUMP : A3_WAIT), x + 12, y + 24, left, (int)frame);
-			if (drawn)
-				;
-			else if (o->state == 2)
-				spr_draw_rot(shell + ((frame / 4) & 1), x + 12, y, frame * 0.3f);
-			else if (o->state == 1)
-				spr_draw(o->timer > 130 ? hurt : shell + ((frame / 4) & 1), x + 12, y + 24, false);
-			else if (o->vy != 0)
-				spr_draw(jump, x + 12, y + 24, left);
-			else
-				spr_draw(wait + ((frame / 20) & 1), x + 12, y + 24, left);
-			break;
-		}
 		case O_PROJ_FIRE: case O_PROJ_BALL:
 			if (bits_fire(FIRE_FOE, x + cam_x, y + cam_y))
 				break;
@@ -1916,14 +1729,14 @@ void objects_draw_front(const Objects *s, float cam_x, float cam_y, u32 frame)
 	};
 	for (int i = 0; i < s->nliquid; i++) {
 		int k = s->liquid[i].kind;
-		float x0 = fmaxf(s->liquid[i].x0 - cam_x, 0), x1 = fminf(s->liquid[i].x1 - cam_x, 400);
-		float y0 = s->liquid[i].top - cam_y + 2.0f * sinf(frame * LOOK[k].rate), y1 = fminf(s->liquid[i].y1 - cam_y, 240);
-		if (x1 <= x0 || y1 <= y0 || y0 >= 240)
+		float x0 = fmaxf(s->liquid[i].x0 - cam_x, 0), x1 = fminf(s->liquid[i].x1 - cam_x, (float)view_w());
+		float y0 = s->liquid[i].top - cam_y + 2.0f * sinf(frame * LOOK[k].rate), y1 = fminf(s->liquid[i].y1 - cam_y, (float)view_h());
+		if (x1 <= x0 || y1 <= y0 || y0 >= (float)view_h())
 			continue;
-		float at[20 * 11][2], left = x0 - fmodf(cam_x + x0, 24) + 12;
+		float at[26 * 16][2], left = x0 - fmodf(cam_x + x0, 24) + 12;
 		int nt = 0;
 		for (float yy = y0 + 12; yy < y1 + 12; yy += 24)
-			for (float xx = left; xx < x1 + 12 && nt < 220; xx += 24)
+			for (float xx = left; xx < x1 + 12 && nt < 26 * 16; xx += 24)
 				at[nt][0] = xx, at[nt++][1] = yy;
 		int across = (int)ceilf((x1 + 12 - left) / 24);
 		if (across > nt)

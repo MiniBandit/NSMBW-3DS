@@ -595,6 +595,16 @@ static int read_shader(const Brres *b, size_t mo, size_t lim, BrMaterial *mt, co
 				mt->see = (uint8_t)(tev_run(b, mo, ntex, &g, ns, layer, 3, 1) * 255.0f + 0.5f);
 		}
 	}
+	// one stage whose alpha is the picture's times a register: a veil that is never solid
+	if (ns == 1 && mt->blend && !mt->zwrite && mt->tex_alpha && mt->see == 255) {
+		uint32_t al = (uint32_t)g.bp[0xC1];
+		int c = (int)(al >> 7) & 7;
+		if (((al >> 13) & 7) == 7 && ((al >> 10) & 7) == 4 && c >= 1 && c <= 3 && ((al >> 4) & 7) == 7) {
+			float k = tev_run(b, mo, ntex, &g, ns, layer, 3, 1);
+			if (k > 0 && k < 1)
+				mt->see = (uint8_t)(k * 255.0f + 0.5f);
+		}
+	}
 	read_overs(b, mo, ntex, &g, ns, stage, mt);
 	return layer;
 }

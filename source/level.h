@@ -78,6 +78,7 @@ typedef struct {
 	u16 *map;               // working copies (coins, used blocks change)
 	u16 *coll;
 	const u16 *map_l0, *map_l2;
+	u16 *l2_cut;            // the layer behind once a piece of it is gone (level_cut)
 	const u8 *heights;
 	int nheights;
 	const LvSprite *spr; int nspr;
@@ -107,6 +108,8 @@ bool level_load(Level *lv, const char *name, const char **err);
 void level_free(Level *lv);
 // Restore coins and blocks to the course start.
 void level_reset(Level *lv);
+// A cell of the course breaks: gone from both layers until the next level_reset.
+void level_cut(Level *lv, int cell);
 // Cell to draw for map cell c (animated tiles step with frame).
 u16 level_anim_cell(const Level *lv, u16 c, u32 frame);
 const LvEntrance *level_entrance(const Level *lv, int id);

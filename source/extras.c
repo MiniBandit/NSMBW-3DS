@@ -17,13 +17,6 @@
 
 // Numbers from the game's own object table (EN_BOSS_KAMECK and so on).
 #define KAMEK_BOSS 383
-static const ExCfg BUILTIN[] = {
-	{ KAMEK_BOSS, EX_KAMEK, "kameck", "kameck.brres", "kameck", "wait", true },
-	{ 211, EX_BOWSERJR, "koopaJr", "koopaJr.brres", "koopaJr", "wait", true },
-	{ 405, EX_BOWSERJR, "koopaJr", "koopaJr.brres", "koopaJr", "wait", true },
-	{ 406, EX_BOWSERJR, "koopaJr", "koopaJr.brres", "koopaJr", "wait", true },
-	{ 419, EX_BOWSER, "koopa", "koopa.brres", "koopa", "kp_wait", true },
-};
 static ExCfg g_cfg[MAX_CFG];
 static int g_ncfg;
 static bool g_cfg_loaded, g_log_started;
@@ -33,19 +26,16 @@ void extras_config_load(void)
 	if (g_cfg_loaded)
 		return;
 	g_cfg_loaded = true;
-	// the card's lines first, so they win over the built-in ones
 	FILE *f = fopen(CFG_PATH, "r");
 	if (f) {
 		char line[200];
-		while (fgets(line, sizeof line, f) && g_ncfg < MAX_CFG - (int)(sizeof BUILTIN / sizeof *BUILTIN)) {
+		while (fgets(line, sizeof line, f) && g_ncfg < MAX_CFG) {
 			ExCfg c;
 			if (extras_parse_line(line, &c))
 				g_cfg[g_ncfg++] = c;
 		}
 		fclose(f);
 	}
-	for (unsigned i = 0; i < sizeof BUILTIN / sizeof *BUILTIN; i++)
-		g_cfg[g_ncfg++] = BUILTIN[i];
 }
 
 static int cfg_of(int type)

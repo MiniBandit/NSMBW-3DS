@@ -5,6 +5,7 @@
 #include <string.h>
 #include "../source/gimmick.h"
 #include "../source/act3d.h"
+float stereo_zoomed(void) { return 1; }
 
 bool act3d_copies(const char *a, const char *b, const char *c, const float (*at)[2], int n, float r, int t)
 { (void)a; (void)b; (void)c; (void)at; (void)n; (void)r; (void)t; return true; }

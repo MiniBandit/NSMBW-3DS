@@ -4,6 +4,7 @@
 #include <string.h>
 #include <citro2d.h>
 #include "gimmick.h"
+#include "stereo.h"
 #include "act3d.h"
 
 #define U 1.5f                       // the game's units to our pixels
@@ -1419,7 +1420,7 @@ static bool draw_pieces(const Gim *g, const char *arc, const char *base, int w, 
 				for (int x = x0; x < x1 && n < 200; x++) {
 					float dx = ((float)x + 0.5f - (float)w / 2) * 24, dy = ((float)y + 0.5f - (float)h / 2) * 24;
 					float px = cx + dx * c - dy * sn, py = cy + dx * sn + dy * c;
-					if (px < -40 || px > 440 || py < -40 || py > 280)
+					if (px < -40 || px > view_w() + 40 || py < -40 || py > view_h() + 40)
 						continue;
 					at[n][0] = px;
 					at[n++][1] = py;
@@ -1483,7 +1484,7 @@ static void draw_all(const Gimmicks *s, float cam_x, float cam_y, u32 frame)
 		float x = g->x - cam_x, y = g->y - cam_y;
 		float r = g->type == G_WHEEL ? 190.0f : g->type == G_FENCE ? 270.0f : g->type == G_POT ? 640.0f :
 		          g->type == G_HAMMER ? 250.0f : g->type == G_NET ? 200.0f : g->type == G_BOLT_WIRE ? 230.0f : g->type == G_MUSHROOM ? 260.0f : sqrtf(g->hw * g->hw + g->hh * g->hh) + 30.0f;
-		if (!g_load_only && (g->gone || x < -r || x > 400 + r || y < -r || y > 240 + r))
+		if (!g_load_only && (g->gone || x < -r || x > view_w() + r || y < -r || y > view_h() + r))
 			continue;
 		float at[3][2] = { { x, y } };
 		bool ok = true;
@@ -1678,7 +1679,7 @@ void gimmick_draw_front(const Gimmicks *s, float cam_x, float cam_y)
 		if (g->type != G_WATER)
 			continue;
 		float at[1][2] = { { g->x - cam_x, g->y - cam_y } }, r = 130;
-		if (g_load_only || (at[0][0] > -r && at[0][0] < 400 + r && at[0][1] > -r && at[0][1] < 240 + r))
+		if (g_load_only || (at[0][0] > -r && at[0][0] < view_w() + r && at[0][1] > -r && at[0][1] < view_h() + r))
 			copies("obj_waterfloat", ball[g->look], NULL, at, 1, 0, 0);
 	}
 }

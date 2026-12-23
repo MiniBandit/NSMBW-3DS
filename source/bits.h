@@ -39,6 +39,7 @@ typedef enum {
 	FIRE_ICE
 } FireKind;
 bool bits_fire(FireKind kind, float x, float y);
+bool bits_fire_sized(FireKind kind, float x, float y, float size);
 
 void bits_draw_things(const Level *lv, float cam_x, float cam_y);                // coins and pieces
 void bits_draw_fx(float cam_x, float cam_y, float view_w, float view_h);         // over everything

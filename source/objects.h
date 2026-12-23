@@ -100,6 +100,7 @@ void objects_add_spring(Objects *s, int tx, int ty);
 void objects_move(Objects *s, Player *p, float cam_x, float cam_y);
 void objects_arrive(Objects *s, int ent);   // through entrance ent: turns a hill's slot to it
 // After player_update: platform landing, pickups, hazards.
+void objects_pool(Objects *s, int *pool, float x0, float x1, float top, float bottom);
 void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
                     ObjEvents *ev);
 // Things that sit behind the main layer (piranha plants in pipes).
