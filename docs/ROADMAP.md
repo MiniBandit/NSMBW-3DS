@@ -52,14 +52,20 @@ seen on a real 3DS.
 - [x] The map's own camera, its water, lava and course panels, and the entry into a course
 - [x] Peach's castle at the start of World 1 can be entered
 - [x] A build is for its owner's consoles only (console; `docs/BUILDING.md`)
+- [x] Yoshi: his egg, riding, treading the air, tongue and fruit
+- [x] Propeller, Ice, Penguin and Mini Mario; enemies in blocks of ice
+- [x] Boss fights: the Koopalings, Kamek, Bowser Jr. and Bowser, and the scenes around them
+- [x] Many of the missing enemies, lifts, cannons and launchers
+- [x] World 3's second section, and World 9 with its star coin gates
+- [x] Springs, bounce blocks, moving, falling and sinking lifts, fire bars, Boos, Swoops and
+      Hammer Bros. by the numbers of the game's program
 - [x] Quick update: a small CIA with only the program in it (tested in Azahar)
 
 ## Courses
 
 - [ ] Every course can be finished from start to goal
-- [ ] Remaining objects, most used first: green coins, floor coins, barrels,
-      rotating and Banzai cannons, water streams, Ice Bros., crows, crabs, giant spike
-      pillars, Lakitu, Wigglers, Monty Moles, the rarer lifts
+- [ ] Remaining objects: about 80 kinds, most of them in one or two courses each
+- [ ] Areas where the front layer turns see-through around Mario, or he stays in front of it
 - [ ] Ice blocks: in place, but they can't be carried, slid or melted yet
 - [ ] Bob-ombs: the explosion's picture and sound, breaking blocks, being carried
 - [ ] Giant fire Piranha Plants, and the bite of the walking ones
@@ -67,7 +73,6 @@ seen on a real 3DS.
 - [ ] Sinking in quicksand
 - [ ] Platforms, springs, POW blocks and cannons as 3D models (flat pictures now)
 - [ ] 45 exits that leave the course, and the odd one in 05-02 area 2
-- [ ] Hammer Bros. face the player
 - [ ] Coins stay collected when an area is entered again
 - [ ] The sky line in 6-2
 - [ ] Scene lighting (`light/*.blight`), and the slow drift of the water, lava and poison pictures
@@ -77,20 +82,18 @@ seen on a real 3DS.
 
 - [ ] Compare size, pose, animation speed and shading with the real game
 - [ ] Carrying ice blocks, POW blocks and barrels
-- [ ] Propeller, Ice, Penguin and Mini forms
-- [ ] Yoshi
 - [ ] Two to four players
 
 ## Numbers not found in the game's program yet
 
 Worked out by eye or by reasoning; each needs its place in the program found.
 
-- [ ] Springs, belts, fire bars, sinking and falling lifts, the wall of spikes
+- [ ] Belts, the wall of spikes, how far a spring is pressed down
 - [ ] The punch on a fence, and how fast Mario falls after a Toad house cannon
-- [ ] Boo, Hammer Bros., Venus fireballs, everything the castle bosses do
+- [ ] Venus fireballs, the pause between a Hammer Bro's throws, some of what the bosses do
 - [ ] The death hop, the blink after a hit, the camera, coming out of pipes
 - [ ] How long a Mechakoopa lies still, how iron balls gain speed on each slope, how long
-      an icicle shakes, how fast a Swoop drops, how a kicked Bob-omb bounces
+      an icicle shakes, how a kicked Bob-omb bounces
 
 ## World map
 
@@ -99,7 +102,6 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 - [ ] Enemies that walk the map and their battles
 - [ ] Toad houses close once they were played (they stay open now); the rescue houses
 - [ ] Using a Propeller Mushroom, Ice Flower, Penguin Suit or Mini Mushroom from the stock
-- [ ] World 3's second section, World 9
 - [ ] Moving clouds, palms, World 8's lava bubbles
 - [ ] World 7: clouds hide part of Mario at the start
 
@@ -107,8 +109,6 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 
 - [ ] Continue and game over, time up, copy and erase checked against the game
 - [ ] Hint movies in Peach's castle
-- [ ] Kamek's scene before each castle boss, the scenes on Bowser Jr.'s airships, and the one
-      before and after Bowser
 - [ ] The high score of the credits kept in the save file
 - [ ] Coin filter and POW sound effects on the music
 

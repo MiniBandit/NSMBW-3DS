@@ -1,3 +1,4 @@
+#include <math.h>
 #include "stereo.h"
 #include <citro2d.h>
 
@@ -16,7 +17,11 @@ bool stereo_on(void) { return g_slider > 0.0f; }
 void stereo_eye(bool right) { g_right = right; }
 bool stereo_second(void) { return g_right; }
 float stereo_side(void) { return g_right ? g_slider : -g_slider; }
-float stereo_shift(void) { return stereo_side() * g_depth; }
+// whole pixels, or lines show between the tiles
+float stereo_shift(void)
+{
+	return roundf(stereo_side() * g_depth);
+}
 
 void stereo_zoom(float k) { g_zoom = k; }
 float stereo_zoomed(void) { return g_zoom; }

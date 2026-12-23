@@ -44,8 +44,8 @@ route; it may run through forks. Other tokens in those lists (`Kinoko1`, `Block`
 Unlocking (`wg_state`): clearing a point opens the routes it lists (every road of the route);
 a road that no list names and that touches a fork opens once one end is reached; a start with
 no list opens its own roads. Tested on all nine worlds by clearing everything reachable: every
-stop is reached except World 3's second section (`W3b`, entered by a link point from `W3a`;
-not wired up yet).
+stop is reached. World 3's second section (`W3b`) is entered at its link points; World 9's
+courses open with the star coins of the worlds before.
 
 ## Not found on the disc / assumed
 
