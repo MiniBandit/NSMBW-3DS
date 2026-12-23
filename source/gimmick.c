@@ -1154,6 +1154,7 @@ static int snake_step(Snake *k, const Player *p, Mover *mv, int n, int max)
 
 int gimmick_move(Gimmicks *s, const Player *p, float cam_x, float cam_y, Mover *mv, int n, int max)
 {
+	s->nfire = 0;
 	logic_step(s, p, cam_x, cam_y);
 	scroll_step(s, p, cam_x, cam_y);
 	for (int i = 0; i < s->n; i++)
@@ -1299,7 +1300,9 @@ void gimmick_update(Gimmicks *s, Player *p, const CollMap *cm, GimEvents *ev)
 		Gim *g = &s->g[i];
 		if (g->gone || fabsf(g->x - p->x) > 700 + g->hw)
 			continue;
-		if (g->type == G_COIN) {
+		if (lift_handles(g->type)) {
+			lift_touch(s, g, p, ev);
+		} else if (g->type == G_COIN) {
 			if (touches(p, g->x - 8, g->y - 10, g->x + 8, g->y + 10)) {
 				g->gone = true;
 				ev->coins++;

@@ -51,12 +51,15 @@ enum {
 	O_PIRANHA_RIGHT = 67,
 	O_PIRANHA_LEFT = 68,
 	O_VENUS_UP = 69,
+	O_VENUS_DOWN = 70, O_VENUS_RIGHT = 71, O_VENUS_LEFT = 72,
+	O_VENUS_GROUND = 75, O_VENUS_BIG = 76,
+	O_COIN_FLOOR = 371,
 	O_CHEEP = 115,
 	O_CHEEP_BIG = 334,
 	O_CHEEP_SPINY = 395,
 	O_THWOMP = 47,
 	O_THWOMP_BIG = 48,
-	O_HAMMERBRO = 95, O_FIREBRO = 80, O_BOOMBRO = 94,
+	O_HAMMERBRO = 95, O_FIREBRO = 80, O_BOOMBRO = 94, O_ICEBRO = 272,
 	O_LINE_QBLOCK = 402,
 	O_LINE_BRICK = 403,
 	O_FIREBAR = 62,
@@ -78,8 +81,13 @@ enum {
 	O_PROJ_HAMMER = 1001,
 	O_PROJ_BALL = 1010,      // a Fire Bro's: bounces
 	O_PROJ_BOOM = 1011,      // a boomerang
+	O_PROJ_ICE = 1012,       // an Ice Bro's
 
 };
+
+#define VENUSES case O_VENUS_UP: case O_VENUS_DOWN: case O_VENUS_RIGHT: case O_VENUS_LEFT: case O_VENUS_GROUND: case O_VENUS_BIG:
+static bool venus(int t) { return (t >= O_VENUS_UP && t <= O_VENUS_LEFT) || t == O_VENUS_GROUND || t == O_VENUS_BIG; }
+static bool venus_stands(int t) { return t == O_VENUS_GROUND || t == O_VENUS_BIG; }
 
 // True for sprite ids the code handles by name (for the unhandled-sprite log).
 bool objects_handles(int t)
@@ -93,7 +101,8 @@ bool objects_handles(int t)
 		O_SPRING, O_SPRING_BLOCK, O_POW, O_QBLOCK_TOAD, O_ROULETTE,
 		O_RED_RING, O_DOOR,
 		O_DOOR_GHOST, O_DOOR_TOWER, O_DOOR_CASTLE, O_PIRANHA_DOWN,
-		O_PIRANHA_RIGHT, O_PIRANHA_LEFT, O_VENUS_UP, O_CHEEP, O_CHEEP_BIG,
+		O_PIRANHA_RIGHT, O_PIRANHA_LEFT, O_VENUS_UP, O_VENUS_DOWN, O_VENUS_RIGHT, O_VENUS_LEFT,
+		O_VENUS_GROUND, O_VENUS_BIG, O_COIN_FLOOR, O_ICEBRO, O_CHEEP, O_CHEEP_BIG,
 		O_CHEEP_SPINY, O_THWOMP, O_THWOMP_BIG, O_HAMMERBRO, O_FIREBRO, O_BOOMBRO, O_LINE_QBLOCK,
 		O_LINE_BRICK, O_FIREBAR, O_MUSHROOM, O_TOWER_BLOCK, O_MUSHROOM_V,
 		O_PIPE_GEN, O_PODOBOO, O_BOO, O_LAUNCHER, O_PSWITCH, O_PSWITCH_BLOCK,
@@ -177,9 +186,9 @@ static bool tracked(int type)
 	case O_HILL: case O_HILL_PIPE: case O_HILL_PIPES8:
 	case O_SPRING: case O_SPRING_BLOCK: case O_POW:
 	case O_RED_RING: case O_DOOR: case O_DOOR_GHOST: case O_DOOR_TOWER: case O_DOOR_CASTLE:
-	case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT: case O_PIRANHA_LEFT: case O_VENUS_UP:
+	case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT: case O_PIRANHA_LEFT: VENUSES
 	case O_CHEEP: case O_CHEEP_BIG: case O_CHEEP_SPINY: case O_THWOMP: case O_THWOMP_BIG:
-	case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: case O_PSWITCH: case O_EXIT: case O_SIGN:
+	case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: case O_ICEBRO: case O_PSWITCH: case O_EXIT: case O_SIGN:
 		return true;
 	}
 	return false;
@@ -390,6 +399,8 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			}
 			continue;
 		}
+		if (type == O_COIN_FLOOR)            // lying on the slope
+			type = O_COIN;
 		if (!tracked(type) || s->count >= MAX_OBJECTS)
 			continue;
 		if (type == O_STAR_COIN && (star_have & (1 << nyb(sp->settings, 10))))
@@ -400,7 +411,7 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 		o->ent = -1;
 		o->alive = true;
 		o->x = o->ox = sp->x;
-		o->y = o->oy = sp->y;
+		o->y = o->oy = sp->y + (sp->type == O_COIN_FLOOR ? 12 : 0);
 		switch (type) {
 		case O_PLATFORM_H:
 		case O_PLATFORM_V: {
@@ -441,8 +452,9 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 		case O_PIRANHA_DOWN:
 		case O_PIRANHA_RIGHT:
 		case O_PIRANHA_LEFT:
-		case O_VENUS_UP:
+		VENUSES
 			o->timer = 60 + (i * 37) % 90;      // stagger them
+			o->pipes = venus_stands(sp->type) && (nyb(sp->settings, 12) & 1);
 			break;
 		case O_CHEEP:
 		case O_CHEEP_BIG:
@@ -514,7 +526,7 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			o->pipes = nyb(sp->settings, 10);        // 0 both ways, 1 left, 2 right
 			o->timer = 90 + (i * 41) % 120;
 			break;
-		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO:
+		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: case O_ICEBRO:
 			o->timer = 40 + (i * 23) % 60;      // throw timer
 			o->anim = (i * 17) % 120;           // jump timer
 			o->vx = 0.9f;                       // 0.6 of the game's units
@@ -708,10 +720,16 @@ void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 static void piranha_centre(const Obj *o, float out, float *cx, float *cy)
 {
 	float bx = o->x + 24, by = o->y + 24, dx = 0, dy = -1;   // up: pipe top
+	if (venus_stands(o->type)) {     // on the ground, or head down under it
+		bool big = o->type == O_VENUS_BIG;
+		*cx = o->x + 12;
+		*cy = o->pipes ? o->y + (big ? 64 : 32) : o->y + 24 - (big ? 64 : 32);
+		return;
+	}
 	switch (o->type) {
-	case O_PIRANHA_DOWN:  by = o->y; dy = 1; break;
-	case O_PIRANHA_RIGHT: bx = o->x + 24; by = o->y + 24; dx = 1; dy = 0; break;
-	case O_PIRANHA_LEFT:  bx = o->x;      by = o->y + 24; dx = -1; dy = 0; break;
+	case O_VENUS_DOWN: case O_PIRANHA_DOWN:  by = o->y; dy = 1; break;
+	case O_VENUS_RIGHT: case O_PIRANHA_RIGHT: bx = o->x + 24; by = o->y + 24; dx = 1; dy = 0; break;
+	case O_VENUS_LEFT: case O_PIRANHA_LEFT:  bx = o->x;      by = o->y + 24; dx = -1; dy = 0; break;
 	}
 	*cx = bx + dx * (44.0f * out - 12.0f);
 	*cy = by + dy * (44.0f * out - 12.0f);
@@ -722,7 +740,7 @@ static void spawn_proj(Objects *s, int type, float x, float y, float vx, float v
 	for (int i = 0; i < s->count; i++) {
 		Obj *o = &s->o[i];
 		if (!o->alive && (o->type == O_PROJ_FIRE || o->type == O_PROJ_HAMMER ||
-		                  o->type == O_BULLET || o->type == O_PROJ_BALL || o->type == O_PROJ_BOOM)) {
+		                  o->type == O_BULLET || o->type == O_PROJ_BALL || o->type == O_PROJ_BOOM || o->type == O_PROJ_ICE)) {
 			*o = (Obj){ .type = type, .alive = true, .x = x, .y = y, .vx = vx, .vy = vy,
 			            .timer = 240, .ent = -1 };
 			s->shot = o;
@@ -740,7 +758,7 @@ static void knock(Obj *o, float x)
 {
 	float cx = o->x + 12, cy = o->y + 8;
 	switch (o->type) {
-	case O_PIRANHA_PIPE: case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT: case O_PIRANHA_LEFT: case O_VENUS_UP:
+	case O_PIRANHA_PIPE: case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT: case O_PIRANHA_LEFT: VENUSES
 		piranha_centre(o, o->w, &cx, &cy);
 		shout(SFX_PIPE_PLANT_DOWN, FX_BURST, 0, cx, cy);
 		o->alive = false;
@@ -764,10 +782,10 @@ static bool hit_at(Objects *s, float x, float y, float r, int *star)
 		switch (o->type) {
 		case O_CHEEP: case O_CHEEP_BIG: case O_CHEEP_SPINY:
 			cx = o->x + 12; cy = o->y + 12; half = 12; break;
-		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO:
+		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: case O_ICEBRO:
 			cx = o->x + 12; cy = o->y + 6; half = 16; break;
 		case O_PIRANHA_PIPE: case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT:
-		case O_PIRANHA_LEFT: case O_VENUS_UP:
+		case O_PIRANHA_LEFT: VENUSES
 			if (o->w < 0.3f) continue;
 			piranha_centre(o, o->w, &cx, &cy); half = 14; break;
 		case O_BOO:
@@ -812,10 +830,10 @@ int objects_freeze(Objects *s, float x, float y, float r, FrozenBox *box)
 		switch (o->type) {
 		case O_CHEEP: case O_CHEEP_BIG: case O_CHEEP_SPINY:
 			cx = o->x + 12; cy = o->y + 12; break;
-		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO:
+		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: case O_ICEBRO:
 			cx = o->x + 12; cy = o->y + 1.5f; h = 45; hw = 18; fixed = false; break;
 		case O_PIRANHA_PIPE: case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT:
-		case O_PIRANHA_LEFT: case O_VENUS_UP:
+		case O_PIRANHA_LEFT: VENUSES
 			if (o->w < 0.6f) continue;
 			piranha_centre(o, o->w, &cx, &cy); hw = 18; h = 42; break;
 		case O_PIRANHA_GROUND:
@@ -851,6 +869,16 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 	ev->enter_ent = -1;
 	GimEvents ge;
 	gimmick_update(&s->gim, p, &(CollMap){ s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv }, &ge);
+	s->look_x = p->x - 12;
+	for (int i = 0; i < s->gim.nfire; i++) {     // what the launchers shot
+		float x = s->gim.fire[i].x, y = s->gim.fire[i].y;
+		spawn_proj(s, O_BULLET, x, y, s->gim.fire[i].vx, s->gim.fire[i].vy);
+		if (s->shot) {
+			s->shot->hp = s->gim.fire[i].kind;
+			s->shot->timer = 900;
+		}
+		shout(SFX_BULLET, -1, 0, x, y);
+	}
 	ev->coins = ge.coins;
 	ev->score = ge.score;
 	ev->item = ge.item;
@@ -877,7 +905,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		if (o->x < cam_x - 200 || o->x > cam_x + 600) {
 			if (o->type != O_PLATFORM_H && o->type != O_PLATFORM_V && !is_hill(o->type) &&
 			    o->type != O_MUSHROOM && o->type != O_MUSHROOM_V && o->type != O_TOWER_BLOCK &&
-			    o->type != O_EXIT)
+			    o->type != O_EXIT && o->type != O_BULLET)
 				continue;
 		}
 		switch (o->type) {
@@ -983,13 +1011,13 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		case O_PIRANHA_DOWN:
 		case O_PIRANHA_RIGHT:
 		case O_PIRANHA_LEFT:
-		case O_VENUS_UP:
+		VENUSES
 		case O_PIRANHA_PIPE: {
 			// hidden -> rising -> up -> sinking; stays down while the
 			// player stands right next to the pipe
 			const int RISE = 32, UP = 72, DOWN = 96;
 			if (o->state == 0) {
-				bool near = fabsf(p->x - (o->x + 24)) < 36;
+				bool near = o->type != O_VENUS_RIGHT && o->type != O_VENUS_LEFT && fabsf(p->x - (o->x + 24)) < 36;
 				if (--o->timer <= 0 && !near) { o->state = 1; o->timer = RISE; }
 				else if (o->timer <= 0) o->timer = 20;
 			} else if (o->state == 1 && --o->timer <= 0) { o->state = 2; o->timer = UP; }
@@ -1006,7 +1034,12 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 					ev->hurt = true;
 			}
 			// venus fire trap: one fireball at the player when fully out
-			if (o->type == O_VENUS_UP && o->state == 2 && o->timer == 40) {
+			if (venus_stands(o->type)) {     // out all the time
+				if (o->state != 2)
+					o->state = 2, o->timer = 72;
+				out = 1.0f;
+			}
+			if (venus(o->type) && o->state == 2 && o->timer == 40) {
 				float cx, cy;
 				piranha_centre(o, 1.0f, &cx, &cy);
 				float dx = p->x - cx, dy = (p->y - p->height / 2) - cy;
@@ -1080,7 +1113,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				ev->hurt = true;
 			break;
 		}
-		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: {
+		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: case O_ICEBRO: {
 			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
 			float fx = o->x + 12, fy = o->y + 24;   // feet
 			// pace back and forth around where it started
@@ -1092,8 +1125,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			static const s16 HOP[3][4] = { { 90, 110, 90, 100 }, { 76, 108, 140, 124 }, { 270, 330, 360, 300 } };
 			if (o->tex)
 				o->tex--;
-			s->look_x = p->x - 12;
-			int bro = o->type == O_FIREBRO ? 1 : o->type == O_BOOMBRO ? 2 : 0;
+			int bro = o->type == O_FIREBRO || o->type == O_ICEBRO ? 1 : o->type == O_BOOMBRO ? 2 : 0;
 			if (++o->anim >= HOP[bro][o->hp & 3] && o->vy == 0) {
 				o->vy = bro == 1 ? (o->hp % 7 == 6 ? -5.25f : -3.75f) : o->hp & 1 ? -9.0f : -4.5f;
 				o->hp++;
@@ -1113,7 +1145,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				if (bro == 1) {
 					o->timer = 10 + (int)((unsigned)(o->hp * 53 + o->anim * 7) % 110);
 					shout(SFX_BRO_FIRE, -1, 0, fx, fy);
-					spawn_proj(s, O_PROJ_BALL, fx + d * 12, fy - 36, d * 1.8125f * 1.5f, 1.5f * 1.5f);
+					spawn_proj(s, o->type == O_ICEBRO ? O_PROJ_ICE : O_PROJ_BALL, fx + d * 12, fy - 36, d * 1.8125f * 1.5f, 1.5f * 1.5f);
 				} else {                 // two, one soon after the other
 					o->state ^= 1;
 					o->timer = o->state ? 60 : 300;
@@ -1204,14 +1236,17 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				float mx = o->x + 12;
 				int dir = o->pipes == 1 ? -1 : o->pipes == 2 ? 1 : (p->x < mx ? -1 : 1);
 				if (fabsf(p->x - mx) > 48 && fabsf(p->x - mx) < 400)
-					spawn_proj(s, O_BULLET, mx + dir * 16, o->y + 12, dir * 1.5f, 0), shout(SFX_BULLET, -1, 0, mx, o->y);
+					spawn_proj(s, O_BULLET, mx + dir * 16, o->y + 12, dir * 1.5f, 0), s->shot ? (void)(s->shot->timer = 900) : (void)0, shout(SFX_BULLET, -1, 0, mx, o->y);
 			}
 			break;
-		case O_BULLET:
+		case O_BULLET: {                 // hp: GSHOT_*
+			static const float HALF[4][2] = { { 12, 9 }, { 44, 40 }, { 170, 165 }, { 10, 10 } };
+			const float *h = HALF[o->hp & 3];
 			o->x += o->vx;
-			if (--o->timer <= 0) { o->alive = false; break; }
-			if (!p->dead && player_overlaps(p, o->x - 12, o->y - 9, o->x + 12, o->y + 9)) {
-				if (p->vy > 0.5f && p->y < o->y) {   // stomp it
+			o->y += o->vy;
+			if (--o->timer <= 0 || o->x < cam_x - 210 || o->x > cam_x + view_w() + 210) { o->alive = false; break; }
+			if (!p->dead && player_overlaps(p, o->x - h[0], o->y - h[1], o->x + h[0], o->y + h[1])) {
+				if (o->hp != GSHOT_KING && p->vy > 0.5f && p->y < o->y - h[1] + 14) {   // stomp it
 					fall_start(&o->fall, 1, o->vx < 0);
 					o->fall.vx = o->vx;
 					o->fall.vy = 0;
@@ -1222,6 +1257,8 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				}
 			}
 			break;
+		}
+		case O_PROJ_ICE:
 		case O_PROJ_BALL: {          // 0x808abb70, bounces 0x808abcd0
 			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
 			o->vy = fminf(o->vy + 0.4375f * 1.5f, 4.0f * 1.5f);
@@ -1235,8 +1272,18 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			}
 			if (--o->timer <= 0 || o->y > s->lv->h * LV_TILE || coll_box_wall(&cm, o->x, o->y + 4, 5, 8))
 				o->alive = false;
-			else if (!p->dead && player_overlaps(p, o->x - 6, o->y - 6, o->x + 6, o->y + 6))
-				ev->hurt = true;
+			else if (!p->dead && player_overlaps(p, o->x - 6, o->y - 6, o->x + 6, o->y + 6)) {
+				if (o->type == O_PROJ_ICE) {     // freezes him: he has to shake it off
+					o->alive = false;
+					if (p->invuln == 0 && p->star == 0 && p->stun <= 0) {
+						p->stun = 180;
+						p->iced = true;
+						p->vx = 0;
+						shout(SFX_ICE_FREEZE, -1, 0, p->x, p->y);
+					}
+				} else
+					ev->hurt = true;
+			}
 			break;
 		}
 		case O_PROJ_BOOM:            // out for 80 frames, then back (0x80889b30, 0x80889e70)
@@ -1354,6 +1401,8 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		ev->kill = true;
 }
 
+static const char *bro_model(int t) { return t == O_FIREBRO ? "bros#1" : t == O_ICEBRO ? "bros#3" : "bros#2"; }
+
 static const char *const DOOR[4][2] = {
 		{ "obj_door", "obj_doorA" }, { "obj_door_obake", "obj_obake_door" },
 		{ "obj_door_torideboss", "obj_door_torideboss" }, { "obj_door_shiroboss", "obj_door_shiroboss" },
@@ -1390,18 +1439,22 @@ void objects_preload(const Objects *s)
 		case O_STAR_COIN: act3d_prop_preload(A3_STAR_COIN); break;
 		case O_MIDWAY: act3d_prop_preload(A3_MIDWAY); act3d_prop_preload(A3_MIDWAY_ON); break;
 		case O_PIRANHA_PIPE: case O_PIRANHA_GROUND: case O_PIRANHA_DOWN:
-		case O_PIRANHA_LEFT: case O_PIRANHA_RIGHT: case O_VENUS_UP:
+		case O_PIRANHA_LEFT: case O_PIRANHA_RIGHT: VENUSES
 			act3d_prop_preload(A3_PIRANHA);
 			break;
 		case O_CHEEP: case O_CHEEP_BIG: act3d_prop_preload(A3_CHEEP); break;
 		case O_CHEEP_SPINY: act3d_prop_preload(A3_CHEEP_SPINY); break;
 		case O_THWOMP: act3d_prop_preload(A3_THWOMP); break;
 		case O_THWOMP_BIG: act3d_prop_preload(A3_THWOMP_BIG); break;
-		case O_FIREBRO: case O_BOOMBRO: {
+		case O_FIREBRO: case O_BOOMBRO: case O_ICEBRO: {
 			static const float none[1][2];
-			act3d_copies("bros", s->o[i].type == O_FIREBRO ? "bros#1" : "bros#2", "walk", none, 0, 0, 0);
+			act3d_copies("bros", bro_model(s->o[i].type), "walk", none, 0, 0, 0);
 			if (s->o[i].type == O_BOOMBRO)
 				act3d_copies("bros", "bros_boomerang", NULL, none, 0, 0, 0);
+			if (s->o[i].type == O_ICEBRO) {
+				act3d_copies("ice", "ice_A1", NULL, none, 0, 0, 0);
+				act3d_copies("ice", "ice_B1", NULL, none, 0, 0, 0);
+			}
 			break;
 		}
 		case O_HAMMERBRO: act3d_prop_preload(A3_HAMMERBRO); act3d_prop_preload(A3_HAMMER); break;
@@ -1475,11 +1528,20 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 			continue;
 		}
 		if (o->alive && o->w > 0.0f && (o->type == O_PIRANHA_DOWN || o->type == O_PIRANHA_RIGHT ||
-		                                o->type == O_PIRANHA_LEFT || o->type == O_VENUS_UP)) {
+		                                o->type == O_PIRANHA_LEFT || venus(o->type))) {
 			float cx, cy;
 			piranha_centre(o, o->w, &cx, &cy);
-			float ang = o->type == O_PIRANHA_DOWN ? 3.14159f : o->type == O_PIRANHA_RIGHT ? 1.5708f :
-			            o->type == O_PIRANHA_LEFT ? -1.5708f : 0.0f;
+			float ang = o->type == O_PIRANHA_DOWN || o->type == O_VENUS_DOWN || (venus_stands(o->type) && o->pipes) ? 3.14159f :
+			            o->type == O_PIRANHA_RIGHT || o->type == O_VENUS_RIGHT ? 1.5708f :
+			            o->type == O_PIRANHA_LEFT || o->type == O_VENUS_LEFT ? -1.5708f : 0.0f;
+			if (venus(o->type)) {
+				float big = o->type == O_VENUS_BIG ? 2 : 1, at_x = cx - cam_x - sinf(ang) * 30 * big, at_y = cy - cam_y + cosf(ang) * 30 * big;
+				bool fires = o->state == 2 && o->timer < 62 && o->timer > 17;
+				if (at_x > -80 && at_x < view_w() + 80)
+					act3d_actor("pakkun", "pakkun", fires ? "dokan_fire_attack" : "dokan_fire_wait", at_x, at_y, big, s->look_x < o->x ? -45 : 45, ang,
+					            fires ? (float)(62 - o->timer) : (float)frame, fires);
+				continue;
+			}
 			// (the sprite's feet are 30 px below its middle)
 			if (!act3d_prop_rot(A3_PIRANHA, cx - cam_x, cy - cam_y, 30.0f, ang, (int)frame))
 				spr_draw_rot(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, cx - cam_x, cy - cam_y, ang);
@@ -1608,10 +1670,10 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 		case O_THWOMP_BIG:
 			act3d_prop(A3_THWOMP_BIG, x + 48, y + 127.5f, false, 0);
 			break;
-		case O_FIREBRO: case O_BOOMBRO: {
+		case O_FIREBRO: case O_BOOMBRO: case O_ICEBRO: {
 			float at[1][2] = { { x + 12, y + 24 } };
 			act3d_copies_yaw(s->look_x < o->x ? -60 : 60);
-			act3d_copies("bros", o->type == O_FIREBRO ? "bros#1" : "bros#2", o->tex ? "throw" : "walk", at, 1, 0,
+			act3d_copies("bros", bro_model(o->type), o->tex ? "throw" : "walk", at, 1, 0,
 			             o->tex ? 24 - o->tex : (int)(frame % 40));
 			break;
 		}
@@ -1659,8 +1721,23 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 				spr_draw(SPR_CANNON_BODY, x + 12, y + 48 + k * LV_TILE, false);
 			break;
 		case O_BULLET:
+			if (o->hp == GSHOT_BIG || o->hp == GSHOT_KING) {
+				const char *m = o->hp == GSHOT_BIG ? "killer_mag" : "killer_king";
+				float roll = o->vy > 0 ? 1.5708f : o->vy < 0 ? -1.5708f : 0;
+				act3d_actor(m, m, NULL, x, y, 1, o->vx < 0 ? -90 : 90, roll, 0, false);
+				break;
+			}
+			if (o->hp == GSHOT_BALL) {
+				float at[1][2] = { { x, y } };
+				act3d_copies("houdai_ball", "houdai_ball", NULL, at, 1, 0, 0);
+				break;
+			}
 			if (!act3d_prop(A3_BULLET, x, y + 12, o->vx < 0, 0))
 				spr_draw(SPR_BULLET, x, y + 12, o->vx < 0);
+			break;
+		case O_PROJ_ICE:
+			if (bits_fire(FIRE_ICE, x + cam_x, y + cam_y))
+				break;
 			break;
 		case O_PROJ_FIRE: case O_PROJ_BALL:
 			if (bits_fire(FIRE_FOE, x + cam_x, y + cam_y))

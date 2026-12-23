@@ -9,6 +9,7 @@ bool lift_handles(int type);
 bool lift_turns(int type);                       // hangs from a turning point (96, 149)
 void lift_set_up(Gimmicks *s, Gim *g);           // may add more to the list
 void lift_step(Gimmicks *s, Gim *g, const Player *p, float cam_x);
+void lift_touch(Gimmicks *s, Gim *g, Player *p, GimEvents *ev);
 int lift_movers(const Gimmicks *s, int i, const Player *p, Mover *mv, int n, int max);
 bool lift_draw(const Gimmicks *s, const Gim *g, float x, float y, float cam_x, float cam_y, u32 frame);
 float lift_reach(const Gim *g);                  // how far from its middle it is still seen

@@ -288,3 +288,15 @@ void ice_draw(const Ice *s, float cam_x, float cam_y, bool back)
 		if (s->piece[i].t > 0)
 			act3d_actor("ice_piece", PIECE[s->piece[i].kind], NULL, s->piece[i].x - cam_x, s->piece[i].y - cam_y, 1, 0, s->piece[i].ang, 0, false);
 }
+
+// The block round him once an Ice Bro has hit him.
+void ice_draw_player(const Player *p, float cam_x, float cam_y, bool back)
+{
+	if (!p->iced || p->stun <= 0 || p->dead)
+		return;
+	const char *m = p->big ? "ice_B1" : "ice_A1";
+	float x = p->x - cam_x + (p->stun < 60 ? (p->stun & 2 ? 1.0f : -1.0f) : 0);
+	act3d_hide("ice", m, "mat_ice_outside", !back);
+	act3d_hide("ice", m, "mat_ice_inside", back);
+	act3d_actor("ice", m, NULL, x, p->y - cam_y, 1.1f, 0, 0, 0, false);
+}

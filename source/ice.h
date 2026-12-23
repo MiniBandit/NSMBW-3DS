@@ -43,3 +43,4 @@ int ice_movers(const Ice *s, Mover *mv, int n, int max);
 // After player_update. down: buttons just pressed.
 void ice_update(Ice *s, const CollMap *m, Player *p, u32 held, u32 down, float cam_x);
 void ice_draw(const Ice *s, float cam_x, float cam_y, bool back);   // its far walls, before the enemies; then the front
+void ice_draw_player(const Player *p, float cam_x, float cam_y, bool back);

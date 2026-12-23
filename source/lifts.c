@@ -19,6 +19,7 @@ enum {
 	L_ICE = 475, L_ICE_SIDE = 472, L_ICE_WATER = 473, L_BEETLE = 291, L_BEETLE_BIG = 292,
 	L_ROCK = 133, L_ROCK_FLOOR = 135, L_CLOUD = 370, L_DONUT = 242, L_GHOSTS = 397, L_HELP = 477,
 	L_PALM = 424, L_WEED = 453, L_TORCH = 359, L_SNOW = 374, L_GLOW = 391,
+	L_CANNONS = 136, L_CANNON_LIFT = 338, L_BIG_CANNON = 93, L_SHIP_CANNON = 299, L_KING = 326, L_CLAM = 197,
 };
 
 static int nyb(const u8 *set, int n)
@@ -32,6 +33,7 @@ static const short KNOWN[] = {
 	L_PAIR_LIFT, L_SPIN, L_CAP, L_ELASTIC, L_ELASTIC_CLOCK, L_LOG, L_BARREL, L_RIDE, L_TRAIN, L_LADDER, L_IVY,
 	L_COLUMN, L_ICE, L_ICE_SIDE, L_ICE_WATER, L_BEETLE, L_BEETLE_BIG, L_ROCK, L_ROCK_FLOOR, L_CLOUD, L_DONUT,
 	L_GHOSTS, L_HELP, L_PALM, L_WEED, L_TORCH, L_SNOW, L_GLOW,
+	L_CANNONS, L_CANNON_LIFT, L_BIG_CANNON, L_SHIP_CANNON, L_KING, L_CLAM,
 };
 
 bool lift_handles(int t)
@@ -288,6 +290,51 @@ void lift_set_up(Gimmicks *s, Gim *g)
 	case L_GHOSTS:
 		box(g, (float)(nyb(q, 12) + 2) * 16, (float)(nyb(q, 9) + 2) * 16);
 		break;
+	case L_CANNONS:                      // blocks one on the other, some of them cannons (0x80bda8f0)
+		g->look = (u8)((nyb(q, 8) & 7) + 1);
+		g->hw = 8 * U;
+		g->hh = (float)g->look * 8 * U;
+		g->ox += 12;
+		g->oy += 24 - g->hh;
+		g->state = q[5];                 // which way each looks
+		g->timer = 32;
+		break;
+	case L_CANNON_LIFT: {                // rises and sinks, shoots where it stops
+		int a = nyb(q, 11), b = nyb(q, 12);
+		g->w = (float)(a > b ? a : b) * 16;
+		g->phase = (float)(a > b ? b : a) * 16;
+		g->gone_by = g->w;
+		g->hw = 8 * U;
+		g->ox += 12;
+		g->oy += 24;
+		g->hh = (g->gone_by + 16) / 2 * U;
+		g->timer = 60;
+		break;
+	}
+	case L_BIG_CANNON:                   // (0x80be6000: 64 wide, 82 high)
+		g->hw = 32 * U;
+		g->hh = 41 * U;
+		g->ox += 32 * U;
+		g->oy += 24 - g->hh;
+		g->timer = 60;
+		break;
+	case L_SHIP_CANNON:                  // on the deck or under a beam (0x80963460)
+		g->look = nyb(q, 11) == 1;
+		g->ox += 12;
+		g->oy += 24 - (g->look ? 24 : 0);
+		g->state = nyb(q, 12) & 1;
+		g->phase = g->state ? -8192 : 8192;
+		g->timer = (nyb(q, 8) + 1) * 30;
+		break;
+	case L_KING:
+		g->timer = nyb(q, 11) * 60;
+		break;
+	case L_CLAM:
+		g->look = nyb(q, 12);
+		g->ox += 12;
+		g->oy += 24;
+		g->timer = 64;
+		break;
 	case L_GLOW:
 		g->ox += 12;
 		g->oy += 12;
@@ -305,6 +352,17 @@ void lift_set_up(Gimmicks *s, Gim *g)
 static bool near_view(const Gim *g, float cam_x, float more)
 {
 	return g->x > cam_x - more && g->x < cam_x + view_w() + more;
+}
+
+static void fire(Gimmicks *s, int kind, float x, float y, float vx, float vy)
+{
+	if (s->nfire >= 8)
+		return;
+	s->fire[s->nfire].kind = (u8)kind;
+	s->fire[s->nfire].x = x;
+	s->fire[s->nfire].y = y;
+	s->fire[s->nfire].vx = vx;
+	s->fire[s->nfire++].vy = vy;
 }
 
 static void train_step(Gimmicks *s, Gim *g, const Player *p)
@@ -617,6 +675,102 @@ void lift_step(Gimmicks *s, Gim *g, const Player *p, float cam_x)
 			}
 		}
 		break;
+	case L_CANNONS: {
+		if (--g->timer > 0)
+			break;
+		if (g->look & 0x80) {            // they turned: a moment, then the next shot
+			g->look &= 0x7f;
+			g->state ^= 0xff;
+			g->timer = 32;
+			break;
+		}
+		int all = nyb(q, 9) << 4 | nyb(q, 10);
+		for (int k = 0; k < g->look && near_view(g, cam_x, 40); k++)
+			if (all >> k & 1) {
+				float d = g->state >> k & 1 ? -1 : 1;
+				fire(s, GSHOT_BILL, g->x + d * 14 * U, g->y + g->hh - (float)(k * 16 + 8) * U, d * U, 0);
+			}
+		g->look |= 0x80;
+		g->timer = 64 + 24;
+		break;
+	}
+	case L_CANNON_LIFT: {
+		float v = (float)(nyb(q, 10) + 1) * .5f;
+		int shoots = nyb(q, 9) & 3 ? nyb(q, 9) & 3 : 3;
+		if (g->timer > 0) {
+			if (--g->timer == 20 && (shoots & (g->state == 0 ? 2 : 1)) && near_view(g, cam_x, 40)) {
+				float d = p->x < g->x ? -1 : 1;
+				fire(s, GSHOT_BILL, g->x + d * 14 * U, g->y - g->hh + 12 * U, d * U, 0);
+			}
+			break;
+		}
+		g->gone_by += g->state ? v : -v;
+		if (g->gone_by <= g->phase || g->gone_by >= g->w) {
+			g->gone_by = g->state ? g->w : g->phase;
+			g->state ^= 1;
+			g->timer = 60;
+			g->state = g->gone_by >= g->w ? 0 : 1;
+		}
+		g->hh = (g->gone_by + 16) / 2 * U;
+		g->y = g->oy - g->hh;
+		break;
+	}
+	case L_BIG_CANNON:
+		if (--g->timer <= 0) {           // each 192 frames, towards him
+			int way = nyb(q, 10);
+			float d = way == 1 ? -1 : way == 2 ? 1 : p->x < g->x ? -1 : 1;
+			g->timer = 192;
+			if (near_view(g, cam_x, 60) && fabsf(p->x - g->x) > g->hw + 24) {
+				g->look = 55;
+				fire(s, GSHOT_BIG, g->x + d * 30 * U, g->y - 4 * U, d * U, 0);
+			}
+		}
+		if (g->look)
+			g->look--;
+		break;
+	case L_SHIP_CANNON:                  // looks one way, shoots, turns over to the other
+		if (g->timer > 0) {
+			if (--g->timer == 24 && near_view(g, cam_x, 20)) {
+				float a = g->phase * TURN, up = g->look ? 1 : -1;
+				float dx = -sinf(a), dy = cosf(a) * up;
+				fire(s, GSHOT_BALL, g->x + dx * 24 * U, g->y + up * 14 * U + dy * 24 * U, dx * 2 * U, dy * 2 * U);
+			}
+		} else {
+			float to = g->state ? 8192 : -8192;
+			g->phase += to > g->phase ? 512 : -512;
+			if (g->phase == to) {
+				g->state ^= 1;
+				g->timer = 60;
+			}
+		}
+		break;
+	case L_KING: {                       // as he comes past, from beyond the view (0x80bef5a0)
+		if (g->state == 0 && !p->dead && p->x > g->ox)
+			g->state = 1;
+		if (g->state != 1 || g->timer-- > 0)
+			break;
+		int way = nyb(q, 12) & 3;        // to the left, to the right, down, up
+		float v = (float)(nyb(q, 10) + 1) * .5f * U, far = 134 * U;
+		float x = way == 0 ? cam_x + view_w() + far : way == 1 ? cam_x - far : g->ox;
+		float y = way == 2 ? p->y - view_h() - far : way == 3 ? p->y + view_h() + far : g->oy;
+		fire(s, GSHOT_KING, x, y, way == 0 ? -v : way == 1 ? v : 0, way == 2 ? v : way == 3 ? -v : 0);
+		g->state = 2;
+		break;
+	}
+	case L_CLAM: {                       // open, warns, shuts, opens (0x80b41de0 and on)
+		static const u8 LONG[4] = { 0, 40, 46, 105 };
+		if (g->state == 0) {
+			if (g->timer > 0)
+				g->timer--;
+			else if (!p->dead && fabsf(p->x - g->x) < 40 * U && p->y > g->y - 60 * U && p->y < g->y + 24)
+				g->state = 1, g->phase = 0;
+		} else if (++g->phase >= LONG[g->state]) {
+			g->phase = 0;
+			g->state = g->state == 3 ? 0 : g->state + 1;
+			g->timer = 16;
+		}
+		break;
+	}
 	case L_GHOSTS: {                     // goes on while someone is on it, then back (0x80042b40)
 		static const signed char WAY[4][2] = { { 1, 0 }, { -1, 0 }, { 0, -1 }, { 0, 1 } };
 		const signed char *w = WAY[nyb(q, 7) & 3];
@@ -640,6 +794,20 @@ static float hang(const Gim *g)          // how far its box is below the point i
 	return g->type == L_TILT ? 92 * U : g->type == L_HOLE ? -10 * U : g->type == L_SWING ? 7.5f * U : 0;
 }
 
+void lift_touch(Gimmicks *s, Gim *g, Player *p, GimEvents *ev)
+{
+	(void)s;
+	if (g->type != L_CLAM || p->dead || fabsf(p->x - g->x) > 32 * U || p->y < g->y - 36 * U || p->y - p->height > g->y)
+		return;
+	if (g->state == 2 && g->phase >= 4 && g->phase <= 10) {
+		ev->hurt = true;
+	} else if (g->look && g->state < 2 && fabsf(p->x - g->x) < 18 * U) {     // what lies in it
+		g->look = 0;
+		ev->coins += 2;
+		ev->score += 100;
+	}
+}
+
 static float wrap_y(const Gim *g, int i, float cam)          // the i-th lift of a column
 {
 	float d = (g->look == 1 ? g->gone_by : -g->gone_by) * U, step = 128 * U;
@@ -650,7 +818,7 @@ static float wrap_y(const Gim *g, int i, float cam)          // the i-th lift of
 int lift_movers(const Gimmicks *s, int i, const Player *p, Mover *mv, int n, int max)
 {
 	const Gim *g = &s->g[i];
-	if (scenery(g->type) || g->hw <= 0 || fabsf(g->x - p->x) > g->hw + (g->type == L_TRAIN ? 1500 : 500))
+	if (scenery(g->type) || g->type == L_GLOW || g->hw <= 0 || fabsf(g->x - p->x) > g->hw + (g->type == L_TRAIN ? 1500 : 500))
 		return n;
 	int from = n;
 	switch (g->type) {
@@ -940,6 +1108,60 @@ bool lift_draw(const Gimmicks *s, const Gim *g, float x, float y, float cam_x, f
 	}
 	case L_CLOUD: return gim_copies("block_cloud", "block_cloud", NULL, at, 1, 0, 0);
 	case L_DONUT: return gim_pieces(g, "lift_han_wood", "lift_han_wood_", 5, 1, false, x, y);
+	case L_CANNONS:
+		for (int k = 0; k < (g->look & 0x7f); k++) {
+			bool gun = (nyb(g->set, 9) << 4 | nyb(g->set, 10)) >> k & 1;
+			const char *m = gun ? "killer_rot_houdai_a" : "killer_rot_houdai_b";
+			float yaw = g->state >> k & 1 ? -90 : 90;
+			if (g->look & 0x80 && g->timer < 32)     // turning over
+				yaw += (float)(32 - g->timer) * 180 / 32;
+			if (gim_loading())
+				gim_copies("killer_rot_houdai", m, NULL, at, 0, 0, 0);
+			else
+				act3d_actor("killer_rot_houdai", m, NULL, x, y + g->hh - (float)k * 16 * U, 1, yaw, 0, 0, false);
+		}
+		if (gim_loading())
+			act3d_prop_preload(A3_BULLET);
+		return true;
+	case L_CANNON_LIFT: {
+		static float body[20][2];
+		int n = 0;
+		for (float d = 0; d < g->gone_by && n < 20; d += 16, n++) {
+			body[n][0] = x;
+			body[n][1] = y + g->hh - d * U;
+		}
+		at[0][1] = y - g->hh + 24 * U;
+		if (gim_loading())
+			act3d_prop_preload(A3_BULLET);
+		gim_copies("killer_houdai", "killer_houdai_c", NULL, body, n, 0, 0);
+		return gim_copies("killer_houdai", "killer_houdai_b", NULL, at, 1, 0, 0);
+	}
+	case L_BIG_CANNON:
+		if (gim_loading()) {
+			gim_copies("killer_mag", "killer_mag", NULL, at, 0, 0, 0);
+			return gim_copies("killer_mag_houdai", "killer_mag_houdai", NULL, at, 0, 0, 0);
+		}
+		return act3d_actor("killer_mag_houdai", "killer_mag_houdai", g->look ? "shot" : NULL, x, y + g->hh, 1, 0, 0,
+		                   (float)(55 - g->look), true);
+	case L_SHIP_CANNON: {
+		float up = g->look ? 1 : -1, a = g->look ? PI + g->phase * TURN : -g->phase * TURN;
+		at[1][0] = x;
+		at[1][1] = y + up * 14 * U;
+		if (gim_loading())
+			gim_copies("houdai_ball", "houdai_ball", NULL, at, 0, 0, 0);
+		gim_copies("houdai_slope", "houdai_slope", NULL, at, 1, g->look ? PI : 0, 0);
+		return gim_copies("houdai_rot", "houdai_rot", NULL, at + 1, 1, a, 0);
+	}
+	case L_KING:
+		return gim_loading() ? gim_copies("killer_king", "killer_king", NULL, at, 0, 0, 0) : true;
+	case L_CLAM: {
+		static const char *const A[4] = { "close", "close_signal", "close", "open" };
+		if (g->look && !gim_loading() && g->state != 2)
+			act3d_prop(A3_COIN, x, y - 6, false, (int)frame);
+		if (gim_loading())
+			return gim_copies("shell_fish", "shell_fish", "close", at, 0, 0, 0);
+		return act3d_actor("shell_fish", "shell_fish", A[g->state], x, y, 1, 0, 0, g->phase, true);
+	}
 	case L_GHOSTS: {                     // blocks of the ghost house, a tile a piece
 		static float cell[3][3][60][2];
 		int n[3][3] = { { 0 } }, w = (int)(g->hw / 12 + .5f), h = (int)(g->hh / 12 + .5f);

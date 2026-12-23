@@ -72,8 +72,12 @@ typedef struct {
 		u8 start_ev, end_ev;
 	} scroll, scrolls[MAX_SCROLLS];   // the one at work, and all of the course's
 	int nscroll;
+	struct { u8 kind; float x, y, vx, vy; } fire[8];   // what a launcher shot this frame
+	int nfire;                // (GSHOT_*; objects_update makes them)
 	float tilt;               // of the console, radians, to the right: set before gimmick_move
 } Gimmicks;
+
+enum { GSHOT_BILL, GSHOT_BIG, GSHOT_KING, GSHOT_BALL };
 
 typedef struct {
 	int coins, score;

@@ -1694,6 +1694,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	r3d_behind(150.0f);
 	r3d_one_side(true);
 	ice_draw(&G.ice, (float)icx, (float)icy, true);
+	ice_draw_player(&G.pl, (float)icx, (float)icy, true);
 	r3d_one_side(false);
 	r3d_behind(0.0f);
 	yoshi_draw(&G.yoshi, (float)icx, (float)icy, g_anim_frame);
@@ -1706,6 +1707,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	r3d_behind(-60.0f);         // the front of the ice is in front of who is in it
 	r3d_one_side(true);
 	ice_draw(&G.ice, (float)icx, (float)icy, false);
+	ice_draw_player(&G.pl, (float)icx, (float)icy, false);
 	r3d_one_side(false);
 	r3d_behind(0.0f);
 	house_draw_back(&g_house, (float)icx, (float)icy);
