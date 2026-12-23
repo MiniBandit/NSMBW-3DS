@@ -302,13 +302,20 @@ class Model:
     # -------------------------------------------------- posing
 
     def world_mats(self, local=None):
-        """World matrix per bone. local: {bone name: 4x4 local transform}
-        (defaults to the bind pose)."""
+        """World matrix per bone. local: what Chr0.local returns (defaults to
+        the bind pose)."""
         W = {}
+        size = {}        # each bone's own stretch
         for b in self.bones:
             L = local.get(b.name) if local else None
             if L is None:
-                L = srt_matrix(b.scale, b.rot, b.trans)
+                L, size[b.index], own = srt_matrix(b.scale, b.rot, b.trans), b.scale, b.flags & 0x20
+            else:
+                L, size[b.index], own = L
+            if own and b.parent:             # it doesn't take on the stretch of the bone above
+                up = np.asarray(size[b.parent.index], float)
+                L = L.copy()
+                L[:3, :3] /= np.where(np.abs(up) > 1e-6, up, 1.0)[:, None]
             W[b.index] = (W[b.parent.index] @ L) if b.parent else L
         return W
 
@@ -564,7 +571,7 @@ class Chr0:
             self.bones[bname] = (code, tracks)
 
     def local(self, model, f):
-        """Local 4x4 transforms for the model's bones at frame f."""
+        """{bone name: (4x4 local transform, scale, keeps its own size)} at frame f."""
         out = {}
         for b in model.bones:
             if b.name not in self.bones:
@@ -582,5 +589,5 @@ class Chr0:
                 r = [0.0, 0.0, 0.0]
             if code & (1 << 6):
                 t = [0.0, 0.0, 0.0]
-            out[b.name] = srt_matrix(s, r, t)
+            out[b.name] = srt_matrix(s, r, t), s, code & (1 << 10)
         return out

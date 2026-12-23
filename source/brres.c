@@ -949,6 +949,7 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 			bn->r[k] = f32(b, bo + 0x2C + 4 * k);
 			bn->t[k] = f32(b, bo + 0x38 + 4 * k);
 		}
+		bn->own_size = u32(b, bo + 0x14) & 0x20;
 		M34 inv = m34_read(b, bo + 0xA0);
 		memcpy(bn->inv, inv.m, sizeof bn->inv);
 		bn->parent = -1;
@@ -1787,7 +1788,8 @@ bool brtexanim_place(const BrTexAnim *a, const BrMaterial *mt, float frame, floa
 
 #define MAX_BONES 512
 
-static void srt_for(const BrBone *bn, const BrAnim *a, float f, float s[3], float r[3], float t[3])
+// true: the bone keeps its own size when the one it hangs from is stretched
+static bool srt_for(const BrBone *bn, const BrAnim *a, float f, float s[3], float r[3], float t[3])
 {
 	const AnimBone *ab = NULL;
 	if (a)
@@ -1797,7 +1799,7 @@ static void srt_for(const BrBone *bn, const BrAnim *a, float f, float s[3], floa
 		memcpy(s, bn->s, sizeof(float) * 3);
 		memcpy(r, bn->r, sizeof(float) * 3);
 		memcpy(t, bn->t, sizeof(float) * 3);
-		return;
+		return bn->own_size;
 	}
 	uint32_t code = ab->code;
 	bool iso = (code & (1u << 4)) != 0;
@@ -1811,13 +1813,19 @@ static void srt_for(const BrBone *bn, const BrAnim *a, float f, float s[3], floa
 	if (code & (1u << 5)) r[0] = r[1] = r[2] = 0.0f;
 	if (code & (1u << 6)) t[0] = t[1] = t[2] = 0.0f;
 	if (bn->aimed) r[2] = bn->r[2];
+	return code & (1u << 10);
 }
 
-static void local_for(const BrBone *bn, const BrAnim *a, float f, M34 *out)
+// How much each bone is stretched itself, for the bones that hang from it.
+static float g_size[MAX_BONES][3];
+
+// Takes the stretch of the bone above out again, but not out of where this one is.
+static void keep_size(M34 *m, const float up[3])
 {
-	float s[3], r[3], t[3];
-	srt_for(bn, a, f, s, r, t);
-	*out = m34_srt(s, r, t);
+	for (int i = 0; i < 3; i++)
+		if (fabsf(up[i]) > 1e-6f)
+			for (int j = 0; j < 3; j++)
+				m->m[i * 4 + j] /= up[i];
 }
 
 // Turned about x, then y, then z, as m34_srt does.
@@ -1857,10 +1865,10 @@ void brlive_free(BrLive *l)
 	*l = (BrLive){ 0 };
 }
 
-static M34 live_local(BrLive *l, int i, const BrBone *bn, const BrAnim *a, float f, float w)
+static M34 live_local(BrLive *l, int i, const BrBone *bn, const BrAnim *a, float f, float w, bool *own)
 {
 	float s[3], r[3], t[3], q[4], *b = l->bone[i];
-	srt_for(bn, a, f, s, r, t);
+	*own = srt_for(bn, a, f, s, r, t);
 	quat_of(r, q);
 	float dot = b[3] * q[0] + b[4] * q[1] + b[5] * q[2] + b[6] * q[3], len = 0;
 	for (int c = 0; c < 3; c++) {
@@ -1881,12 +1889,17 @@ static int world_mats(const BrModel *m, const BrAnim *a, float frame, const floa
 {
 	int nb = m->nbones < MAX_BONES ? m->nbones : MAX_BONES;
 	for (int i = 0; i < nb; i++) {
-		M34 L;
-		local_for(&m->bones[i], a, frame, &L);
+		float s[3], r[3], t[3];
+		bool own = srt_for(&m->bones[i], a, frame, s, r, t);
+		M34 L = m34_srt(s, r, t);
 		int par = m->bones[i].parent;
-		if (i == 0 && root34)
+		memcpy(g_size[i], s, sizeof s);
+		if (own && par >= 0)
+			keep_size(&L, g_size[par]);
+		if (i == 0 && root34) {
 			memcpy(W[0].m, root34, sizeof W[0].m);
-		else
+			g_size[0][0] = g_size[0][1] = g_size[0][2] = 1.0f;
+		} else
 			W[i] = par >= 0 && par < i ? m34_mul(&W[par], &L) : L;
 	}
 	return nb;
@@ -2019,8 +2032,12 @@ void brmodel_pose_live(const BrModel *m, const BrAnim *a, float frame, BrLive *l
 		w = 1.0f;
 	}
 	for (int i = 0; i < nb; i++) {
-		M34 L = live_local(l, i, &m->bones[i], a, frame, w);
+		bool own;
+		M34 L = live_local(l, i, &m->bones[i], a, frame, w, &own);
 		int par = m->bones[i].parent;
+		memcpy(g_size[i], l->bone[i], sizeof g_size[i]);
+		if (own && par >= 0)
+			keep_size(&L, g_size[par]);
 		W[i] = par >= 0 && par < i ? m34_mul(&W[par], &L) : L;
 		if (attach && !strcmp(m->bones[i].name, attach))
 			memcpy(root34, W[i].m, sizeof W[i].m);
