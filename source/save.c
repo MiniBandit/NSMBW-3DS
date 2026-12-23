@@ -24,6 +24,13 @@ static void path_of(int file, char *out, size_t n)
 	snprintf(out, n, SAVE_DIR "/save%d.dat", file + 1);
 }
 
+// A save is written here first and then takes the old one's place, so that one of the
+// two is always whole, whenever the power goes.
+static void new_path_of(int file, char *out, size_t n)
+{
+	snprintf(out, n, SAVE_DIR "/save%d.new", file + 1);
+}
+
 static int index_of(const char *name)
 {
 	for (int i = 0; i < g_n; i++)
@@ -43,6 +50,10 @@ static bool read_slot(int file, u8 *prog, SaveStats *st)
 	char path[96];
 	path_of(file, path, sizeof path);
 	FILE *f = fopen(path, "rb");
+	if (!f) {              // the power went between the two steps
+		new_path_of(file, path, sizeof path);
+		f = fopen(path, "rb");
+	}
 	if (!f && file == 0)   // the single save of earlier builds is slot 1
 		f = fopen(SAVE_DIR "/save.dat", "rb");
 	if (!f)
@@ -82,9 +93,13 @@ void save_store(void)
 		return;
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
-	char path[96];
+	char path[96], fresh[96];
 	path_of(g_file, path, sizeof path);
-	FILE *f = fopen(path, "wb");
+	new_path_of(g_file, fresh, sizeof fresh);
+	struct stat old;
+	if (stat(path, &old) != 0)
+		rename(fresh, path);                // it is the only one there is
+	FILE *f = fopen(fresh, "wb");
 	if (!f)
 		return;
 	for (int i = 0; i < g_n; i++) {
@@ -104,7 +119,14 @@ void save_store(void)
 		fwrite(STAT[st[i].k], 1, 6, f);
 		fwrite(&st[i].v, 1, 1, f);
 	}
-	fclose(f);
+	bool ok = !ferror(f);
+	ok = fclose(f) == 0 && ok;
+	if (!ok) {                                  // the card is full: keep the old one
+		remove(fresh);
+		return;
+	}
+	remove(path);
+	rename(fresh, path);
 }
 
 SaveStats *save_stats(void) { return &g_stats; }
@@ -135,6 +157,9 @@ bool save_exists(int file)
 	struct stat st;
 	if (stat(path, &st) == 0)
 		return st.st_size > 0;
+	new_path_of(file, path, sizeof path);
+	if (stat(path, &st) == 0)
+		return st.st_size > 0;
 	return file == 0 && stat(SAVE_DIR "/save.dat", &st) == 0 && st.st_size > 0;
 }
 
@@ -160,6 +185,8 @@ void save_summary(int file, int *cleared, int *star_coins, int *world)
 void save_erase(int file)
 {
 	char path[96];
+	new_path_of(file, path, sizeof path);
+	remove(path);
 	path_of(file, path, sizeof path);
 	remove(path);
 	if (file == 0)

@@ -93,6 +93,10 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/back
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/playeranim_test" tests/playeranim_test.c source/playeranim.c -lm
 "$OUT/playeranim_test"
 
+# saves of earlier versions, and of a console whose power went
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/save_test" tests/save_test.c source/save.c
+(cd "$OUT" && ./save_test)
+
 # touch buttons / minimap
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/uicore_test" tests/uicore_test.c source/uicore.c
 "$OUT/uicore_test"
