@@ -61,6 +61,8 @@ python3 tests/disc_test.py
 python3 tests/builder_test.py
 python3 tests/titlever_test.py
 python3 tests/checkupdate_test.py
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/homeart_test" tests/homeart_test.c source/homeart.c source/vault.c -lm
+python3 tests/homeart_test.py "$OUT/homeart_test" "$OUT"
 
 # the console lock: the 3DS's half against the builder's
 rm -rf "$OUT/vault" && python3 tests/vault_test.py "$OUT/vault"

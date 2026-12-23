@@ -19,7 +19,7 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/playeranim.c source/enemies.c source/critters.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/gimmick.c source/rail.c source/backdrop.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/config.c source/unpack.c source/menus.c source/screens.c source/hud.c source/msgtext.c source/wm3d.c source/wmgraph.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/stereo.c source/screen.c source/act3d.c source/heap.c source/vault.c source/lockscreen.c source/movie.c source/filmcue.c source/filmfx.c source/staff.c source/rooftop.c source/demo.c
+SOURCES := source/main.c source/player.c source/playeranim.c source/enemies.c source/critters.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/gimmick.c source/rail.c source/backdrop.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/config.c source/unpack.c source/homeart.c source/menus.c source/screens.c source/hud.c source/msgtext.c source/wm3d.c source/wmgraph.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/stereo.c source/screen.c source/act3d.c source/heap.c source/vault.c source/lockscreen.c source/movie.c source/filmcue.c source/filmfx.c source/staff.c source/rooftop.c source/demo.c
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES))
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
@@ -217,13 +217,25 @@ $(CIA): $(DSX) VERSION tools/titlever.py cia/nsmbw3ds.rsf tools/ciafiles.py tool
 VERSION := $(shell cat VERSION)
 UPDATE  := $(BUILD)/NSMBW-3DS-Update.cia
 update: $(UPDATE)
-$(UPDATE): $(ELF) VERSION tools/titlever.py tools/plainart.py tools/checkupdate.py cia/nsmbw3ds.rsf
-	rm -rf $(BUILD)/update && mkdir -p $(BUILD)/update/romfs
+$(UPDATE): $(ELF) VERSION tools/titlever.py tools/plainart.py tools/openbanner.py tools/checkupdate.py cia/nsmbw3ds.rsf Makefile
+	rm -rf $(BUILD)/update && mkdir -p $(BUILD)/update/romfs $(BUILD)/update/again
 	$(PY) tools/plainart.py $(BUILD)/update
-	echo "$(VERSION)" > $(BUILD)/update/romfs/update.txt
+	echo "$(VERSION)" > $(BUILD)/update/again/update.txt
+	cp $(BUILD)/update/again/update.txt $(BUILD)/update/romfs/
 	$(TOOLS)/smdhtool --create $(NAMES) $(BUILD)/update/icon.png $(BUILD)/update/icon.smdh
 	$(BANNERTOOL) makebanner -i $(BUILD)/update/banner.png -a $(BUILD)/update/banner.wav -o $(BUILD)/update/banner.bnr
+	$(PY) tools/openbanner.py $(BUILD)/update/banner.bnr $(BUILD)/update/open.bnr
+# the same program again, for the player's own logo to be drawn into (source/homeart.h). It
+# counts as a full build: a newer number, so the HOME Menu reads its pictures
 	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf cia/nsmbw3ds.rsf \
+		$(shell $(PY) tools/titlever.py full) \
+		-icon $(BUILD)/update/icon.smdh -banner $(BUILD)/update/open.bnr -DAPP_ROMFS="$(BUILD)/update/again" -o $(BUILD)/update/romfs/again.cia
+	$(PY) tools/titlever.py full $(BUILD)/update/romfs/again.cia
+	$(PY) tools/checkupdate.py $(BUILD)/update/romfs/again.cia $(ELF) $(GEN)/spr.t3x
+# only this one may install: am:net
+	awk '{print} /^    - APT:U/{print "    - am:net"}' cia/nsmbw3ds.rsf > $(BUILD)/update/install.rsf
+	grep -q "am:net" $(BUILD)/update/install.rsf
+	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf $(BUILD)/update/install.rsf \
 		$(shell $(PY) tools/titlever.py update) \
 		-icon $(BUILD)/update/icon.smdh -banner $(BUILD)/update/banner.bnr -DAPP_ROMFS="$(BUILD)/update/romfs" -o $@
 	$(PY) tools/titlever.py update $@

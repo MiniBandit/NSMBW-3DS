@@ -26,6 +26,9 @@
 #include "movie.h"
 #include "staff.h"
 #include "lockscreen.h"
+#include "homeart.h"
+#include "gxtex.h"
+#include "u8arc.h"
 #include "config.h"
 #include "wmgraph.h"
 #include "save.h"
@@ -1545,6 +1548,100 @@ static bool first_start(void)
 	return go_on;
 }
 
+// ------------------------------------------------------------ the HOME Menu's pictures
+
+#define ART_TRIED "sdmc:/3ds/nsmbw-3ds/icon-tried.txt"
+
+// The title screen's logo, from the player's own files. free() it.
+static u32 *title_logo(int *w, int *h)
+{
+	U8Arc arc;
+	if (!u8_open_file(&arc, GAME_FILES "/US/Layout/openingTitle/openingTitle.arc"))
+		return NULL;
+	unsigned size = 0;
+	int fmt;
+	const u8 *tpl = u8_find_name(&arc, "wiiMario_Title_logo_local_00.tpl", &size), *data;
+	u32 *px = NULL;
+	if (tpl && tpl_image(tpl, size, 0, &fmt, w, h, &data) && data + gx_size(fmt, *w, *h) <= tpl + size) {
+		px = malloc((size_t)*w * (size_t)*h * 4);
+		if (px && !gx_decode(fmt, data, *w, *h, px)) {
+			free(px);
+			px = NULL;
+		}
+	}
+	u8_close(&arc);
+	return px;
+}
+
+static bool install(const u8 *cia, u32 size)
+{
+	Handle h;
+	if (R_FAILED(amInit()))
+		return false;
+	Result r = AM_StartCiaInstall(MEDIATYPE_SD, &h);
+	if (R_SUCCEEDED(r)) {
+		for (u32 at = 0; at < size && R_SUCCEEDED(r);) {
+			u32 n = size - at < 0x10000 ? size - at : 0x10000, put = 0;
+			r = FSFILE_Write(h, &put, at, cia + at, n, 0);
+			at += put;
+			if (R_SUCCEEDED(r) && !put)
+				r = -1;
+		}
+		if (R_SUCCEEDED(r))
+			r = AM_FinishCiaInstall(h);
+		else
+			AM_CancelCIAInstall(h);
+	}
+	amExit();
+	demo_log("home art: install %08lX", r);
+	return R_SUCCEEDED(r);
+}
+
+// A quick update has plain pictures (homeart.h). Once, it installs itself again with the
+// game's. True: that is done, start again. Whatever goes wrong, the game goes on as it is.
+static bool own_pictures(void)
+{
+	FILE *f = lock_locked() ? NULL : fopen("romfs:/again.cia", "rb");
+	if (!f)
+		return false;
+	char now[16] = "", tried[16] = "";
+	FILE *v = fopen("romfs:/update.txt", "r"), *t = fopen(ART_TRIED, "r");
+	if (v && !fgets(now, sizeof now, v))
+		now[0] = 0;
+	if (t && !fgets(tried, sizeof tried, t))
+		tried[0] = 0;
+	if (v)
+		fclose(v);
+	if (t)
+		fclose(t);
+	fseek(f, 0, SEEK_END);
+	long size = ftell(f);
+	rewind(f);
+	int w = 0, h = 0;
+	bool done = false;
+	u8 *cia = strcmp(now, tried) && size > 0 ? malloc((size_t)size) : NULL;
+	u32 *logo = cia && fread(cia, 1, (size_t)size, f) == (size_t)size ? title_logo(&w, &h) : NULL;
+	fclose(f);
+	bool ready = logo && homeart_put(cia, (size_t)size, logo, w, h);
+	demo_log("home art: %ld bytes, logo %dx%d, %s", size, w, h, ready ? "drawn" : "not drawn");
+	free(logo);
+	if (ready && (t = fopen(ART_TRIED, "w"))) {      // first, so that it can never go round and round
+		fputs(now, t);
+		fclose(t);
+		PrintConsole con;
+		consoleInit(GFX_TOP, &con);
+		printf("\n  NSMBW 3DS\n\n  Putting the game's icon on the HOME Menu...\n  The game starts again by itself.\n");
+		gfxFlushBuffers();
+		gfxSwapBuffers();
+		gspWaitForVBlank();
+		done = install(cia, (u32)size);
+		gfxExit();
+		gfxInitDefault();
+	}
+	free(cia);
+	return done;
+}
+
 // The game takes 60 steps a second whatever the drawing manages: how many are due for
 // this picture. After a stop (loading, the HOME Menu) it goes on where it was.
 #ifdef DEMO
@@ -1570,6 +1667,14 @@ int main(void)
 	romfsInit();
 	lock_start();
 	if (!first_start()) {
+		romfsExit();
+		gfxExit();
+		return 0;
+	}
+	if (own_pictures()) {
+		u64 id = 0;
+		APT_GetProgramID(&id);
+		aptSetChainloader(id, MEDIATYPE_SD);
 		romfsExit();
 		gfxExit();
 		return 0;

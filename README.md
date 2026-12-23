@@ -26,7 +26,8 @@ Remote Install, then Scan QR Code:
 
 The code always gets the newest one. You can also install `NSMBW-3DS-Update.cia` from the
 [latest release](https://github.com/MiniBandit/NSMBW-3DS/releases/latest) yourself. It
-holds only the program, keeps your saves, and shows a plain icon on the HOME Menu. If a
+holds only the program and keeps your saves. At its first start it takes the game's logo from
+your own files, puts it on the HOME Menu and starts again. If a
 version needs newer game files, the game says so when it starts: build again then. Chose
 **B** at the first start? Install your own build again, start it holding Y and choose A.
 
