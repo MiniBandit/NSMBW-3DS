@@ -65,6 +65,7 @@ void audio_sfx(int id);
 // They are only in memory while a scene plays.
 #define AUDIO_FILM_MAX 96
 void audio_film_load(const int *ids, int n);
+void audio_film_need(const int *ids, int n);   // keep only these; reads a bit of the missing ones, call it often
 void audio_film_play(int id);
 void audio_film_free(void);
 void audio_sfx_stop(int id);   // cut one short that is still playing

@@ -770,6 +770,37 @@ static void vert_color(const Brres *b, const BrMaterial *mt, size_t co, int i, u
 	memcpy(out, c, 4);
 }
 
+// A bigger block in place of *p. False: no memory, and *p stays as it was.
+static bool grow(void *p, size_t size)
+{
+	void **at = p, *q = realloc(*at, size);
+	if (q)
+		*at = q;
+	return q != NULL;
+}
+
+// How many triangle vertices a display list makes; stride: bytes for one of its vertices.
+static size_t list_verts(const Brres *b, size_t p, size_t end, size_t stride)
+{
+	size_t n = 0;
+	while (p < end) {
+		unsigned op = u8(b, p), prim = op & 0xF8;
+		if (op == 0x00) {
+			p++;
+		} else if (op == 0x20 || op == 0x28 || op == 0x30 || op == 0x38) {
+			p += 5;
+		} else if (prim == 0x80 || prim == 0x90 || prim == 0x98 || prim == 0xA0) {
+			size_t cnt = u16(b, p + 1);
+			p += 3 + cnt * stride;
+			n += prim == 0x80 ? cnt / 4 * 6 : prim == 0x90 ? cnt / 3 * 3 : cnt > 2 ? (cnt - 2) * 3 : 0;
+		} else {
+			break;
+		}
+	}
+	return n;
+}
+
+// NULL as well when there is no memory for it.
 BrModel *brmodel_load(const Brres *b, const char *name)
 {
 	size_t g = root_group(b, "3DModels(NW4R)");
@@ -789,6 +820,11 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 	BrModel *m = calloc(1, sizeof *m);
 	if (!m)
 		return NULL;
+	typedef struct { int mat, obj, bone; bool xlu; } Draw;
+	Draw *draws = NULL;
+	Arr *nrms = NULL, *vtx = NULL, *uvs = NULL;
+	RawBone *raw = NULL;
+	int (*vx)[5] = NULL, (*tri)[3] = NULL;       // a primitive's vertices (place, picture, normal, matrix, colour), its triangles
 	m->br = b;
 	snprintf(m->name, sizeof m->name, "%s", name);
 
@@ -797,14 +833,18 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 	if (n < 0 || n > 4096) n = 0;
 	m->nmtx = n;
 	m->mtx_to_node = calloc(n ? n : 1, sizeof(int));
+	if (!m->mtx_to_node)
+		goto fail;
 	for (int i = 0; i < n; i++)
 		m->mtx_to_node[i] = s32(b, mtx_tab + 4 + 4 * (size_t)i);
 
 	// bones, sorted by index
 	size_t bg = secs[1] ? off + secs[1] : 0;
 	int nb = bg ? (int)group_count(b, bg) : 0;
-	RawBone *raw = calloc(nb ? nb : 1, sizeof *raw);
+	raw = calloc(nb ? nb : 1, sizeof *raw);
 	m->bones = calloc(nb ? nb : 1, sizeof *m->bones);
+	if (!raw || !m->bones)
+		goto fail;
 	for (int i = 0; i < nb; i++) {
 		char nm[64];
 		size_t bo = group_entry(b, bg, (unsigned)i, nm, sizeof nm);
@@ -838,6 +878,7 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 			bn->parent = -1;
 	}
 	free(raw);
+	raw = NULL;
 
 	// definitions: NodeMix (envelopes) and the draw lists
 	size_t dg = secs[0] ? off + secs[0] : 0;
@@ -849,6 +890,8 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 	int ecap = 64, en = 0;
 	m->env_node = malloc(ecap * sizeof(int));
 	m->env_w = malloc(ecap * sizeof(float));
+	if (!m->env_first || !m->env_n || !m->env_node || !m->env_w)
+		goto fail;
 	if (nodemix) {
 		size_t p = nodemix;
 		for (int guard = 0; guard < 8192; guard++) {
@@ -866,8 +909,8 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 				for (int k = 0; k < cnt; k++, q += 6) {
 					if (en >= ecap) {
 						ecap *= 2;
-						m->env_node = realloc(m->env_node, ecap * sizeof(int));
-						m->env_w = realloc(m->env_w, ecap * sizeof(float));
+						if (!grow(&m->env_node, ecap * sizeof(int)) || !grow(&m->env_w, ecap * sizeof(float)))
+							goto fail;
 					}
 					m->env_node[en] = (int)u16(b, q);
 					m->env_w[en] = f32(b, q + 2);
@@ -883,14 +926,13 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 	}
 
 	// draws
-	typedef struct { int mat, obj, bone; bool xlu; } Draw;
-	Draw *draws = NULL;
 	int ndraw = 0;
 	static const char *const dkeys[2] = { "DrawOpa", "DrawXlu" };
 	for (int k = 0; k < 2; k++) {
 		size_t p = dg ? group_find(b, dg, dkeys[k]) : 0;
 		while (p && u8(b, p) == 0x04 && ndraw < 4096) {
-			draws = realloc(draws, (size_t)(ndraw + 1) * sizeof *draws);
+			if (!grow(&draws, (size_t)(ndraw + 1) * sizeof *draws))
+				goto fail;
 			draws[ndraw].mat = (int)u16(b, p + 1);
 			draws[ndraw].obj = (int)u16(b, p + 3);
 			draws[ndraw].bone = (int)u16(b, p + 5);
@@ -903,7 +945,9 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 	// vertex arrays
 	size_t vg[3] = { secs[2] ? off + secs[2] : 0, secs[3] ? off + secs[3] : 0, secs[5] ? off + secs[5] : 0 };
 	int nnrm = vg[1] ? (int)group_count(b, vg[1]) : 0;
-	Arr *nrms = calloc(nnrm ? nnrm : 1, sizeof(Arr));
+	nrms = calloc(nnrm ? nnrm : 1, sizeof(Arr));
+	if (!nrms)
+		goto fail;
 	for (int i = 0; i < nnrm; i++) {
 		char nm[64];
 		arr_read(b, group_entry(b, vg[1], (unsigned)i, nm, sizeof nm), 1, &nrms[i]);
@@ -912,8 +956,10 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 	int nclr = cg ? (int)group_count(b, cg) : 0;
 	int nvtx = vg[0] ? (int)group_count(b, vg[0]) : 0;
 	int nuv = vg[2] ? (int)group_count(b, vg[2]) : 0;
-	Arr *vtx = calloc(nvtx ? nvtx : 1, sizeof(Arr));
-	Arr *uvs = calloc(nuv ? nuv : 1, sizeof(Arr));
+	vtx = calloc(nvtx ? nvtx : 1, sizeof(Arr));
+	uvs = calloc(nuv ? nuv : 1, sizeof(Arr));
+	if (!vtx || !uvs)
+		goto fail;
 	for (int i = 0; i < nvtx; i++) {
 		char nm[64];
 		arr_read(b, group_entry(b, vg[0], (unsigned)i, nm, sizeof nm), 0, &vtx[i]);
@@ -929,6 +975,8 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 	m->nmats = mg ? (int)group_count(b, mg) : 0;
 	int nobj = og ? (int)group_count(b, og) : 0;
 	m->mats = calloc(m->nmats ? m->nmats : 1, sizeof *m->mats);
+	if (!m->mats)
+		goto fail;
 	for (int i = 0; i < m->nmats; i++) {
 		BrMaterial *mt = &m->mats[i];
 		size_t mo = group_entry(b, mg, (unsigned)i, mt->name, sizeof mt->name);
@@ -1012,17 +1060,37 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 			mt->tex_alpha = false;
 	}
 
-	// decode every draw's display list into triangles
-	size_t vcap = 1024, vn = 0;
-	float *src = malloc(vcap * 3 * sizeof(float));
-	float *uv = malloc(vcap * 2 * sizeof(float));
-	int8_t *nrm = malloc(vcap * 3);
-	uint8_t *clr = malloc(vcap * 4);
-	int *mix = malloc(vcap * sizeof(int));
+	// decode every draw's display list into triangles. They are counted first: the meshes
+	// are big, and one that grows needs room for its old and its new self at once.
+	size_t most = 0, vn = 0;
+	for (int di = 0; di < ndraw; di++) {
+		if (draws[di].obj < 0 || draws[di].obj >= nobj || draws[di].mat < 0 || draws[di].mat >= m->nmats)
+			continue;
+		char nm[64];
+		size_t o = group_entry(b, og, (unsigned)draws[di].obj, nm, sizeof nm), stride = 0;
+		uint32_t lo = u32(b, o + 0x0C), hi = u32(b, o + 0x10);
+		for (int k = 0; k < 9; k++)
+			stride += lo >> k & 1;
+		for (int k = 0; k < 12; k++) {
+			unsigned kind = k < 4 ? lo >> (9 + 2 * k) & 3 : hi >> (2 * (k - 4)) & 3;
+			stride += kind == 3 ? 2 : kind != 0;
+		}
+		size_t p = o + 0x24 + (size_t)s32(b, o + 0x2C), end = p + u32(b, o + 0x24);
+		most += list_verts(b, p, end > b->n ? b->n : end, stride);
+	}
+	if (!most)
+		most = 1;
+	float *src = m->src = malloc(most * 3 * sizeof(float));
+	float *uv = m->uv = malloc(most * 2 * sizeof(float));
+	int8_t *nrm = m->nrm = malloc(most * 3);
+	uint8_t *clr = m->clr = malloc(most * 4);
+	int *mix = m->mix = malloc(most * sizeof(int));
 	int skin_cap = 16;
 	m->skin_id = malloc(skin_cap * sizeof(int));
 	m->nskin = 0;
 	m->parts = calloc(ndraw ? ndraw : 1, sizeof *m->parts);
+	if (!src || !uv || !nrm || !clr || !mix || !m->skin_id || !m->parts)
+		goto fail;
 	m->nparts = 0;
 
 	for (int di = 0; di < ndraw; di++) {
@@ -1085,11 +1153,10 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 			if (prim == 0x80 || prim == 0x90 || prim == 0x98 || prim == 0xA0) {
 				int cnt = (int)u16(b, p + 1);
 				p += 3;
-				int *vpos = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
-				int *vuv = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
-				int *vnr = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
-				int *vmx = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
-				int *vcl = malloc((size_t)(cnt ? cnt : 1) * sizeof(int));
+				vx = malloc((size_t)(cnt ? cnt : 1) * sizeof *vx);
+				tri = malloc((size_t)(cnt + 2) * sizeof *tri);
+				if (!vx || !tri)
+					goto fail;
 				for (int i = 0; i < cnt; i++) {
 					int pn = 0, pi = 0, ni = -1, ui = -1, ci = -1;
 					bool have_pn = false;
@@ -1108,11 +1175,10 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 						int slot = have_pn ? pn / 3 : 0;
 						mid = slot >= 0 && slot < 64 ? slot_mtx[slot] : -1;
 					}
-					vpos[i] = pi; vuv[i] = ui; vnr[i] = ni; vmx[i] = mid; vcl[i] = ci;
+					vx[i][0] = pi; vx[i][1] = ui; vx[i][2] = ni; vx[i][3] = mid; vx[i][4] = ci;
 				}
 				// triangle index lists
 				int ntri = 0;
-				int (*tri)[3] = malloc((size_t)(cnt + 2) * sizeof *tri);
 				if (prim == 0x90) {
 					for (int i = 0; i + 2 < cnt; i += 3) { tri[ntri][0] = i; tri[ntri][1] = i + 1; tri[ntri][2] = i + 2; ntri++; }
 				} else if (prim == 0x98) {
@@ -1132,32 +1198,27 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 				for (int t = 0; t < ntri; t++) {
 					for (int k = 0; k < 3; k++) {
 						int vi = tri[t][k];
-						if (vn >= vcap) {
-							vcap *= 2;
-							src = realloc(src, vcap * 3 * sizeof(float));
-							uv = realloc(uv, vcap * 2 * sizeof(float));
-							nrm = realloc(nrm, vcap * 3);
-							clr = realloc(clr, vcap * 4);
-							mix = realloc(mix, vcap * sizeof(int));
-						}
+						if (vn >= most)
+							break;              // cannot be: it was counted
 						float x = 0, y = 0, z = 0, u = 0, v = 0;
 						if (pos_i >= 0 && pos_i < nvtx) {
-							x = arr_get(b, &vtx[pos_i], vpos[vi], 0);
-							y = arr_get(b, &vtx[pos_i], vpos[vi], 1);
-							z = vtx[pos_i].ncomp > 2 ? arr_get(b, &vtx[pos_i], vpos[vi], 2) : 0.0f;
+							x = arr_get(b, &vtx[pos_i], vx[vi][0], 0);
+							y = arr_get(b, &vtx[pos_i], vx[vi][0], 1);
+							z = vtx[pos_i].ncomp > 2 ? arr_get(b, &vtx[pos_i], vx[vi][0], 2) : 0.0f;
 						}
-						if (uv_i >= 0 && uv_i < nuv && vuv[vi] >= 0) {
-							u = arr_get(b, &uvs[uv_i], vuv[vi], 0);
-							v = uvs[uv_i].ncomp > 1 ? arr_get(b, &uvs[uv_i], vuv[vi], 1) : 0.0f;
+						if (uv_i >= 0 && uv_i < nuv && vx[vi][1] >= 0) {
+							u = arr_get(b, &uvs[uv_i], vx[vi][1], 0);
+							v = uvs[uv_i].ncomp > 1 ? arr_get(b, &uvs[uv_i], vx[vi][1], 1) : 0.0f;
 						}
 						// the skin matrix slot for this vertex's matrix id
-						int mid = vmx[vi], si = -1;
+						int mid = vx[vi][3], si = -1;
 						for (int s = 0; s < m->nskin; s++)
 							if (m->skin_id[s] == mid) { si = s; break; }
 						if (si < 0) {
 							if (m->nskin >= skin_cap) {
 								skin_cap *= 2;
-								m->skin_id = realloc(m->skin_id, skin_cap * sizeof(int));
+								if (!grow(&m->skin_id, skin_cap * sizeof(int)))
+									goto fail;
 							}
 							si = m->nskin;
 							m->skin_id[m->nskin++] = mid;
@@ -1169,16 +1230,17 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 						}
 						uv[vn * 2] = u; uv[vn * 2 + 1] = v;
 						float nv[3] = { 0, 0, 1 };
-						if (nrm_i >= 0 && nrm_i < nnrm && vnr[vi] >= 0)
+						if (nrm_i >= 0 && nrm_i < nnrm && vx[vi][2] >= 0)
 							for (int c = 0; c < 3; c++)
-								nv[c] = arr_get(b, &nrms[nrm_i], vnr[vi], c);
+								nv[c] = arr_get(b, &nrms[nrm_i], vx[vi][2], c);
 						set_normal(&nrm[vn * 3], nv);
-						vert_color(b, mt, vc ? co : 0, vcl[vi], &clr[vn * 4]);
+						vert_color(b, mt, vc ? co : 0, vx[vi][4], &clr[vn * 4]);
 						mix[vn] = si;
 						vn++;
 					}
 				}
-				free(tri); free(vpos); free(vuv); free(vnr); free(vmx); free(vcl);
+				free(tri); free(vx);
+				tri = NULL; vx = NULL;
 				continue;
 			}
 			break;   // unknown opcode: stop this display list
@@ -1194,8 +1256,11 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 	}
 	free(draws); free(vtx); free(nrms); free(uvs);
 	m->nverts = (int)vn;
-	m->src = src; m->uv = uv; m->nrm = nrm; m->clr = clr; m->mix = mix;
 	return m;
+fail:
+	free(draws); free(vtx); free(nrms); free(uvs); free(raw); free(vx); free(tri);
+	brmodel_free(m);
+	return NULL;
 }
 
 void brmodel_free(BrModel *m)
@@ -1265,6 +1330,8 @@ static bool read_track(const Brres *b, size_t p, int fmt, int frames, bool is_ro
 	if (is_rot && (fmt == 4 || fmt == 5 || fmt == 6)) {
 		t->table = true; t->n = nt;
 		t->v = malloc((size_t)nt * sizeof(float));
+		if (!t->v)
+			return false;
 		if (fmt == 6) {
 			for (int i = 0; i < nt; i++) t->v[i] = f32(b, p + 4 * (size_t)i);
 		} else {
@@ -1278,6 +1345,8 @@ static bool read_track(const Brres *b, size_t p, int fmt, int frames, bool is_ro
 	if (!is_rot && fmt == 4) {
 		t->table = true; t->n = nt;
 		t->v = malloc((size_t)nt * sizeof(float));
+		if (!t->v)
+			return false;
 		for (int i = 0; i < nt; i++) t->v[i] = f32(b, p + 4 * (size_t)i);
 		return true;
 	}
@@ -1285,6 +1354,8 @@ static bool read_track(const Brres *b, size_t p, int fmt, int frames, bool is_ro
 	if (cnt <= 0 || cnt > 100000) return false;
 	t->table = false; t->n = cnt;
 	t->v = malloc((size_t)cnt * 3 * sizeof(float));
+	if (!t->v)
+		return false;
 	if (fmt == 3) {
 		size_t q = p + 8;
 		for (int i = 0; i < cnt; i++, q += 12) {
@@ -1323,11 +1394,17 @@ BrAnim *branim_load(const Brres *b, const char *name)
 	if (!o)
 		return NULL;
 	BrAnim *a = calloc(1, sizeof *a);
+	if (!a)
+		return NULL;
 	a->frames = (int)u16(b, o + 0x20);
 	a->loop = u32(b, o + 0x24) != 0;
 	size_t bg = o + u32(b, o + 0x10);
 	int nb = (int)group_count(b, bg);
 	a->bones = calloc(nb ? nb : 1, sizeof *a->bones);
+	if (!a->bones) {
+		free(a);
+		return NULL;
+	}
 	a->nbones = nb;
 	for (int i = 0; i < nb; i++) {
 		AnimBone *ab = &a->bones[i];
@@ -1350,6 +1427,8 @@ BrAnim *branim_load(const Brres *b, const char *name)
 				if (code & (1u << (comps[c].fixed0 + ax))) {
 					t->table = true; t->n = 1;
 					t->v = malloc(sizeof(float));
+					if (!t->v)
+						continue;
 					t->v[0] = f32(b, p);
 					ab->has[comps[c].base + ax] = true;
 				} else {
@@ -1401,6 +1480,8 @@ static void load_pictures(const Brres *b, size_t o, BrTexAnim *a)
 	size_t names = o + u32(b, o + 0x14), g = o + u32(b, o + 0x10);
 	a->npics = (int)u16(b, o + 0x34);
 	a->pics = calloc(a->npics ? (size_t)a->npics : 1, sizeof *a->pics);
+	if (!a->pics)
+		a->npics = 0;
 	for (int i = 0; i < a->npics; i++)
 		name_at(b, names + u32(b, names + 4 * (size_t)i), a->pics[i], sizeof a->pics[i]);
 	int n = (int)group_count(b, g);
@@ -1413,11 +1494,15 @@ static void load_pictures(const Brres *b, size_t o, BrTexAnim *a)
 		if (flags & 2) {                           // the same one throughout
 			t->nkeys = 1;
 			t->keys = calloc(1, sizeof *t->keys);
+			if (!t->keys)
+				continue;
 			t->keys[0].pic = (int)u16(b, e + 8);
 		} else {
 			size_t k = e + u32(b, e + 8);
 			t->nkeys = (int)u16(b, k);
 			t->keys = calloc(t->nkeys ? (size_t)t->nkeys : 1, sizeof *t->keys);
+			if (!t->keys)
+				continue;
 			for (int j = 0; j < t->nkeys; j++)
 				t->keys[j] = (PicKey){ f32(b, k + 8 + 8 * (size_t)j), (int)u16(b, k + 12 + 8 * (size_t)j) };
 		}
@@ -1469,8 +1554,14 @@ BrTexAnim *brtexanim_load(const Brres *b, const char *name)
 	if (!pat && !srt)
 		return NULL;
 	BrTexAnim *a = calloc(1, sizeof *a);
+	if (!a)
+		return NULL;
 	size_t n = (pat ? group_count(b, pat + u32(b, pat + 0x10)) : 0) + (srt ? group_count(b, srt + u32(b, srt + 0x10)) : 0);
 	a->mats = calloc(n ? n : 1, sizeof *a->mats);
+	if (!a->mats) {
+		free(a);
+		return NULL;
+	}
 	if (pat) load_pictures(b, pat, a);
 	if (srt) load_places(b, srt, a);
 	return a;
@@ -1709,9 +1800,15 @@ void brmodel_drop_mesh(BrModel *m)
 static void skin(const BrModel *m, const M34 *W, int nb, BrVert *out)
 {
 	M34 *sk = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof(M34));
-	skin_mats(m, W, nb, sk);
 	// normals turn with the bones; undo each matrix's size so they still fit a byte
 	float *ns = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof(float));
+	if (!sk || !ns) {                      // no memory: nothing to see
+		free(sk);
+		free(ns);
+		memset(out, 0, (size_t)m->nverts * sizeof *out);
+		return;
+	}
+	skin_mats(m, W, nb, sk);
 	for (int s = 0; s < m->nskin; s++) {
 		const float *e = sk[s].m;
 		float big = 0;

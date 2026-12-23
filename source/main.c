@@ -1336,6 +1336,7 @@ static bool start_staff(void)
 	g_title_up = false;
 	leave_course();
 	menu_close();
+	wm3d_close();
 	if (!start_course(STAFF_COURSE, true))
 		return false;
 	g_vw = STAFF_VIEW_W;
@@ -1387,6 +1388,7 @@ static bool start_movie(MovieId id)
 	}
 	leave_course();
 	menu_close();
+	wm3d_close();           // the map and a film do not both fit on an old 3DS
 	return movie_open(id);
 }
 
@@ -1706,7 +1708,7 @@ int main(void)
 			playing = false;
 			leave_course();
 			menu_close();
-			if (!movie_open((MovieId)atoi(darg)))
+			if (!start_movie((MovieId)atoi(darg)))
 				demo_log("no movie: %s", layout_error());
 			break;
 		case DEMO_SEEK:

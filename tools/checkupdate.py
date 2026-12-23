@@ -10,9 +10,11 @@ MARKS = (b"bres", b"RSTM", b"RSAR", b"RLYT", b"RLAN", b"\x55\xaa\x38\x2d")
 
 
 def is_level(b):
-    """The mark, a digit, then a map size that makes sense (mklevels.py)."""
-    w, h = struct.unpack_from("<HH", b.ljust(24, b"\0"), 4)
-    return b[3:4].isdigit() and 0 < w <= 2048 and 0 < h <= 1024
+    """The mark, a digit, then sizes of a map and of its sheet of tiles that make sense
+    (mklevels.py). The program holds the mark too, with anything behind it."""
+    w, h, sw, sh = struct.unpack_from("<4H", b.ljust(24, b"\0"), 4)
+    sheet = (64, 128, 256, 512, 1024)
+    return b[3:4].isdigit() and 0 < w <= 2048 and 0 < h <= 1024 and sw in sheet and sh in sheet
 
 
 def is_tune(b):

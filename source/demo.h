@@ -35,6 +35,7 @@ void demo_init(void);
 DemoAct demo_step(u32 *down, u32 *held, char *arg, int n);
 void demo_frame_end(void);         // after C3D_FrameEnd: takes a pending shot
 void demo_log(const char *fmt, ...);
+void demo_mem(const char *when);   // ordinary memory: in use, the most so far, what there is
 // where loading spends its time: PROF(n, "what", work;) adds up, demo_prof_log() writes and clears
 #define DEMO_PROFS 12
 extern u64 demo_prof_t[DEMO_PROFS];
@@ -45,5 +46,6 @@ void demo_prof_log(const char *when);
 #else
 #define demo_log(...) ((void)0)
 #define demo_prof_log(when) ((void)0)
+#define demo_mem(when) ((void)0)
 #define PROF(k, what, ...) do { __VA_ARGS__; } while (0)
 #endif

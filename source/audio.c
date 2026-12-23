@@ -148,7 +148,7 @@ static float g_sfx_rate[SFX_COUNT];
 static ndspWaveBuf g_sfx_buf[SFX_CHANNELS];
 static int g_sfx_next;
 
-static s16 *load_pcm(const char *path, u32 *len, float *rate, bool linear)
+static s16 *load_pcm(const char *path, u32 *len, float *rate)
 {
 	FILE *f = data_fopen(path);
 	if (!f)
@@ -158,13 +158,12 @@ static s16 *load_pcm(const char *path, u32 *len, float *rate, bool linear)
 	s16 *pcm = NULL;
 	if (fread(magic, 4, 1, f) == 1 && memcmp(magic, "PCM1", 4) == 0 &&
 	    fread(rate, 4, 1, f) == 1 && fread(&n, 4, 1, f) == 1 && n > 0 && n < 1000000) {
-		pcm = linear ? linearAlloc(n * 2) : malloc(n * 2);
+		pcm = linearAlloc(n * 2);
 		if (pcm && vault_read(f, pcm, n * 2) == n * 2) {
-			if (linear)
-				DSP_FlushDataCache(pcm, n * 2);
+			DSP_FlushDataCache(pcm, n * 2);
 			*len = n;
 		} else if (pcm) {
-			linear ? linearFree(pcm) : free(pcm);
+			linearFree(pcm);
 			pcm = NULL;
 		}
 	}
@@ -177,7 +176,7 @@ static void load_sfx(void)
 	for (int i = 0; i < SFX_COUNT; i++) {
 		char path[64];
 		snprintf(path, sizeof path, "romfs:/sfx/%s.pcm", sfx_files[i]);
-		g_sfx[i] = load_pcm(path, &g_sfx_len[i], &g_sfx_rate[i], true);
+		g_sfx[i] = load_pcm(path, &g_sfx_len[i], &g_sfx_rate[i]);
 	}
 	for (int c = 0; c < SFX_CHANNELS; c++) {
 		int ch = SFX_CH0 + c;
@@ -221,7 +220,9 @@ void audio_sfx(int id)
 
 // The story scenes' sounds wait in ordinary memory. One that is played is copied to where
 // the sound chip can read it, and the copy goes when its channel is done with it.
-static struct { int id; s16 *pcm; u32 len; float rate; } g_film[AUDIO_FILM_MAX];
+// f: still being read, `have` samples of it are there. len 0: there is none to be had.
+typedef struct { int id; s16 *pcm; u32 len, have; float rate; FILE *f; } FilmSound;
+static FilmSound g_film[AUDIO_FILM_MAX];
 static int g_nfilm;
 static s16 *g_copy[SFX_CHANNELS];
 
@@ -234,41 +235,110 @@ static void free_copies(bool all)
 		}
 }
 
+static void film_drop(int i)
+{
+	if (g_film[i].f)
+		fclose(g_film[i].f);
+	free(g_film[i].pcm);
+	g_film[i] = g_film[--g_nfilm];
+}
+
+// Where sound `id` is in g_film: opened now if it was not there. -1: no room.
+static int film_find(int id)
+{
+	for (int i = 0; i < g_nfilm; i++)
+		if (g_film[i].id == id)
+			return i;
+	if (!g_ok || g_nfilm == AUDIO_FILM_MAX)
+		return -1;
+	char path[64], magic[4];
+	snprintf(path, sizeof path, "romfs:/film/%d.pcm", id);
+	FilmSound s = { .id = id, .f = data_fopen(path) };
+	if (s.f && (fread(magic, 4, 1, s.f) != 1 || memcmp(magic, "PCM1", 4) || fread(&s.rate, 4, 1, s.f) != 1 ||
+	            fread(&s.len, 4, 1, s.f) != 1 || !s.len || s.len >= 1000000 || !(s.pcm = malloc(s.len * 2)))) {
+		fclose(s.f);
+		s.f = NULL;
+	}
+	if (!s.f)
+		s.len = 0;
+	g_film[g_nfilm] = s;
+	return g_nfilm++;
+}
+
+// Read up to n more samples of it.
+static void film_read(int i, u32 n)
+{
+	FilmSound *s = &g_film[i];
+	if (!s->f)
+		return;
+	if (n > s->len - s->have)
+		n = s->len - s->have;
+	bool ok = vault_read(s->f, s->pcm + s->have, n * 2) == n * 2;
+	s->have += n;
+	if (ok && s->have < s->len)
+		return;
+	fclose(s->f);
+	s->f = NULL;
+	if (!ok)
+		s->len = 0;
+}
+
+// Only these are needed from here on. A little of what is missing is read at every call.
+void audio_film_need(const int *ids, int n)
+{
+	for (int i = g_nfilm - 1; i >= 0; i--) {
+		bool used = false;
+		for (int k = 0; k < n; k++)
+			used |= ids[k] == g_film[i].id;
+		if (!used)
+			film_drop(i);
+	}
+	for (int k = 0; k < n; k++) {
+		int i = film_find(ids[k]);
+		if (i >= 0 && g_film[i].f) {
+			film_read(i, 24 * 1024);
+			return;
+		}
+	}
+}
+
 void audio_film_load(const int *ids, int n)
 {
 	audio_film_free();
-	for (int i = 0; g_ok && i < n && g_nfilm < AUDIO_FILM_MAX; i++) {
-		char path[64];
-		snprintf(path, sizeof path, "romfs:/film/%d.pcm", ids[i]);
-		s16 *pcm = load_pcm(path, &g_film[g_nfilm].len, &g_film[g_nfilm].rate, false);
-		if (!pcm)
-			continue;
-		g_film[g_nfilm].id = ids[i];
-		g_film[g_nfilm++].pcm = pcm;
+	for (int k = 0; k < n; k++) {
+		int i = film_find(ids[k]);
+		if (i >= 0)
+			film_read(i, g_film[i].len);
 	}
 }
 
 void audio_film_play(int id)
 {
 	free_copies(false);
-	for (int i = 0; i < g_nfilm; i++) {
-		if (g_film[i].id != id)
-			continue;
-		s16 *pcm = linearAlloc(g_film[i].len * 2);
-		if (!pcm)
-			return;
-		memcpy(pcm, g_film[i].pcm, g_film[i].len * 2);
-		DSP_FlushDataCache(pcm, g_film[i].len * 2);
-		int c = play_pcm(pcm, g_film[i].len, g_film[i].rate);
-		if (g_copy[c])
-			linearFree(g_copy[c]);
-		g_copy[c] = pcm;
-	}
+	int i = film_find(id);
+	if (i < 0)
+		return;
+	const FilmSound *s = &g_film[i];
+	film_read(i, s->len);                   // the rest of it, if its turn came too soon
+	if (!s->len)
+		return;
+	s16 *pcm = linearAlloc(s->len * 2);
+	if (!pcm)
+		return;
+	memcpy(pcm, s->pcm, s->len * 2);
+	DSP_FlushDataCache(pcm, s->len * 2);
+	int c = play_pcm(pcm, s->len, s->rate);
+	if (g_copy[c])
+		linearFree(g_copy[c]);
+	g_copy[c] = pcm;
 }
 
 void audio_film_stop(void)
 {
-	if (!g_nfilm)
+	bool any = false;
+	for (int c = 0; c < SFX_CHANNELS; c++)
+		any |= g_copy[c] != NULL;
+	if (!any)
 		return;
 	for (int c = 0; c < SFX_CHANNELS; c++)
 		ndspChnWaveBufClear(SFX_CH0 + c);
@@ -279,9 +349,8 @@ void audio_film_stop(void)
 void audio_film_free(void)
 {
 	audio_film_stop();
-	for (int i = 0; i < g_nfilm; i++)
-		free(g_film[i].pcm);
-	g_nfilm = 0;
+	while (g_nfilm)
+		film_drop(g_nfilm - 1);
 }
 
 void audio_sfx_stop(int id)

@@ -1,5 +1,6 @@
 // See demo.h.
 #ifdef DEMO
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +31,13 @@ void demo_log(const char *fmt, ...)
 	va_end(v);
 	fputc('\n', g_log);
 	fflush(g_log);
+}
+
+void demo_mem(const char *when)
+{
+	struct mallinfo a = mallinfo();
+	demo_log("mem %s: used %lu K, most %lu K of %lu K, linear free %lu K", when, (unsigned long)(a.uordblks >> 10),
+	         (unsigned long)(a.arena >> 10), (unsigned long)(envGetHeapSize() >> 10), (unsigned long)(linearSpaceFree() >> 10));
 }
 
 void demo_init(void)
@@ -157,6 +165,7 @@ void demo_frame_end(void)
 	}
 	demo_log("shot %s cpu %.1f ms gpu %.1f ms linear free %lu K", g_shot, C3D_GetProcessingTime(),
 	         C3D_GetDrawingTime(), (unsigned long)(linearSpaceFree() >> 10));
+	demo_mem(g_shot);
 	g_shot[0] = 0;
 }
 #endif

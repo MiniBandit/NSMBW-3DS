@@ -32,6 +32,8 @@ for i, (x, y) in enumerate(zip(a, b)):
 print("brres: C matches tools/brres.py on", len(a), "lines")
 PY
 "$OUT/brres_test" "$OUT/sample.brres" truncate
+gcc -Wall -Wextra -Wno-unused-function -O1 -g -fsanitize=address,undefined -o "$OUT/oom_test" tests/oom_test.c source/gxtex.c -lm
+"$OUT/oom_test" "$OUT/sample.brres"
 gcc -Wall -Wextra -Wno-unused-function -O1 -g -fsanitize=address,undefined -o "$OUT/material_test" tests/material_test.c source/gxtex.c -lm
 "$OUT/material_test"
 
@@ -58,6 +60,7 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/excfg_test" tests
 python3 tests/disc_test.py
 python3 tests/builder_test.py
 python3 tests/titlever_test.py
+python3 tests/checkupdate_test.py
 
 # the console lock: the 3DS's half against the builder's
 rm -rf "$OUT/vault" && python3 tests/vault_test.py "$OUT/vault"

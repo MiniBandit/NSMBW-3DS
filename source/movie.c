@@ -19,6 +19,7 @@
 #define DIR GAME_FILES "/MovieDemo/"
 #define CUTS 5
 #define SPARE (4u << 20)          // graphics memory to leave free, in bytes
+#define SOON 300.0f               // how many frames ahead sounds are read
 #define FPS 0.05994f               // the Wii's frames per millisecond
 
 // Who is in which cut, with which animation, as the game's program has it. The pictures
@@ -153,6 +154,7 @@ static bool load_role(int i)
 		return false;
 	}
 	r->anims = r3d_anims_load_path(path, "model.brres");
+	demo_mem(c->model);
 	for (int k = 0; k < CUTS; k++) {
 		if (!c->anim[k])
 			continue;
@@ -203,11 +205,27 @@ static void let_go(void)
 	M.wait = 0;
 }
 
+// The sounds of the next seconds. All of a scene's at once are 6 MB, a sixth of what an
+// old 3DS has.
+static int sounds_soon(int *ids)
+{
+	int n = 0;
+	for (int i = -1; n < AUDIO_FILM_MAX && (i = cues_next(&M.sounds, i, CUE_SOUND, M.shown, M.shown + SOON)) >= 0;) {
+		int id = M.sounds.cue[i].arg[0], k = 0;
+		while (k < n && ids[k] != id)
+			k++;
+		if (k == n)
+			ids[n++] = id;
+	}
+	return n;
+}
+
 bool movie_open(MovieId id)
 {
 	movie_close();
 	M.id = id;
 	M.shown = -1.0f;
+	demo_mem("film");
 	bool ok = read_cues("moviedata", FILM[id].cues, &M.cues) && cues_end(&M.cues) > 0;
 	read_cues("moviesound", FILM[id].sounds, &M.sounds);
 	int models = 0;
@@ -219,10 +237,9 @@ bool movie_open(MovieId id)
 		movie_close();
 		return false;
 	}
-	int ids[AUDIO_FILM_MAX], n = 0;
-	for (int i = -1; n < AUDIO_FILM_MAX && (i = cues_next(&M.sounds, i, CUE_SOUND, -1, 1e6f)) >= 0;)
-		ids[n++] = M.sounds.cue[i].arg[0];
-	audio_film_load(ids, n);
+	int ids[AUDIO_FILM_MAX];
+	audio_film_load(ids, sounds_soon(ids));
+	demo_mem("film sounds");
 	filmfx_open();
 	demo_log("movie %d: %d of %d models, linear free %lu K", id, models, FILM[id].ncast, (unsigned long)(linearSpaceFree() >> 10));
 	return true;
@@ -264,6 +281,8 @@ bool movie_step(void)
 	for (int i = -1; (i = cues_next(&M.sounds, i, CUE_SOUND, M.shown, M.frame)) >= 0;)
 		audio_film_play(M.sounds.cue[i].arg[0]);
 	M.shown = M.frame;
+	int soon[AUDIO_FILM_MAX];
+	audio_film_need(soon, sounds_soon(soon));
 	int cut = cues_view(&M.cues, M.frame).cut;
 	if (cut != M.cut && cut >= 0 && cut < CUTS)
 		change_cut(cut);
