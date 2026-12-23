@@ -16,10 +16,19 @@ Wii (USA) as a disc image (ISO, WBFS, RVZ or NKit).
    card is in the computer; `HOW TO BUILD.txt` says how to see it.
 3. Install `build/nsmbw3ds.cia` with FBI.
 
-After that you don't have to build again for every version: install the small
-`NSMBW-3DS-Update.cia` of a newer release over the game. It holds only the program and
-keeps your saves and the game files already on the console. A release says so when it
-needs a full build instead.
+## Quick updates (no rebuilding)
+
+Once you have built 0.3.0 or newer and let its first start copy the game files to the SD
+card (choose **A**), a new version is a small update of half a megabyte. In FBI choose
+Remote Install, then Scan QR Code:
+
+<img src="docs/update-qr.png" width="160" alt="QR code of the newest update">
+
+The code always gets the newest one. You can also install `NSMBW-3DS-Update.cia` from the
+[latest release](https://github.com/MiniBandit/NSMBW-3DS/releases/latest) yourself. It
+holds only the program, keeps your saves, and shows a plain icon on the HOME Menu. If a
+version needs newer game files, the game says so when it starts: build again then. Chose
+**B** at the first start? Install your own build again, start it holding Y and choose A.
 
 The CIA you build holds files from your disc. Keep it to yourself. It is made for your own
 3DS (up to three): on any other it stops after the first course.

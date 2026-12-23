@@ -50,8 +50,9 @@ COMING FROM 0.2.0 OR OLDER
   new CIA over the game. Your saves stay.
 
 UPDATING LATER
-  You don't need to build again. Get NSMBW-3DS-Update.cia from the newest release and
-  install it with FBI over the game. Your saves stay. If a release needs a full build,
+  You don't need to build again if the first start copied the game files (choose A).
+  In FBI choose Remote Install, then Scan QR Code, and scan docs/update-qr.png: it always
+  gets the newest update. Or install NSMBW-3DS-Update.cia from the newest release. Your saves stay. If a release needs a full build,
   its page says so.
 
 IF IT STOPS
