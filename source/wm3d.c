@@ -22,6 +22,11 @@ static WgGraph g_g;
 static bool g_ready;
 static char g_err[96];
 static int g_world;
+static char g_sec = 'a';                   // World 3 is two maps, joined by a road
+static bool g_link;                        // he walked off this one's edge
+static R3DModel *g_board;                  // World 9: what is missing for a course
+static const char (*g_courses)[8];
+static int g_ncourses;
 static R3DModel *g_map;
 static R3DModel *g_extra[MAX_EXTRA];
 static int g_nextra;
@@ -49,6 +54,7 @@ static float g_dist;                       // distance along the way so far
 static float g_len[WG_MAX_CHAIN];          // length of each step of the way
 static float g_total;
 static bool g_arrived;
+static bool g_onward;                      // just over from the other half: keeps walking
 static float g_yaw;
 static float g_anim_t, g_scene_t;
 
@@ -74,7 +80,7 @@ static const unsigned char *find_csv(const U8Arc *a, const char *kind, int world
 	snprintf(nm, sizeof nm, "%sW%d.csv", kind, world);
 	const unsigned char *d = u8_find_name(a, nm, size);
 	if (!d) {
-		snprintf(nm, sizeof nm, "%sW%da.csv", kind, world);
+		snprintf(nm, sizeof nm, "%sW%d%c.csv", kind, world, world == 3 ? g_sec : 'a');
 		d = u8_find_name(a, nm, size);
 	}
 	return d;
@@ -97,6 +103,9 @@ void wm3d_close(void)
 	g_nextra = 0;
 	r3d_free(g_disc);
 	g_disc = NULL;
+	r3d_free(g_board);
+	g_board = NULL;
+	g_link = false;
 	g_enter = -1;
 	r3d_free(g_mb);
 	r3d_free(g_mh);
@@ -164,7 +173,7 @@ static void draw_buildings(const float tint[4])
 	}
 }
 
-bool wm3d_open(int world, const char (*courses)[8], int ncourses)
+static bool open_section(int world, char sec, const char (*courses)[8], int ncourses)
 {
 	u64 t0 = svcGetSystemTick();
 	(void)t0;
@@ -175,13 +184,16 @@ bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 		return false;
 	}
 	g_world = world;
+	g_sec = sec;
+	g_courses = courses;
+	g_ncourses = ncourses;
 
 	// the map's own model: CS_Wn, or CS_Wna when the world has several sections
 	char nm[48];
 	snprintf(nm, sizeof nm, "CS_W%d", world);
 	g_map = load_map_model(world, nm);
 	if (!g_map) {
-		snprintf(nm, sizeof nm, "CS_W%da", world);
+		snprintf(nm, sizeof nm, "CS_W%d%c", world, world == 3 ? sec : 'a');
 		g_map = load_map_model(world, nm);
 	}
 	if (!g_map) {
@@ -240,6 +252,8 @@ bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 				if (!strcmp(courses[c], want))
 					g_course_of[i] = c;
 		}
+		if (!strcmp(p->name, "Fl01"))      // the second map begins where the first ends
+			p->kind = WG_START;
 		if (p->kind == WG_START && start < 0)
 			start = i;
 	}
@@ -257,16 +271,38 @@ bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 	r3d_hide_named(g_mh, "mat_player_hair", true);     // the full hair is for when the cap is off
 	g_pa = r3d_anims_load("P_rcha", "model.brres");
 	load_buildings();
+	if (world == 9) {
+		snprintf(disc, sizeof disc, "%s/cobBoard.arc", MAP_DIR);
+		g_board = r3d_load_path(disc, "model.brres", "cobBoard");
+	}
 	g_ready = true;
-	demo_log("map %d loaded in %d ms", world, (int)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC));
+	demo_log("map %d%c loaded in %d ms", world, sec, (int)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC));
 	return true;
 }
 
-// Move Mario to the stop that runs course `idx`.
-bool wm3d_goto_course(int idx)
+bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 {
-	if (!g_ready)
-		return false;
+	return open_section(world, 'a', courses, ncourses);
+}
+
+bool wm3d_link(void) { return g_ready && g_link; }
+
+// Over to the other half of World 3, and on along the road.
+void wm3d_cross(void)
+{
+	if (!g_ready || g_world != 3)
+		return;
+	bool second = g_sec == 'a';
+	if (!open_section(3, second ? 'b' : 'a', g_courses, g_ncourses))
+		return;
+	int i = wg_find(&g_g, second ? "Fl01" : "Fl00");
+	if (i >= 0)
+		g_cur = i;
+	g_onward = true;
+}
+
+static bool stand_on(int idx)
+{
 	for (int i = 0; i < g_g.np; i++)
 		if (g_course_of[i] == idx) {
 			g_cur = i;
@@ -275,6 +311,23 @@ bool wm3d_goto_course(int idx)
 			return true;
 		}
 	return false;
+}
+
+// Move Mario to the stop that runs course `idx`.
+bool wm3d_goto_course(int idx)
+{
+	if (!g_ready)
+		return false;
+	if (stand_on(idx))
+		return true;
+	// World 3's other half?
+	if (g_world != 3 || idx < 0 || idx >= g_ncourses || strncmp(g_courses[idx], "03-", 3))
+		return false;
+	int no = atoi(g_courses[idx] + 3);
+	bool second = no == 4 || no == 5 || no == 24 || no == 28 || no == 29;
+	if (second != (g_sec == 'a') || !open_section(3, second ? 'b' : 'a', g_courses, g_ncourses))
+		return false;
+	return stand_on(idx);
 }
 
 static void dist3(const float *a, const float *b, float *out) { for (int i = 0; i < 3; i++) out[i] = b[i] - a[i]; }
@@ -305,6 +358,14 @@ static void state(const u8 *progress, bool *open, bool *avail)
 		secret[i] = old || (v & WG_SECRET);
 	}
 	wg_state(&g_g, cleared, secret, open, avail);
+	if (g_world == 9)       // each course asks for all the star coins of one world
+		for (int e = 0; e < g_g.ne; e++) {
+			const char *to = g_g.p[g_g.e[e].b].name;
+			if (g_g.p[g_g.e[e].b].kind == WG_LEVEL && !wg_coins_done(g_courses, g_ncourses, progress, to[3] - '0')) {
+				open[e] = false;
+				avail[g_g.e[e].b] = false;
+			}
+		}
 	if (g_config.all_open) {
 		for (int e = 0; e < g_g.ne; e++)
 			open[e] = true;
@@ -344,6 +405,10 @@ void wm3d_update(int dx, int dy, const u8 *progress)
 			g_cur = dest;
 			g_walking = false;
 			g_arrived = true;
+			if (!strncmp(g_g.p[dest].name, "Fl0", 3)) {
+				g_link = true;
+				return;
+			}
 			// a bare fork with one way on keeps going
 			if (g_g.p[dest].kind == WG_FORK && g_course_of[dest] < 0) {
 				WgWay ways[8];
@@ -357,6 +422,15 @@ void wm3d_update(int dx, int dy, const u8 *progress)
 					start_way(&ways[pick]);
 			}
 		}
+		return;
+	}
+	if (g_link)
+		return;
+	if (g_onward) {
+		WgWay w[8];
+		g_onward = false;
+		if (wg_ways(&g_g, g_cur, open, w, 8) == 1)
+			start_way(&w[0]);
 		return;
 	}
 	if (!dx && !dy)
@@ -464,6 +538,25 @@ static void draw_discs(const u8 *progress)
 	}
 }
 
+static char g_group[8];
+static bool other_group(const char *bone) { return !strncmp(bone, "group", 5) && strcmp(bone, g_group); }
+
+// The signs in World 9: the star coins of this world are still to be found.
+static void draw_boards(const u8 *progress)
+{
+	static const float white[4] = { 1, 1, 1, 1 };
+	for (int n = 1; g_board && n <= 8 && !g_config.all_open; n++) {
+		char at[8];
+		snprintf(at, sizeof at, "F00%d", n);
+		int i = wg_find(&g_g, at);
+		if (i < 0 || !g_g.p[i].has_pos || wg_coins_done(g_courses, g_ncourses, progress, n))
+			continue;
+		snprintf(g_group, sizeof g_group, "group%d", n);
+		r3d_hide_parts(g_board, "", other_group);
+		r3d_draw_world(g_board, NULL, 0, g_g.p[i].pos, 0, 1.0f, white);
+	}
+}
+
 void wm3d_draw(const u8 *progress)
 {
 	if (!g_ready)
@@ -487,6 +580,7 @@ void wm3d_draw(const u8 *progress)
 		r3d_draw_static(g_extra[i], white);
 	draw_discs(progress);
 	draw_buildings(white);
+	draw_boards(progress);
 
 	if (g_mb && g_pa) {
 		const float sp[3] = { mp[0], mp[1] + 2.0f, mp[2] };

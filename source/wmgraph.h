@@ -65,6 +65,10 @@ void wg_init(WgGraph *g, int world);
 #define WG_SECRET  32         // where a cleared course opens everything
 // Can world w be visited? courses: "WW-NN", one byte of progress each.
 bool wg_world_open(const char (*courses)[8], int n, const unsigned char *progress, int w);
+// Has every star coin of world w been found?
+bool wg_coins_done(const char (*courses)[8], int n, const unsigned char *progress, int w);
+// Does a course (its number) count among those? Some files on the disc are not in the game.
+bool wg_has_coins(int no);
 // The course that ends world w.
 int wg_last_course(int w);
 // Add the text of a routeWn.csv ("R<from><to>,<walk or jump word>") and build the

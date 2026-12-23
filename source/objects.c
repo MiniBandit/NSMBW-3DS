@@ -54,6 +54,7 @@ enum {
 	O_VENUS_DOWN = 70, O_VENUS_RIGHT = 71, O_VENUS_LEFT = 72,
 	O_VENUS_GROUND = 75, O_VENUS_BIG = 76,
 	O_COIN_FLOOR = 371,
+	O_STAR_COIN_RAIL = 155, O_STAR_COIN_VOLT = 389,
 	O_CHEEP = 115,
 	O_CHEEP_BIG = 334,
 	O_CHEEP_SPINY = 395,
@@ -102,7 +103,7 @@ bool objects_handles(int t)
 		O_RED_RING, O_DOOR,
 		O_DOOR_GHOST, O_DOOR_TOWER, O_DOOR_CASTLE, O_PIRANHA_DOWN,
 		O_PIRANHA_RIGHT, O_PIRANHA_LEFT, O_VENUS_UP, O_VENUS_DOWN, O_VENUS_RIGHT, O_VENUS_LEFT,
-		O_VENUS_GROUND, O_VENUS_BIG, O_COIN_FLOOR, O_ICEBRO, O_CHEEP, O_CHEEP_BIG,
+		O_VENUS_GROUND, O_VENUS_BIG, O_COIN_FLOOR, O_STAR_COIN_RAIL, O_STAR_COIN_VOLT, O_ICEBRO, O_CHEEP, O_CHEEP_BIG,
 		O_CHEEP_SPINY, O_THWOMP, O_THWOMP_BIG, O_HAMMERBRO, O_FIREBRO, O_BOOMBRO, O_LINE_QBLOCK,
 		O_LINE_BRICK, O_FIREBAR, O_MUSHROOM, O_TOWER_BLOCK, O_MUSHROOM_V,
 		O_PIPE_GEN, O_PODOBOO, O_BOO, O_LAUNCHER, O_PSWITCH, O_PSWITCH_BLOCK,
@@ -401,6 +402,8 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 		}
 		if (type == O_COIN_FLOOR)            // lying on the slope
 			type = O_COIN;
+		if (type == O_STAR_COIN_RAIL || type == O_STAR_COIN_VOLT)
+			type = O_STAR_COIN;
 		if (!tracked(type) || s->count >= MAX_OBJECTS)
 			continue;
 		if (type == O_STAR_COIN && (star_have & (1 << nyb(sp->settings, 10))))
@@ -443,6 +446,11 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			break;
 		case O_STAR_COIN:
 			o->state = nyb(sp->settings, 10);   // coin number
+			if (sp->type == O_STAR_COIN_RAIL) { // rides along a rail
+				static const float V[8] = { 1, 1.5f, 2, 3.2f, .25f, .5f, 1, 1 };
+				o->tex = 1;
+				rail_start(&s->coin_rail, lv, o->x + 24, o->y + 24, V[nyb(sp->settings, 11) & 7] * 1.5f, nyb(sp->settings, 12) != 0);
+			}
 			break;
 		case O_MIDWAY:
 			if (past_midway)
@@ -722,8 +730,9 @@ static void piranha_centre(const Obj *o, float out, float *cx, float *cy)
 	float bx = o->x + 24, by = o->y + 24, dx = 0, dy = -1;   // up: pipe top
 	if (venus_stands(o->type)) {     // on the ground, or head down under it
 		bool big = o->type == O_VENUS_BIG;
-		*cx = o->x + 12;
-		*cy = o->pipes ? o->y + (big ? 64 : 32) : o->y + 24 - (big ? 64 : 32);
+		float foot = o->y + (big ? 24 : 48);     // the small one's middle is two tiles in
+		*cx = o->x + (big ? 12 : 24);
+		*cy = o->pipes ? foot + (big ? 64 : 32) : foot - (big ? 64 : 32);
 		return;
 	}
 	switch (o->type) {
@@ -942,6 +951,11 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				ev->enter_ent = o->ent;
 			break;
 		case O_STAR_COIN:
+			if (o->tex) {
+				rail_step(&s->coin_rail, s->lv);
+				o->x = s->coin_rail.x - 24;
+				o->y = s->coin_rail.y - 24;
+			}
 			if (!p->dead && player_overlaps(p, o->x, o->y, o->x + 48, o->y + 48)) {
 				o->alive = false;
 				ev->star |= 1 << o->state;

@@ -314,8 +314,7 @@ void lift_set_up(Gimmicks *s, Gim *g)
 	case L_BIG_CANNON:                   // (0x80be6000: 64 wide, 82 high)
 		g->hw = 32 * U;
 		g->hh = 41 * U;
-		g->ox += 32 * U;
-		g->oy += 24 - g->hh;
+		g->oy += 24 - g->hh;                 // its middle is right on the sprite's x
 		g->timer = 60;
 		break;
 	case L_SHIP_CANNON:                  // on the deck or under a beam (0x80963460)
@@ -1205,6 +1204,7 @@ void lift_draw_back(const Gimmicks *s, float cam_x, float cam_y, u32 frame)
 			continue;
 		float at[1][2] = { { x, y } };
 		if (g->type == L_PALM) {
+			at[0][1] = y - 80 * U;           // the model hangs from its crown
 			gim_copies("obj_yashi", "obj_yashi", NULL, at, 1, 0, 0);
 		} else if (g->type == L_WEED) {
 			at[0][1] = y + 24;

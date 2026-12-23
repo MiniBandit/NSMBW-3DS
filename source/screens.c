@@ -5,6 +5,7 @@
 #include <string.h>
 #include <citro2d.h>
 #include "screens.h"
+#include "wmgraph.h"
 #include "msgtext.h"
 #include "gamefiles.h"
 
@@ -476,7 +477,7 @@ void coins_draw(int world, const char (*courses)[8], int n, const u8 *progress, 
 	int k = 0;
 	for (int i = 0; i < n && k < 10; i++) {
 		int w, num = atoi(courses[i] + 3);
-		if (atoi(courses[i]) != world || (num > 25 && num < 37) || num > 39)
+		if (atoi(courses[i]) != world || !wg_has_coins(num))
 			continue;
 		bool pic;
 		course_parts(courses[i], &w, b, &pic);

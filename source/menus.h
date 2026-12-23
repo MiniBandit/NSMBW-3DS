@@ -24,6 +24,7 @@ typedef enum {
 	MA_RESTART,     // pause: restart the course
 	MA_EXIT,        // pause / game over: back to the course select
 	MA_CONTINUE,    // clear: on to the course select
+	MA_LINK,        // map: he walked over to its other half
 	MA_WORLD,       // map: go to the world of course `arg`
 	MA_TITLE,       // map: to the title
 	MA_FILE,        // file select: file `arg` was opened

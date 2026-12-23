@@ -509,6 +509,8 @@ static MenuResult step_map(u32 down, u32 held, const MenuData *d)
 		g_entering = false;
 		return R(MA_PLAY, g_course_sel);
 	}
+	if (wm3d_link())
+		return R(MA_LINK, 0);
 	if (wm3d_arrived())
 		audio_sfx(SFX_MAP_STOP);
 	if (!wm3d_idle())

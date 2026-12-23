@@ -25,6 +25,9 @@ void wm3d_update(int dx, int dy, const u8 *progress);
 bool wm3d_idle(void);
 // Stand Mario on the stop that runs course `idx` (false if the map has none).
 bool wm3d_goto_course(int idx);
+// He stands where the map goes on in another one (World 3): cover the screen, then wm3d_cross.
+bool wm3d_link(void);
+void wm3d_cross(void);
 // Index into the course list of the stop Mario stands on, -1 for a stop with no
 // course (a fork, the start).
 int wm3d_course(void);

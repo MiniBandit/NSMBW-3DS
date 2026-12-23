@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include "level.h"
+#include "rail.h"
 #include "player.h"
 #include "gimmick.h"
 
@@ -49,6 +50,7 @@ typedef struct {
 	Mover mv[MAX_MOVERS];   // what can be stood on near the player, this frame
 	int nmv;
 	Obj *shot;           // what spawn_proj made last
+	RailRider coin_rail; // of the one star coin that travels
 	float look_x;        // where the player is, for those who face him
 	Gimmicks gim;        // switches, turning and sliding lifts, the scrolling camera
 	bool crushed;        // the player is squeezed between a block and a wall

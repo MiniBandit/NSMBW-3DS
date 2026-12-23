@@ -33,7 +33,8 @@ void yoshi_init(Yoshi *s, const Level *lv, Sprites *spr, Critters *crit, Objects
 		if (sp->type == T_FRUIT && s->nfood < MAX_FRUIT)
 			s->food[s->nfood].x = (float)sp->x + 12, s->food[s->nfood++].y = (float)sp->y + 12;
 		else if (sp->type == T_BUSH && s->nbush < MAX_BUSH)
-			s->bush[s->nbush].x = (float)sp->x + 12, s->bush[s->nbush].y = (float)sp->y + 24, s->bush[s->nbush++].size = sp->settings[5] & 3;
+			s->bush[s->nbush].x = (float)sp->x, s->bush[s->nbush].y = (float)sp->y,   // no offset, unlike most (0x8030a340)
+			 s->bush[s->nbush++].size = sp->settings[5] & 3;
 	}
 }
 

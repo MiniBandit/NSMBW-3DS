@@ -268,6 +268,24 @@ void wg_add_points(WgGraph *g, const char *text, int len)
 	}
 }
 
+bool wg_has_coins(int no)
+{
+	return no < 20 || no == 21 || no == 22 || no == 24 || no == 38;
+}
+
+bool wg_coins_done(const char (*courses)[8], int n, const unsigned char *progress, int w)
+{
+	int seen = 0;
+	for (int i = 0; i < n; i++) {
+		if (atoi(courses[i]) != w || !wg_has_coins(atoi(courses[i] + 3)))
+			continue;
+		seen++;
+		if (!progress || (progress[i] & 0x0E) != 0x0E)
+			return false;
+	}
+	return seen > 0;
+}
+
 int wg_last_course(int w)
 {
 	return w == 4 || w == 6 ? 38 : 24;       // these two end with an airship

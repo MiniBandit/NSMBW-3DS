@@ -218,7 +218,7 @@ static Game G;
 // ------------------------------------------------------------ between scenes
 // Cover the screen with a wipe, change the scene, show the course's card if one
 // starts, uncover again.
-typedef enum { GO_NONE, GO_COURSE, GO_MAP, GO_CONTINUE, GO_WORLD, GO_TITLE, GO_FILE, GO_MOVIE, GO_ROOF } Go;
+typedef enum { GO_NONE, GO_COURSE, GO_MAP, GO_CONTINUE, GO_WORLD, GO_LINK, GO_TITLE, GO_FILE, GO_MOVIE, GO_ROOF } Go;
 static struct { Go go; int arg, t; enum { T_IDLE, T_COVER, T_CARD, T_UNCOVER } phase; Wipe out, in; } T;
 
 static void go_to(Go go, int arg, Wipe out, Wipe in)
@@ -2529,6 +2529,9 @@ int main(void)
 					G.next_course = 0;
 					menu_open(MN_COURSE, &md);
 					break;
+				case GO_LINK:
+					wm3d_cross();
+					break;
 				case GO_WORLD:
 					menu_open_world(&md, T.arg);
 					break;
@@ -2608,6 +2611,9 @@ int main(void)
 			case MA_PLAY:
 				if (r.arg >= 0 && r.arg < g_ncourses)
 					go_to(GO_COURSE, r.arg, WIPE_CIRCLE, WIPE_CIRCLE);
+				break;
+			case MA_LINK:
+				go_to(GO_LINK, 0, WIPE_CIRCLE, WIPE_CIRCLE);
 				break;
 			case MA_WORLD:
 				go_to(GO_WORLD, r.arg, WIPE_CIRCLE, WIPE_CIRCLE);
