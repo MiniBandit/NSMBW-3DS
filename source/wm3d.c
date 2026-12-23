@@ -309,6 +309,7 @@ static bool open_section(int world, char sec, const char (*courses)[8], int ncou
 
 	// Mario
 	g_mb = r3d_load("Mario", "model.brres", "SMB_model");
+	r3d_fit_bones(g_mb, 0.546f);
 	g_mh = lock_locked() ? NULL : r3d_load("Mario", "model.brres", "SMH_model");   // the wrong console: no head
 	r3d_hide_named(g_mh, "mat_player_hair", true);     // the full hair is for when the cap is off
 	g_pa = r3d_anims_load("P_rcha", "model.brres");

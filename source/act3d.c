@@ -50,15 +50,16 @@ static unsigned g_bg_groups[2];      // which Scroll parts they have
 static LvBg g_bg_def[2];
 static bool g_bg_set;
 
-// What he wears, by FORM_*. The mini's scale is not confirmed: 0.6 of small Mario's, as his effects are.
-static const struct { const char *body, *head; char variant; float scale; } LOOK[FORM_COUNT] = {
-	[FORM_SMALL]     = { "SMB_model",  "SMH_model",  0,   0.9f },
-	[FORM_BIG]       = { "MB_model",   "MH_model",   0,   1.2f },
-	[FORM_FIRE]      = { "MB_model",   "MH_model",   '1', 1.2f },
-	[FORM_MINI]      = { "SMB_model",  "SMH_model",  0,   0.54f },
-	[FORM_PROPELLER] = { "PLMB_model", "PLMH_model", 0,   1.2f },
-	[FORM_PENGUIN]   = { "PMB_model",  "PMH_model",  0,   1.2f },
-	[FORM_ICE]       = { "MB_model",   "MH_model",   '2', 1.2f },
+// What he wears, by FORM_*. All bodies are drawn at the same size, as everyone else; `hips`:
+// r3d_fit_bones (0x802f1100). The mini is the small one at 0.6, as far as he shrinks to it.
+static const struct { const char *body, *head; char variant; float scale, hips; } LOOK[FORM_COUNT] = {
+	[FORM_SMALL]     = { "SMB_model",  "SMH_model",  0,   1.5f, 0.546f },
+	[FORM_BIG]       = { "MB_model",   "MH_model",   0,   1.5f, 1 },
+	[FORM_FIRE]      = { "MB_model",   "MH_model",   '1', 1.5f, 1 },
+	[FORM_MINI]      = { "SMB_model",  "SMH_model",  0,   0.9f, 0.546f },
+	[FORM_PROPELLER] = { "PLMB_model", "PLMH_model", 0,   1.5f, 1 },
+	[FORM_PENGUIN]   = { "PMB_model",  "PMH_model",  0,   1.5f, 0.72f },
+	[FORM_ICE]       = { "MB_model",   "MH_model",   '2', 1.5f, 1 },
 };
 static bool g_look_tried[FORM_COUNT];
 
@@ -73,6 +74,7 @@ static void load_look(int form)
 	g_look_tried[i] = true;
 	g_body[i] = r3d_load("Mario", "model.brres", LOOK[i].body);
 	g_head[i] = r3d_load("Mario", "model.brres", LOOK[i].head);
+	r3d_fit_bones(g_body[i], LOOK[i].hips);
 	r3d_hide_named(g_head[i], "mat_player_hair", true);   // the full hair is for when the cap is off
 	if (LOOK[i].variant) {
 		r3d_set_variant(g_body[i], LOOK[i].variant, "player_");
@@ -294,8 +296,6 @@ bool act3d_player(const Player *p, float x, float y)
 	if (!body || !g_pa || !a)
 		return false;
 	float frame = g_mario.frame, yaw = g_mario.yaw, sc = LOOK[p->form].scale;
-	if (p->dead)
-		sc *= 0.75f;
 	if (g_mario_body != body) {              // the sizes have different bones
 		g_mario_body = body;
 		g_mario_w = 1.0f;

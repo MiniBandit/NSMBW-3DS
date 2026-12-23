@@ -56,6 +56,9 @@ void r3d_turn(R3DModel *r, const char *bone, int axis, float deg);     // the sa
 // From now on that picture lies over all of it as seen from the front, see-through where it
 // is: one of the skins of a balloon.
 void r3d_ball(R3DModel *m, const char *tex);
+// Mario's animations fit every body of his (0x800d4d80): each joint stays as far from the
+// one above as that body has it, and the hips move `hips` times as far as for the big one.
+void r3d_fit_bones(R3DModel *m, float hips);
 void r3d_own_bones(R3DModel *r);            // for the animations of someone with longer arms and legs
 float r3d_bone_height(const R3DModel *m, const BrAnim *a, float frame, const char *bone);
 void r3d_black(R3DModel *m, const char *material);     // all black from now on

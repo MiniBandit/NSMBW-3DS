@@ -1823,6 +1823,7 @@ static bool srt_for(const BrBone *bn, const BrAnim *a, float f, float s[3], floa
 	if (code & (1u << 5)) r[0] = r[1] = r[2] = 0.0f;
 	if (code & (1u << 6)) t[0] = t[1] = t[2] = 0.0f;
 	if (bn->own_place) memcpy(t, bn->t, sizeof(float) * 3);
+	if (bn->way != 0) { t[0] *= bn->way; t[1] *= bn->way; t[2] *= bn->way; }
 	if (bn->aimed) r[bn->aimed - 1] = bn->r[bn->aimed - 1];
 	return code & (1u << 10);
 }

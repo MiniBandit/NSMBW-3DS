@@ -63,6 +63,7 @@ seen on a real 3DS.
       stand where they belong
 - [x] Courses open in the story's order for everyone, unless Settings says otherwise
 - [x] Cogs are round to the touch; mushrooms give under Mario and slope at their ends
+- [x] Every size of Mario has his own proportions and is drawn as big as in the game
 - [x] Quick update: a small CIA with only the program in it (tested in Azahar)
 
 ## Courses

@@ -849,7 +849,7 @@ static void climb(Player *p, const CollMap *m, u32 held, int dir, bool dash)
 
 void player_hands(const Player *p, float *x, float *y)
 {
-	float s = p->big ? 1.2f : player_mini(p) ? 0.54f : 0.9f;   // the model's size on screen
+	float s = p->big ? 1.5f : player_mini(p) ? 0.45f : 0.75f;   // small Mario's are half as high up
 	*x = p->x + (p->facing_left ? -7.5f : 7.5f) * s;
 	*y = p->y - 16.6f * s;
 }

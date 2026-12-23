@@ -863,6 +863,14 @@ void r3d_own_bones(R3DModel *r)
 		r->m->bones[i].own_place = r->m->bones[i].parent > 0;      // not the hips, which carry the motion
 }
 
+void r3d_fit_bones(R3DModel *r, float hips)
+{
+	r3d_own_bones(r);
+	for (int i = 0; r && i < r->m->nbones; i++)
+		if (!strcmp(r->m->bones[i].name, "skl_root"))
+			r->m->bones[i].way = hips;
+}
+
 float r3d_bone_height(const R3DModel *r, const BrAnim *a, float frame, const char *bone)
 {
 	float w[12];
