@@ -310,7 +310,14 @@ void audio_volume(int music, int sound);   // 0 to 10 each
 	X(CAGE_OPEN, "SE_OBJ_PEACH_CAGE_OPEN") \
 	X(PEACH_DOWN, "SE_OBJ_PEACH_COME_DOWN") \
 	X(PEACH_LAND, "SE_OBJ_PEACH_LAND") \
-	X(PEACH_HELP, "SE_VOC_PCH_LAST_BATTLE_HELP_MA")
+	X(PEACH_HELP, "SE_VOC_PCH_LAST_BATTLE_HELP_MA") \
+	X(PEACH_NOTICE, "SE_VOC_PCH_NOTICE") \
+	X(SHIP_WIND, "SE_AMB_SHIP_WIND") \
+	X(PEACH_WAVE, "SE_VOC_PCH_WAVE") \
+	X(PEACH_NOTICE2, "SE_VOC_PCH_NOTICE2") \
+	X(CHASE_SHIP, "SE_VOC_MA_CS_CHASE_SHIP") \
+	X(JR_ANGRY, "SE_VOC_JR_ANGRY") \
+	X(JR_GO, "SE_VOC_JR_GO")
 #define X(id, name) SFX_##id,
 enum { SFX_LIST(X) SFX_COUNT };
 #define SFX_BOSSES SFX_FENCE_HIT      // from here on only loaded where they are needed: the Toad houses', the bosses'

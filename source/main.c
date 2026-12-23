@@ -49,6 +49,7 @@
 #include "extras.h"
 #include "bosses.h"
 #include "bowser.h"
+#include "airship.h"
 #include "ui2.h"
 #include "demo.h"
 #include "wm3d.h"
@@ -177,6 +178,7 @@ typedef struct {
 	Extras ext;
 	Bosses boss;
 	Bowser bowser;
+	Airship ship;
 	Ice ice;
 	Yoshi yoshi;
 	int stars;               // star coins this course (bit per coin)
@@ -475,6 +477,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	extras_init(&G.ext, &G.lv);
 	bosses_init(&G.boss, &G.lv);
 	bowser_init(&G.bowser, &G.lv);
+	memset(&G.ship, 0, sizeof G.ship);
 	ice_init(&G.ice, &G.spr, &G.crit, &G.objs);
 	bool ride = keep_big && G.pl.ride && !G.pl.dead;
 	yoshi_init(&G.yoshi, &G.lv, &G.spr, &G.crit, &G.objs, &G.its, ride);
@@ -496,6 +499,9 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	}
 	place_at_entrance(e, keep_big);
 	player_ride(&G.pl, ride);
+	if (ent_id == AIRSHIP_ENTRANCE && airship_here(&G.lv)) {
+		airship_start(&G.ship, &G.lv, &G.pl);
+	}
 	G.goal = -1;
 	for (int i = 0; i < G.spr.ngoal; i++) {
 		float g = coll_ground(&G.cm, G.spr.goal[i].x, G.spr.goal[i].y, (float)(G.lv.h * LV_TILE));
@@ -995,6 +1001,14 @@ static void goal_step(Player *pl, float gx, float ground)
 	}
 }
 
+static void course_beaten(void)
+{
+	G.clear_timer = 240;
+	G.time_bonus = G.time_left * 50;
+	record_clear(false);
+	audio_play_music(atoi(G.course + 3) >= 24 ? MUSIC_CASTLE_CLEAR : MUSIC_TOWER_CLEAR, true);
+}
+
 static void update_play(u32 held, u32 down)
 {
 	Player *pl = &G.pl;
@@ -1036,6 +1050,28 @@ static void update_play(u32 held, u32 down)
 		player_update(pl, &G.cm, pl->x < to ? KEY_DRIGHT : 0, 0);
 		if (pl->x > to)
 			pl->x = to;
+		return;
+	}
+
+	if (G.ship.on && G.clear_timer == 0) {
+		u32 keys;
+		G.cm.mv = G.objs.mv;
+		if (G.ship.deck)                 // a boss's floor stays as it was
+			G.cm.nmv = G.objs.nmv = airship_movers(&G.ship, G.objs.mv, 0, MAX_MOVERS);
+		if (G.leap) {
+			if (G.come_t > 0) {
+				if (G.fade_in < 30 && --G.come_t == 0)
+					pl->vx = 0.75f, pl->vy = -7.5f, audio_sfx(SFX_JUMP);
+			} else if (!player_leap_in(pl)) {
+				G.leap = false;
+			}
+			return;
+		}
+		bits_step();
+		points_step();
+		if (!airship_step(&G.ship, pl, &keys))
+			course_beaten();
+		player_update(pl, &G.cm, keys, 0);
 		return;
 	}
 
@@ -1241,7 +1277,13 @@ static void update_play(u32 held, u32 down)
 	G.score += be.score;
 	if (be.hurt && pl->invuln == 0 && pl->star == 0)
 		ev |= PLAYER_EV_HURT;
-	if (be.clear)
+	if (be.clear && airship_here(&G.lv)) {     // it goes on on deck
+		G.pending_area = G.area;
+		G.pending_ent = AIRSHIP_ENTRANCE;
+		G.leave = 1;
+		G.leave_dx = G.leave_dy = 0;
+		G.leave_wipe = WIPE_CIRCLE;
+	} else if (be.clear && !airship_pick_up(&G.ship, &G.lv))
 		oe.boss_clear = true;
 	BowserEvents ke;
 	bowser_update(&G.bowser, pl, &G.lv, &G.cm, G.camX, (float)g_vw, &ke);
@@ -1250,12 +1292,8 @@ static void update_play(u32 held, u32 down)
 		ev |= PLAYER_EV_HURT;
 	if (ke.clear)
 		oe.boss_clear = true;
-	if (oe.boss_clear && G.clear_timer == 0) {   // tower / castle beaten
-		G.clear_timer = 240;
-		G.time_bonus = G.time_left * 50;
-		record_clear(false);
-		audio_play_music(atoi(G.course + 3) >= 24 ? MUSIC_CASTLE_CLEAR : MUSIC_TOWER_CLEAR, true);
-	}
+	if (oe.boss_clear && G.clear_timer == 0)     // tower / castle beaten
+		course_beaten();
 	if (oe.spawn_goomba)
 		sprites_spawn_goomba(&G.spr, oe.spawn_x, oe.spawn_y, pl->x < oe.spawn_x ? -0.6f : 0.6f);
 	if (oe.pswitch)
@@ -1493,6 +1531,8 @@ static void clamp_camera(void)
 	}
 	float mid, high = -1;
 	float wide = bosses_view(&G.boss, &mid) ? G.boss.view : bowser_view(&G.bowser, &mid, &high) ? G.bowser.view : 0;
+	if (G.ship.on && G.ship.deck)
+		wide = 1.43f, mid = G.ship.cx, high = G.ship.cy;
 	if (wide > 0 && G.goal < 0) {                        // a boss's room is seen whole
 		float k = wide >= 1 ? 1 + (wide - 1) : wide * wide * (3 - 2 * wide);
 		int h = g_vh;
@@ -1632,6 +1672,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	extras_draw(&G.ext, (float)icx, (float)icy);
 	bosses_draw(&G.boss, (float)icx, (float)icy);
 	bowser_draw(&G.bowser, (float)icx, (float)icy);
+	airship_draw(&G.ship, (float)icx, (float)icy);
 	r3d_behind(-60.0f);         // the front of the ice is in front of who is in it
 	r3d_one_side(true);
 	ice_draw(&G.ice, (float)icx, (float)icy, false);
