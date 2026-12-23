@@ -201,27 +201,28 @@ MAKEROM    ?= $(firstword $(wildcard tools/bin/makerom tools/bin/makerom.exe) ma
 BANNERTOOL ?= $(firstword $(wildcard tools/bin/bannertool tools/bin/bannertool.exe) bannertool)
 CIA := $(BUILD)/$(TARGET).cia
 cia: $(CIA)
-$(CIA): $(DSX) cia/nsmbw3ds.rsf tools/ciafiles.py tools/sdcard.py tools/vault.py $(wildcard build/consoles.txt)
+$(CIA): $(DSX) VERSION tools/titlever.py cia/nsmbw3ds.rsf tools/ciafiles.py tools/sdcard.py tools/vault.py $(wildcard build/consoles.txt)
 	$(PY) tools/ciafiles.py $(ROMFS) extracted/files build/cia_romfs
 	$(BANNERTOOL) makebanner -i $(BUILD)/art/banner.png -a $(BUILD)/art/banner.wav -o $(GEN)/banner.bnr
 	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf cia/nsmbw3ds.rsf \
-		-major $(call VERNUM,1) -minor $(call VERNUM,2) -micro $(call VERNUM,3) \
+		$(shell $(PY) tools/titlever.py full) \
 		-icon $(SMDH) -banner $(GEN)/banner.bnr -DAPP_ROMFS="build/cia_romfs" -o $@
+	$(PY) tools/titlever.py full $@
 
 # Quick update: the same title with only the program in it, no game files and none of
 # the game's art. It runs from the copy a full build made on the SD card. This is the
 # only build that may be given to anyone else (docs/BUILDING.md).
 VERSION := $(shell cat VERSION)
 UPDATE  := $(BUILD)/NSMBW-3DS-Update.cia
-VERNUM   = $(word $(1),$(subst ., ,$(VERSION)))
 update: $(UPDATE)
-$(UPDATE): $(ELF) VERSION tools/plainart.py tools/checkupdate.py cia/nsmbw3ds.rsf
+$(UPDATE): $(ELF) VERSION tools/titlever.py tools/plainart.py tools/checkupdate.py cia/nsmbw3ds.rsf
 	rm -rf $(BUILD)/update && mkdir -p $(BUILD)/update/romfs
 	$(PY) tools/plainart.py $(BUILD)/update
 	echo "$(VERSION)" > $(BUILD)/update/romfs/update.txt
 	$(TOOLS)/smdhtool --create "NSMBW 3DS" "Homebrew port $(VERSION)" "MiniBandit" $(BUILD)/update/icon.png $(BUILD)/update/icon.smdh
 	$(BANNERTOOL) makebanner -i $(BUILD)/update/banner.png -a $(BUILD)/update/banner.wav -o $(BUILD)/update/banner.bnr
 	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf cia/nsmbw3ds.rsf \
-		-major $(call VERNUM,1) -minor $(call VERNUM,2) -micro $(call VERNUM,3) \
+		$(shell $(PY) tools/titlever.py update) \
 		-icon $(BUILD)/update/icon.smdh -banner $(BUILD)/update/banner.bnr -DAPP_ROMFS="$(BUILD)/update/romfs" -o $@
+	$(PY) tools/titlever.py update $@
 	$(PY) tools/checkupdate.py $@ $(ELF) $(GEN)/spr.t3x

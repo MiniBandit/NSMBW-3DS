@@ -24,7 +24,7 @@ STEPS = {
     "effects": (["tools/mkfx.py", "tools/mkstaff.py"], ["build/fx.stamp"], ["build/romfs/film/demo.fx", "build/romfs/film/demo_fx.t3x", "build/romfs/film/staff.bin", "build/romfs/film/staff.t3x", "build/gen/demo_fx.png", "build/gen/staff.png"]),
     "sprites": (["tools/mksprites.py", "tools/mkoffs.py"], ["build/gen/spr_sheet.png"], ["build/gen/spr_sheet.png"]),
     "pictures": (["tools/discart.py"], ["build/art/icon.png"], ["build/art"]),
-    "program": (["source", "Makefile", "VERSION", "tools/shbin2h.py", "cia/nsmbw3ds.rsf", "tools/ciafiles.py", "tools/sdcard.py", "tools/vault.py"],
+    "program": (["source", "Makefile", "VERSION", "tools/shbin2h.py", "cia/nsmbw3ds.rsf", "tools/titlever.py", "tools/ciafiles.py", "tools/sdcard.py", "tools/vault.py"],
                 ["build/nsmbw3ds.elf"], []),
 }
 

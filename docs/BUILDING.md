@@ -90,7 +90,8 @@ into it. The program shows its own console's code when it isn't one of them.
 may be put in a release. The first start of a full build copies what the program needs to
 `sdmc:/3ds/nsmbw-3ds/data`, and an updated program reads it from there.
 
-- `VERSION` is the version number of both. Raise it for every release.
+- `VERSION` is the version number of both. Raise it for every release:
+  the HOME Menu keeps showing the old icon if the version is the same (`tools/titlever.py`).
 - `DATA_VERSION` in `source/gamefiles.h` goes up when the files made from the disc change
   (levels, sprites, music). An older set is then refused with a message, and the release
   has to say that a full build is needed.
