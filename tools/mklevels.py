@@ -35,6 +35,7 @@ from u8 import read_archive
 from lz11 import decompress
 from host import patiently, workers
 import rails
+import arealight
 from course import parse_bgdat, slot_of, obj_of, zone_backgrounds, zone_themes, read_fog, layer_fog, shown_model
 from render_bg import (tileset_names, load_objects, is_slope, expand,
                        expand_slope, STAGE_DIR, TEX_DIR, CELL, TILE, BORDER,
@@ -574,7 +575,7 @@ def build_area(arc, blob, course, area, outdir, pngdir):
         for layer, (models, rx, ry, ox, oy, zoom) in enumerate(pair):
             near, far, rgb = layer_fog(FOG, theme, layer)
             body += struct.pack("<HHHHHhhHhh4B", *models, round(rx * 1000), round(ry * 1000), ox, oy,
-                                round(zoom * 1000), near, far, *rgb, 0)
+                                round(zoom * 1000), near, far, *rgb, theme if theme < 255 else 0)
     # the course's named areas (block 10): a liquid can be limited to one
     o, s = blk[10]
     locs = [(cdata[i + 8],) + tuple(v * 3 // 2 for v in struct.unpack_from(">HHHH", cdata, i))
@@ -650,6 +651,7 @@ def main():
                      if re.match(r"^\d\d-\d\d\.arc$", f))
     if args.only:
         courses = [c for c in courses if re.search(args.only, c)]
+    arealight.write(os.path.join(os.path.dirname(STAGE_DIR), "Env", "Env_course.arc"), os.path.join(outdir, "light.bin"))
     render_hills(pngdir)
     render_goal(pngdir)
     index = []

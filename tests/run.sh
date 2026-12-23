@@ -58,6 +58,15 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/excfg_test" tests
 python3 tests/disc_test.py
 python3 tests/builder_test.py
 
+# the console lock: the 3DS's half against the builder's
+rm -rf "$OUT/vault" && python3 tests/vault_test.py "$OUT/vault"
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -o "$OUT/vault_test" tests/vault_test.c source/vault.c
+"$OUT/vault_test" "$OUT/vault"
+
+# the story scenes' cues
+gcc -Wall -Wextra -Wno-missing-field-initializers -O1 -g -fsanitize=address,undefined -o "$OUT/filmcue_test" tests/filmcue_test.c source/filmcue.c -lm
+"$OUT/filmcue_test"
+
 # the player's movement, against the numbers in the game's program
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/player_test" tests/player_test.c source/player.c -lm
 "$OUT/player_test"

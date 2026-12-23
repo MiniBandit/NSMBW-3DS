@@ -70,6 +70,21 @@ python3 tools/qrserve.py
 Then in FBI: Remote Install > Scan QR Code, and scan `build/install-qr.png`. Every run
 makes a new address, and so does changing network, so use the newest picture. Ctrl+C stops it.
 
+## The console lock
+A CIA is built for up to three consoles. A console is known by a code: a hash of its folder
+name on the SD card (`Nintendo 3DS/<32 letters and digits>`), which can't be turned back
+into it. The program shows its own console's code when it isn't one of them.
+
+- `tools/build_cia.py --console CODE` (up to three times), or it looks for a card, or asks.
+  The codes are kept in `build/consoles.txt`, the key in `build/lock.key`.
+- `make cia` uses the same two files. Without `build/consoles.txt` it stops.
+- `tools/vault.py` scrambles every file past the first course (`FREE` lists what stays
+  open), each with its own key stream; `lock.bin` holds the key once for each console.
+  `source/vault.c` is the 3DS's half: `vault_read()` instead of `fread()` for anything out
+  of the game's files.
+- `make` and `make update` have no lock: neither holds disc files for others to copy.
+- `tests/vault_test.py` and `tests/vault_test.c` check the halves against each other.
+
 ## Quick update
 `make update` writes the same title with only the program in it: no game data, so this one
 may be put in a release. The first start of a full build copies what the program needs to

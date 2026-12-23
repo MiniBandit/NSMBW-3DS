@@ -240,7 +240,7 @@ static u8 *read_file(const char *path, unsigned *size)
 	long n = ftell(f);
 	fseek(f, 0, SEEK_SET);
 	u8 *b = n > 0 ? malloc((size_t)n) : NULL;
-	if (!b || fread(b, 1, (size_t)n, f) != (size_t)n) {
+	if (!b || vault_read(f, b, (size_t)n) != (size_t)n) {
 		free(b);
 		fclose(f);
 		return NULL;

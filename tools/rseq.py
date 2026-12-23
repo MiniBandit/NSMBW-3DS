@@ -116,13 +116,14 @@ class _Voice:
         self.sus, self.rel = sustain_level(env[2]), fall_rate(env[3])
         h = tr.hold if tr.hold is not None else r.get("hold", 0)
         self.hold_ms = (h + 1) ** 2 / 4.0 if h else 0.0
-        self.set_note(key, vel, length)
+        self.set_note(key, vel, length, tr.tie)
 
-    def set_note(self, key, vel, length):
+    def set_note(self, key, vel, length, tied):
         tr = self.tr
         self.key = key
         self.gain = (vel / 127.0) ** 2 * (self.r["volume"] / 127.0) ** 2
-        self.left = length if length > 0 else None
+        self.left = length if length > 0 and not tied else None
+        # a tied note sounds on, but glides to its key over its own length all the same
         self.length, self.age = max(1, length), 0
         self.sweep, self.sweep_ms = tr.sweep / 64.0, None
         if tr.porta:
@@ -265,13 +266,13 @@ class Player:
         self.notes.append((self.ms, t.no, key, vel, length, t.prg))
         v = t.voice
         if t.tie and v and not v.dead and v.stage < 4:
-            v.set_note(key, vel, 0)
+            v.set_note(key, vel, length, True)
         else:
             r = self.region_for(t.prg, key)
             pcm = self.decode(r["wave"]) if r else None
             v = None
             if pcm:
-                v = _Voice(t, key, vel, 0 if t.tie else length, r, pcm)
+                v = _Voice(t, key, vel, length, r, pcm)
                 self.voices.append(v)
             t.voice = v
         t.porta_key = key

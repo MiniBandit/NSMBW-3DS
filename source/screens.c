@@ -63,6 +63,14 @@ static void prepare(const char *name, Layout *l)
 	} else if (!strcmp(name, "corseSelectMenu")) {
 		layout_set_text(l, "T_back", msg_get(107));
 		layout_nudge(l, "N_back", SCREEN_SPREAD, 0);
+	} else if (!strcmp(name, "staffCredit")) {      // one player: his coins, and the most so far
+		static const char *const h[] = { "N_luigi_00", "N_kinoY_00", "N_kinoB_00", NULL };
+		hide(l, h);
+		layout_set_text(l, "T_highScore_00", msg_get(465));
+		layout_nudge(l, "N_proportionL_00", -SCREEN_SPREAD, 0);
+		layout_nudge(l, "N_proportionR_00", SCREEN_SPREAD, 0);
+	} else if (!strcmp(name, "TheEnd")) {
+		layout_set_text(l, "T_TheEnd_00", msg_get(466));
 	} else if (!strcmp(name, "yesnoWindow")) {
 		static const char *const h[] = { "N_otehonText_00", "N_saveIcon_00", NULL };
 		hide(l, h);

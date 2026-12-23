@@ -23,6 +23,9 @@
 #include "objects.h"
 #include "layout.h"
 #include "menus.h"
+#include "movie.h"
+#include "staff.h"
+#include "lockscreen.h"
 #include "config.h"
 #include "wmgraph.h"
 #include "save.h"
@@ -33,6 +36,7 @@
 #include "gamefiles.h"
 #include "unpack.h"
 #include "r3d.h"
+#include "rooftop.h"
 #include "act3d.h"
 #include "extras.h"
 #include "ui2.h"
@@ -104,19 +108,21 @@ typedef struct { float x, y, vx, vy; int life; bool alive; } Fireball;
 static Fireball g_fb[MAX_FIREBALLS];
 
 
+static int g_vw = SCREEN_W, g_vh = SCREEN_H;    // what is seen of the course; more in the credits
+
 // Draw the visible part of one tile layer. With a player, the block it last
 // bumped is drawn raised for a few frames.
-static void draw_layer(const Level *lv, const u16 *map, int icx, int icy, const Player *pl)
+static void draw_layer(const Level *lv, const u16 *map, int coin, int icx, int icy, const Player *pl)
 {
 	int tx0 = icx / LV_TILE - 1, ty0 = icy / LV_TILE;      // a tile more at each side for the 3D shift
-	for (int ty = ty0; ty <= ty0 + SCREEN_H / LV_TILE + 1; ty++) {
+	for (int ty = ty0; ty <= ty0 + g_vh / LV_TILE + 1; ty++) {
 		if (ty < 0 || ty >= lv->h)
 			continue;
-		for (int tx = tx0; tx <= tx0 + SCREEN_W / LV_TILE + 3; tx++) {
+		for (int tx = tx0; tx <= tx0 + g_vw / LV_TILE + 3; tx++) {
 			if (tx < 0 || tx >= lv->w)
 				continue;
 			u16 cell = map[ty * lv->w + tx];
-			if (cell == LV_EMPTY)
+			if (cell == LV_EMPTY || cell == coin)     // objects_draw_coins()
 				continue;
 			cell = level_anim_cell(lv, cell, g_anim_frame);
 			if (cell >= lv->ntiles)
@@ -172,6 +178,7 @@ typedef struct {
 	int in_wipe;             // with this wipe
 	bool in_wipe_set;
 	int time_bonus;          // points the time bonus gave at the goal
+	bool lock_out;           // the first course is over on a console the build isn't for
 	int want_menu;           // MenuId + 1 to open after this frame, 0 for none
 	bool timeup;             // the time-up screen is open (Mario dies after it)
 } Game;
@@ -181,7 +188,7 @@ static Game G;
 // ------------------------------------------------------------ between scenes
 // Cover the screen with a wipe, change the scene, show the course's card if one
 // starts, uncover again.
-typedef enum { GO_NONE, GO_COURSE, GO_MAP, GO_CONTINUE, GO_WORLD, GO_TITLE, GO_FILE } Go;
+typedef enum { GO_NONE, GO_COURSE, GO_MAP, GO_CONTINUE, GO_WORLD, GO_TITLE, GO_FILE, GO_MOVIE, GO_ROOF } Go;
 static struct { Go go; int arg, t; enum { T_IDLE, T_COVER, T_CARD, T_UNCOVER } phase; Wipe out, in; } T;
 
 static void go_to(Go go, int arg, Wipe out, Wipe in)
@@ -274,6 +281,8 @@ static void place_at_entrance(const LvEntrance *e, bool keep_big)
 		y = g;
 	else if (!e)
 		coll_find_spawn(&G.cm, &x, &y);
+	if (e && pipe)
+		objects_arrive(&G.objs, e->id);
 	player_init(&G.pl, x, y);
 	act3d_player_reset();
 	if (keep_big && big)
@@ -308,6 +317,8 @@ static void place_at_entrance(const LvEntrance *e, bool keep_big)
 		G.pl.y -= G.come_dy * G.come_t;
 	}
 }
+
+#define POLE_HOLD 36      // goal_start, 18 frames at half speed, before the slide
 
 static void snap_camera(void)
 {
@@ -357,6 +368,13 @@ static void update_background(void)
 }
 
 // Gives an area's memory back before the map or the next area loads.
+static void end_roof(void)
+{
+	if (roof_on())
+		g_vw = SCREEN_W, g_vh = SCREEN_H;
+	roof_close();
+}
+
 static void drop_area(void)
 {
 	if (G.loaded)
@@ -365,6 +383,7 @@ static void drop_area(void)
 	objects_exit();
 	act3d_release_props();
 	act3d_set_background(NULL);
+	end_roof();
 }
 
 static void leave_course(void)
@@ -380,7 +399,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	const char *err = NULL;
 	snprintf(name, sizeof name, "%s-%d", G.course, area);
 	drop_area();          // everything of the last area first: the tile sheet needs one big piece of memory
-	G.loaded = level_load(&G.lv, name, &err);
+	PROF(9, "level", G.loaded = level_load(&G.lv, name, &err));
 	if (!G.loaded) {
 		snprintf(g_msg, sizeof g_msg, "%s: %s", name, err);
 		return false;
@@ -453,8 +472,15 @@ static void menu_music(void)
 
 // Start (or restart) a course. After a death with the midway flag taken,
 // play resumes at the flag.
+#define TITLE_COURSE "01-40"
+#define LOCK_FREE "01-01"      // the course a locked build still plays
+
 static bool start_course(const char *course, bool fresh)
 {
+	if (lock_locked() && strncmp(course, LOCK_FREE, 5) && strncmp(course, TITLE_COURSE, 5)) {
+		G.lock_out = true;
+		return false;
+	}
 	wm3d_close();           // the map and a course do not both fit comfortably; it reopens by itself
 	snprintf(G.course, sizeof G.course, "%.5s", course);
 	act3d_set_world(atoi(course));
@@ -481,7 +507,7 @@ static bool start_course(const char *course, bool fresh)
 	const LvZone *z = level_zone_at(&G.lv, G.pl.x, G.pl.y);
 	if (!z && G.lv.nzone)
 		z = &G.lv.zone[0];
-	audio_play_music(z ? z->music : 0, true);   // from the intro
+	PROF(10, "music", audio_play_music(z ? z->music : 0, true));   // from the intro
 	return true;
 }
 
@@ -614,6 +640,58 @@ static void world_alone(void)
 	critters_update(&G.crit, &G.spr, &G.cm, &ghost, G.camX);
 }
 
+static void goal_act(Player *pl, int what)
+{
+	pl->goal = what;
+	pl->goal_t = 0;
+}
+
+// Off the pole's base and into the fort, in the game's order and at its speeds. How
+// long he looks to the front before the cap, and just where he lands, are not known.
+static void goal_step(Player *pl, float gx, float ground)
+{
+	const float LAND = gx + 96.0f * 1.5f, DOOR = gx + 168.0f;
+	pl->goal_t++;
+	switch (pl->goal) {
+	case GOAL_POSE:
+		if (pl->goal_t >= 20) {
+			goal_act(pl, GOAL_HOP);
+			pl->on_ground = false;
+			pl->vy = -4.928f * 1.5f;
+		}
+		break;
+	case GOAL_HOP:
+		pl->x = fminf(pl->x + (LAND - (gx - 8.0f)) / 38.0f, LAND);
+		pl->y += pl->vy;
+		pl->vy = fminf(pl->vy + 0.28f * 1.5f, 4.0f * 1.5f);
+		if (pl->vy > 0 && pl->y >= ground) {
+			pl->y = ground;
+			pl->vy = 0;
+			pl->on_ground = true;
+			goal_act(pl, GOAL_LANDED);
+		}
+		break;
+	case GOAL_LANDED:
+		if (pl->goal_t >= 20)
+			goal_act(pl, GOAL_FRONT);
+		break;
+	case GOAL_FRONT:
+		if (pl->goal_t >= 20)
+			goal_act(pl, GOAL_CAP);
+		break;
+	case GOAL_CAP:
+		if (pl->goal_t >= 131)
+			goal_act(pl, GOAL_WALK);
+		break;
+	default:
+		pl->vx = pl->x < DOOR ? 1.95f * 1.5f : 0;
+		pl->x += pl->vx;
+		if (pl->x >= DOOR && G.clear_timer > 40)
+			G.clear_timer = 40;
+		break;
+	}
+}
+
 static void update_play(u32 held, u32 down)
 {
 	Player *pl = &G.pl;
@@ -641,6 +719,22 @@ static void update_play(u32 held, u32 down)
 	}
 	if (G.fade_in > 0)
 		G.fade_in--;
+	if (staff_on() && !staff_step()) {
+		go_to(GO_MOVIE, MOVIE_AFTER, WIPE_CIRCLE, WIPE_CIRCLE);
+		return;
+	}
+
+	if (roof_on()) {
+		float to;
+		bool looks;
+		if (!roof_step(pl->x, &to, &looks))
+			go_to(GO_MAP, 0, WIPE_CIRCLE, WIPE_CIRCLE);
+		pl->looks = looks && pl->vx == 0;
+		player_update(pl, &G.cm, pl->x < to ? KEY_DRIGHT : 0, 0);
+		if (pl->x > to)
+			pl->x = to;
+		return;
+	}
 
 	if (G.dead_timer > 0) {
 		// the classic death hop: pause, jump up, fall off the screen
@@ -662,23 +756,34 @@ static void update_play(u32 held, u32 down)
 		return;
 	}
 	if (G.clear_timer > 0) {
+		if (G.goal >= 0) {               // the pole and the fort both in view
+			float dx = G.spr.goal[G.goal].x - 100.0f - G.camX;
+			G.camX += clampf(dx, -3.0f, 3.0f);
+		}
 		if (pl->pole > 0) {
 			float foot = G.spr.goal[G.goal].y - LV_TILE;     // on top of the pole's base
 			pl->pole++;
-			if (pl->y < foot) {
-				pl->y = fminf(pl->y + 2.5f, foot);
-			} else if (pl->pole > 70) {
+			if (pl->pole == POLE_HOLD)
+				audio_sfx(SFX_GOAL_FLAG);
+			if (pl->pole <= POLE_HOLD) {
+				;                        // takes hold first
+			} else if (pl->y < foot) {
+				pl->y = fminf(pl->y + 1.9f * 1.5f, foot);
+			} else if (pl->pole > POLE_HOLD + 60 + 10) {   // the flag is down too
 				pl->pole = 0;
-				pl->x = G.spr.goal[G.goal].x + 20.0f;
+				goal_act(pl, GOAL_POSE);
 			}
-		} else if (G.goal >= 0) {        // walks into the fort
-			if (pl->x < G.spr.goal[G.goal].x + 168.0f)
-				player_update(pl, &G.cm, KEY_RIGHT, 0);
+		} else if (G.goal >= 0) {
+			goal_step(pl, G.spr.goal[G.goal].x, G.spr.goal[G.goal].y);
 		} else {
 			player_update(pl, &G.cm, 0, 0);
 		}
-		if (--G.clear_timer == 0)
-			G.want_menu = MN_CLEAR + 1;
+		if (--G.clear_timer == 0) {
+			if (lock_locked())
+				G.lock_out = true;
+			else
+				G.want_menu = MN_CLEAR + 1;
+		}
 		return;
 	}
 
@@ -729,9 +834,17 @@ static void update_play(u32 held, u32 down)
 	G.cm.nmv = G.objs.nmv;
 	G.cm.nets = G.objs.gim.nets;
 	G.cm.nnets = G.objs.gim.nnets;
+	if (staff_on())
+		G.cm.nmv = G.objs.nmv = staff_movers(pl, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	float prev_y = pl->y;
 	bool off_wall = !pl->on_ground && pl->wall_dir != 0, swam = pl->in_water;
 	ev = player_update(pl, &G.cm, held, down);
+	if (staff_on()) {
+		int hit = staff_hit(pl->bumped_mover);
+		if (hit)
+			audio_sfx(hit == STAFF_COIN ? SFX_COIN : SFX_BREAK);
+		pl->x = clampf(pl->x, G.camX + PLAYER_HALF_W, G.camX + (float)g_vw - PLAYER_HALF_W);
+	}
 	ev |= sprites_update(&G.spr, &G.cm, pl, G.camX);
 	G.crit.water_y = G.objs.water_y;
 	ev |= critters_update(&G.crit, &G.spr, &G.cm, pl, G.camX);
@@ -838,10 +951,16 @@ static void update_play(u32 held, u32 down)
 		audio_sfx(SFX_SPIN_JUMP);
 	if (ev & PLAYER_EV_TWIRL)
 		audio_sfx(SFX_TWIRL);
-	if (ev & PLAYER_EV_JUMP)
-		audio_sfx(swam ? SFX_SWIM : off_wall ? SFX_WALL_KICK : pl->big ? SFX_JUMP : SFX_JUMP_SMALL);
+	if (ev & PLAYER_EV_JUMP) {
+		// the second and third jump in a row have their own sounds, and his voice
+		static const int JUMPS[3][2] = { { SFX_JUMP_SMALL, SFX_JUMP }, { SFX_JUMP_2_SMALL, SFX_JUMP_2 }, { SFX_JUMP_3_SMALL, SFX_JUMP_3 } };
+		int nth = swam || off_wall || pl->chain < 0 || pl->chain > 2 ? 0 : pl->chain;
+		audio_sfx(swam ? SFX_SWIM : off_wall ? SFX_WALL_KICK : JUMPS[nth][pl->big]);
+		if (nth)
+			audio_sfx(nth == 1 ? SFX_VOICE_2 : SFX_VOICE_3);
+	}
 	// the in-game clock runs a little faster than real seconds
-	if (++G.time_tick >= 40) {
+	if (!staff_on() && ++G.time_tick >= 40) {
 		G.time_tick = 0;
 		if (G.time_left > 0 && --G.time_left == 0 && G.clear_timer == 0) {
 			G.timeup = true;        // the time-up screen, then Mario dies
@@ -895,7 +1014,8 @@ static void update_play(u32 held, u32 down)
 		if (pl->x < gx - 4.0f || pl->x > gx + 24.0f || pl->y > gy + 4.0f || pl->y < gy - 11.0f * LV_TILE)
 			continue;
 		G.goal = i;
-		G.clear_timer = 300;
+		G.clear_timer = 1200;        // goal_step() ends it, once he is in the fort
+		audio_sfx(SFX_GOAL_CATCH);
 		pl->x = gx - 8.0f;           // holds on to the pole
 		pl->y = fminf(pl->y, gy - LV_TILE);   // which starts on top of its base
 		pl->vx = pl->vy = 0;
@@ -982,16 +1102,16 @@ static void update_play(u32 held, u32 down)
 static void clamp_camera(void)
 {
 	float x0 = 0, y0 = 0;
-	float x1 = (float)(G.lv.w * LV_TILE - SCREEN_W);
-	float y1 = (float)(G.lv.h * LV_TILE - SCREEN_H);
+	float x1 = (float)(G.lv.w * LV_TILE - g_vw);
+	float y1 = (float)(G.lv.h * LV_TILE - g_vh);
 	int k = current_zone();
 	if (k >= 0) {
 		const LvZone *z = &G.lv.zone[k];
 		x0 = z->x; y0 = z->y;
-		x1 = z->x + z->w - SCREEN_W;
-		y1 = z->y + z->h - SCREEN_H;
-		if (x1 < x0) x1 = x0 = z->x + (z->w - SCREEN_W) / 2.0f;
-		if (y1 < y0) y1 = y0 = z->y + (z->h - SCREEN_H) / 2.0f;
+		x1 = z->x + z->w - g_vw;
+		y1 = z->y + z->h - g_vh;
+		if (x1 < x0) x1 = x0 = z->x + (z->w - g_vw) / 2.0f;
+		if (y1 < y0) y1 = y0 = z->y + (z->h - g_vh) / 2.0f;
 	}
 	G.camX = clampf(G.camX, x0, x1 > x0 ? x1 : x0);
 	G.camY = clampf(G.camY, y0, y1 > y0 ? y1 : y0);
@@ -999,7 +1119,6 @@ static void clamp_camera(void)
 }
 
 // The title screen is a course of its own on the disc, with the logo over it.
-#define TITLE_COURSE "01-40"
 static bool g_title_up, g_title_failed;
 
 static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
@@ -1012,7 +1131,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	if (G.new_area) {
 		sprites_preload(&G.spr);
 		critters_preload(&G.crit);
-		objects_preload(&G.objs);
+		PROF(11, "preload", objects_preload(&G.objs));
 	}
 	G.new_course = G.new_area = false;
 	update_background();
@@ -1024,24 +1143,28 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	r3d_state_2d();   // 2D never writes depth, so the models' depth stays clean
 	// background: the game's own models, else the pre-rendered picture
 	int zi = current_zone();
-	float left = 0, zone_top = 0, bottom_cam = (float)(lv->h * LV_TILE - SCREEN_H);
+	r3d_area_light(zi >= 0 && lv->zone_bg ? lv->zone_bg[zi][0].theme : 0);
+	float left = 0, zone_top = 0, bottom_cam = (float)(lv->h * LV_TILE - g_vh);
 	if (zi >= 0) {
 		const LvZone *z = &lv->zone[zi];
 		left = z->x;
 		zone_top = z->y;
-		bottom_cam = (float)(z->y + z->h - SCREEN_H);
+		bottom_cam = (float)(z->y + z->h - g_vh);
 	}
-	if (!act3d_background(G.camX + SCREEN_W / 2 - left, bottom_cam - G.camY, G.camY - zone_top) && lv->bg_sheet) {
+	if (!act3d_background(G.camX + g_vw / 2 - left, bottom_cam - G.camY, G.camY - zone_top) && lv->bg_sheet) {
 		const Tex3DS_SubTexture *st = lv->bg_img.subtex;
 		float bw = st->width, bh = st->height;
-		float by = SCREEN_H - bh * 0.55f - (G.camY - bottom_cam) * 0.15f;
+		float by = g_vh - bh * 0.55f - (G.camY - bottom_cam) * 0.15f;
 		float bx = -fmodf(G.camX * 0.3f, bw);
-		for (float x = bx; x < SCREEN_W; x += bw)
+		for (float x = bx; x < g_vw; x += bw)
 			C2D_DrawImageAt(lv->bg_img, x, by, 0.0f, NULL, 1.0f, 1.0f);
 	}
 
+	if (g_vh != SCREEN_H)
+		stereo_zoom((float)SCREEN_H / (float)g_vh);
 	stereo_depth(3.5f);
-	draw_layer(lv, lv->map_l2, icx, icy, NULL);
+	draw_layer(lv, lv->map_l2, G.objs.coin_cell, icx, icy, NULL);
+	objects_draw_coins(&G.objs, lv->map_l2, (float)icx, (float)icy, g_anim_frame);
 	stereo_depth(2.0f);
 	items_draw(&G.its, (float)icx, (float)icy);   // behind blocks while rising
 	objects_draw_back(&G.objs, (float)icx, (float)icy, g_anim_frame);   // in pipes
@@ -1051,18 +1174,23 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 		if (gx < -260 || gx > 460 || gy < -20 || gy > 500)
 			continue;
 		bool sec = G.spr.goal[k].secret, taken = G.goal == k;
-		act3d_prop(A3_GOAL_FORT, gx + 168, gy, false, 0);
-		act3d_prop(A3_GOAL_BASE, gx, gy, false, 0);
+		act3d_prop(sec ? A3_GOAL_FORT_SECRET : A3_GOAL_FORT, gx + 168, gy, false, 0);
+		act3d_prop(sec ? A3_GOAL_BASE_SECRET : A3_GOAL_BASE, gx, gy, false, 0);
 		if (taken)                       // the flag comes down with the player
-			act3d_prop(sec ? A3_GOAL_SECRET_DOWN : A3_GOAL_DOWN, gx, gy - LV_TILE, false, 300 - G.clear_timer);
+			act3d_prop(sec ? A3_GOAL_SECRET_DOWN : A3_GOAL_DOWN, gx, gy - LV_TILE, false, G.pl.pole ? (G.pl.pole > POLE_HOLD ? G.pl.pole - POLE_HOLD : 0) : 60);
 		else
 			act3d_prop(sec ? A3_GOAL_SECRET : A3_GOAL_FLAG, gx, gy - LV_TILE, false, (int)g_anim_frame);
 	}
 	bool in_pipe = (G.leave > 0 && (G.leave_dx || G.leave_dy)) || (G.come_t > 0 && !G.pl.climb) || G.leap;
 	if (in_pipe && !g_title_up && G.leave <= PIPE_FRAMES * 2)
 		draw_player(&G.pl, (float)icx, (float)icy);
-	draw_layer(lv, lv->map, icx, icy, &G.pl);
+	if (roof_on())
+		roof_draw((float)icx, (float)icy, true);
+	draw_layer(lv, lv->map, G.objs.coin_cell, icx, icy, &G.pl);
+	if (roof_on())
+		roof_draw((float)icx, (float)icy, false);
 	r3d_behind(150.0f);         // the player passes in front of these
+	objects_draw_coins(&G.objs, lv->map, (float)icx, (float)icy, g_anim_frame);
 	if (G.cm.vine_bottom > 0) {      // 461 units long, its tip 13 above the origin
 		float at[4][2];
 		int n = 0;
@@ -1075,30 +1203,38 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	objects_draw(&G.objs, (float)icx, (float)icy, g_anim_frame);
 	r3d_behind(0.0f);
 
+	if (staff_on())
+		staff_draw((float)icx, (float)icy);
 	critters_draw(&G.crit, (float)icx, (float)icy);
 	sprites_draw(&G.spr, (float)icx, (float)icy);
 	extras_draw(&G.ext, (float)icx, (float)icy);
 	// once through the fort's door the player is out of sight
-	bool inside = G.goal >= 0 && G.goal < G.spr.ngoal && !G.pl.pole && G.pl.x > G.spr.goal[G.goal].x + 164.0f &&
+	bool inside = G.goal >= 0 && G.goal < G.spr.ngoal && G.pl.goal == GOAL_WALK && G.pl.x > G.spr.goal[G.goal].x + 164.0f &&
 	              (G.clear_timer > 0 || menu_current() == MN_CLEAR || T.phase == T_COVER);
 	if (!g_title_up && !in_pipe && !inside && !(G.pl.invuln > 0 && (G.pl.invuln / 3) & 1))
 		draw_player(&G.pl, (float)icx, (float)icy);
 
 	stereo_depth(1.0f);
-	draw_layer(lv, lv->map_l0, icx, icy, NULL);
+	draw_layer(lv, lv->map_l0, G.objs.coin_cell, icx, icy, NULL);
+	objects_draw_coins(&G.objs, lv->map_l0, (float)icx, (float)icy, g_anim_frame);
 	draw_fireballs((float)icx, (float)icy);
 	points_draw((float)icx, (float)icy);
 	objects_draw_front(&G.objs, (float)icx, (float)icy, g_anim_frame);
 
 	// HUD
+	stereo_zoom(1.0f);
 	stereo_depth(0.0f);
+	r3d_area_light(0);
 	C2D_TextBufClear(tbuf);
 	if (g_title_up)
 		return;               // the title: only the scenery
 	// after the goal the time left counts into the score
 	int shown = menu_current() == MN_CLEAR ? menu_bonus_shown() : 0;
 	HudData hd = { G.lives, G.coins, G.score + shown, G.stars, G.time_left - shown / 50 };
-	hud_draw(&hd);
+	if (staff_on())
+		staff_draw_hud();
+	else if (!roof_on())          // the time has been counted out
+		hud_draw(&hd);
 	int pre = G.leave_dx || G.leave_dy ? PIPE_FRAMES : 0;
 	if (G.leave > pre)
 		wipe_draw(G.leave_wipe, true, G.leave - pre);
@@ -1186,6 +1322,104 @@ static void prime_tint(C3D_RenderTarget *t)
 	C3D_TexDelete(&tex);
 }
 
+// A story scene in place of whatever is up. False: its files are missing.
+static void end_staff(void)
+{
+	staff_close();
+	g_vw = SCREEN_W;
+	g_vh = SCREEN_H;
+}
+
+// The credits are a course: he can play while the names go by.
+static bool start_staff(void)
+{
+	g_title_up = false;
+	leave_course();
+	menu_close();
+	if (!start_course(STAFF_COURSE, true))
+		return false;
+	g_vw = STAFF_VIEW_W;
+	g_vh = STAFF_VIEW_H;
+	clamp_camera();
+	if (staff_open(G.camX, G.camY + (float)g_vh))
+		return true;
+	end_staff();
+	return false;
+}
+
+// The scene on the roof of the castle just beaten. False: this course has none.
+static bool start_roof(void)
+{
+	const LvSprite *at = roof_here(&G.lv);
+	if (!at)
+		return false;
+	leave_course();             // the boss's room makes way first
+	if (!enter_area(G.area, ROOF_ENTRANCE, true) || !(at = roof_here(&G.lv)))
+		return false;
+	G.leap = false;             // he walks in from the side
+	G.come_t = 0;
+	G.pl.x = (float)at->x - 24.0f;
+	float g = ground_below(G.pl.x, (float)at->y - 48.0f);
+	if (g >= 0)
+		G.pl.y = g;
+	G.pl.vx = G.pl.vy = 0;
+	G.pl.on_ground = true;
+	G.pl.facing_left = false;
+	if (!roof_open(at))
+		return false;
+	g_vw = ROOF_VIEW_W;
+	g_vh = ROOF_VIEW_H;
+	G.zone = -1;
+	const LvZone *z = level_zone_at(&G.lv, (float)at->x + 24.0f, (float)at->y - 24.0f);
+	if (z)
+		G.zone = (int)(z - G.lv.zone);      // he is still outside it
+	G.camX = (float)at->x;
+	clamp_camera();
+	return true;
+}
+
+static bool start_movie(MovieId id)
+{
+	end_staff();
+	if (g_title_up) {
+		g_title_up = false;
+		audio_stop_music();
+	}
+	leave_course();
+	menu_close();
+	return movie_open(id);
+}
+
+// On from a cleared course: to the map, or to the ending if Bowser is beaten.
+static void after_course(void)
+{
+	if (!strcmp(G.course, "08-24"))
+		go_to(GO_MOVIE, MOVIE_ENDING, WIPE_CIRCLE, WIPE_CIRCLE);
+	else if (!roof_on() && G.loaded && roof_here(&G.lv))
+		go_to(GO_ROOF, 0, WIPE_CIRCLE, WIPE_CIRCLE);
+	else
+		go_to(GO_MAP, 0, WIPE_MARIO, WIPE_CIRCLE);
+}
+
+// A story scene has ended: the opening leads to the map, the ending to the credits
+// (true: they are played), those to the scene after them, and that one to the title.
+static bool movie_over(void)
+{
+	MovieId was = movie_id();
+	movie_close();
+	if (was == MOVIE_ENDING) {
+		if (start_staff())
+			return true;
+		if (movie_open(MOVIE_AFTER))
+			return false;
+	}
+	T.go = was == MOVIE_OPENING ? GO_MAP : GO_TITLE;
+	T.in = WIPE_CIRCLE;
+	T.phase = T_COVER;
+	T.t = 9999;            // it is dark already
+	return false;
+}
+
 // Runs what follows once per eye, with `eye` the target to draw to.
 #define EYES(left, right_) \
 	for (int e_ = 0; e_ < (stereo_on() ? 2 : 1); e_++) \
@@ -1257,7 +1491,8 @@ static bool first_start(void)
 	if (no)
 		fclose(no);
 	if (update ? copied == DATA_VERSION
-	           : !inside || (copied == inside && card.bytes == in.bytes) || (no && !ask_again))
+	           : !inside || (copied == inside && card.bytes == in.bytes && data_same_lock("romfs:/", DATA_DIR)) ||
+	             (no && !ask_again) || lock_locked())
 		return true;
 
 	PrintConsole con;
@@ -1267,7 +1502,8 @@ static bool first_start(void)
 		printf(copied ? "  This update needs newer game files than the\n  ones on your SD card.\n\n"
 		              : "  This is only an update. Its game files are not\n  on your SD card.\n\n");
 		printf("  Build the game from your own disc, install it,\n  start it once and choose A to copy the files.\n\n"
-		       "  START: close\n");
+		       "  This 3DS's code, for the builder:\n  %s\n\n"
+		       "  START: close\n", vault_code());
 		wait_keys(KEY_START);
 		go_on = false;
 	} else {
@@ -1307,32 +1543,21 @@ static bool first_start(void)
 	return go_on;
 }
 
-// The start-up picture (tools/discart.py), straight to the screen: it is there
-// before anything else has loaded. Returns when it came up, 0 if there is none.
-static u64 splash_show(void)
+// The game takes 60 steps a second whatever the drawing manages: how many are due for
+// this picture. After a stop (loading, the HOME Menu) it goes on where it was.
+#ifdef DEMO
+int demo_steps = 1;                 // scripts count steps, so there it is one a picture
+#endif
+static int steps_due(void)
 {
-	FILE *f = data_fopen("romfs:/splash.bin");
-	if (!f)
-		return 0;
-	bool ok = true;
-	gfxSetScreenFormat(GFX_TOP, GSP_BGR8_OES);
-	for (int i = 0; i < 2 && ok; i++) {      // both buffers
-		u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
-		rewind(f);
-		ok = fread(fb, 1, 400 * 240 * 3, f) == 400 * 240 * 3;
-		gfxFlushBuffers();
-		gfxSwapBuffers();
-		gspWaitForVBlank();
-	}
-	fclose(f);
-	return ok ? osGetTime() : 0;
-}
-
-// Keep it up for at least two seconds in all.
-static void splash_wait(u64 since)
-{
-	while (since && osGetTime() - since < 2000 && aptMainLoop())
-		gspWaitForVBlank();
+	static u32 last;
+	u32 now = C3D_FrameCounter(0), n = now - last;
+	last = now;
+	screen_late(n > 1 && n <= 6);
+#ifdef DEMO
+	return demo_steps;
+#endif
+	return n < 1 || n > 6 ? 1 : n > 4 ? 4 : (int)n;
 }
 
 int main(void)
@@ -1341,12 +1566,12 @@ int main(void)
 	gfxInitDefault();
 	HIDUSER_EnableAccelerometer();
 	romfsInit();
+	lock_start();
 	if (!first_start()) {
 		romfsExit();
 		gfxExit();
 		return 0;
 	}
-	u64 splash = splash_show();
 
 	C3D_Init(C3D_DEFAULT_CMDBUF_SIZE * 2);        // room for both eyes
 	C2D_Init(C2D_DEFAULT_MAX_OBJECTS * 2);
@@ -1372,7 +1597,6 @@ int main(void)
 	if (g_ncourses == 0)
 		snprintf(g_msg, sizeof g_msg, "no courses in romfs:/lv (run make)");
 
-	splash_wait(splash);
 	prime_tint(top);
 
 #ifdef DEMO
@@ -1385,10 +1609,12 @@ int main(void)
 	menu_open(g_config.seen_credit ? MN_TITLE : MN_CREDIT, NULL);
 
 	while (aptMainLoop()) {
+		audio_update();
 		hidScanInput();
 		u32 down = hidKeysDown();
 		u32 held = hidKeysHeld();
-		g_anim_frame++;
+		int steps = steps_due();
+		g_anim_frame += (u32)steps;
 #ifdef DEMO
 		float slider = demo_slider;
 #else
@@ -1400,7 +1626,9 @@ int main(void)
 		char darg[40];
 		switch (demo_step(&down, &held, darg, sizeof darg)) {
 		case DEMO_COURSE:
-			playing = start_course(darg, true);
+			demo_prof_log("before");
+			PROF(0, "all", playing = start_course(darg, true));
+			demo_prof_log(darg);
 			menu_close();
 			if (!playing)
 				demo_log("no such course: %s", g_msg);
@@ -1452,18 +1680,37 @@ int main(void)
 			}
 			break;
 		case DEMO_STATE:
+			demo_prof_log("since");
 			demo_log("at %s-%d %.0f,%.0f coins %d score %d p %d blue %d dead %d clear %d climb %d pose %s", G.course, G.area,
 			         G.pl.x, G.pl.y, G.coins, G.score, G.objs.p_timer, G.objs.nblue, G.pl.dead, G.clear_timer,
 			         G.pl.climb, act3d_player_pose());
 			break;
 		case DEMO_CLEAR:             // as at the end of the course; 1: by the secret exit
 			record_clear(atoi(darg) == 1);
-			go_to(GO_MAP, 0, WIPE_MARIO, WIPE_CIRCLE);
+			after_course();
 			break;
 		case DEMO_SHELL:             // a still shell so many pixels in front of him
 			if (G.spr.count > 0)
 				G.spr.e[0] = (Enemy){ .x = G.pl.x + (float)atoi(darg), .y = G.pl.y, .alive = true, .active = true,
 				                      .kind = EK_SHELL, .sleep = 511 };
+			break;
+		case DEMO_ROOF:        // the scene after this castle
+			go_to(GO_ROOF, 0, WIPE_CIRCLE, WIPE_CIRCLE);
+			break;
+		case DEMO_STAFF:       // the credits, from a line of them on
+			end_staff();
+			playing = start_staff();
+			staff_skip(atoi(darg));
+			break;
+		case DEMO_MOVIE:
+			playing = false;
+			leave_course();
+			menu_close();
+			if (!movie_open((MovieId)atoi(darg)))
+				demo_log("no movie: %s", layout_error());
+			break;
+		case DEMO_SEEK:
+			movie_seek(strtof(darg, NULL));
 			break;
 		case DEMO_WARP:
 			G.pl.x = (float)atoi(darg);
@@ -1480,6 +1727,49 @@ int main(void)
 			break;
 		}
 #endif
+
+		if (G.lock_out) {
+			G.lock_out = playing = false;
+			audio_stop_music();
+			leave_course();
+			menu_close();
+			lock_open();
+		}
+		if (lock_showing()) {
+			if (down & KEY_START)
+				goto done;
+			lock_step();
+			C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+			top = screen_left(stereo_on());
+			r3d_new_frame();
+			EYES(top, right)
+				lock_draw_top(eye);
+			lock_draw_bottom(bot);
+			C3D_FrameEnd(0);
+#ifdef DEMO
+			demo_frame_end();
+#endif
+			continue;
+		}
+
+		if (movie_playing()) {
+			bool more = true;
+			for (int i = 0; i < steps && more; i++)     // in time with its sound
+				more = movie_step();
+			C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+			top = screen_left(stereo_on());
+			r3d_new_frame();
+			EYES(top, right)
+				movie_draw(eye);
+			draw_bottom_play(bot, bbuf);
+			C3D_FrameEnd(0);
+#ifdef DEMO
+			demo_frame_end();
+#endif
+			if (!more)
+				playing = movie_over();
+			continue;
+		}
 
 		if (!playing && menu_current() == MN_TITLE) {
 			if (!g_title_up && !g_title_failed) {
@@ -1504,7 +1794,7 @@ int main(void)
 		};
 
 		if (T.phase == T_COVER || T.phase == T_CARD) {
-			T.t++;
+			T.t += steps;
 			if (T.phase == T_COVER && T.t > wipe_len(T.out, true)) {
 				bool card = false;
 				audio_stop_music();
@@ -1517,15 +1807,28 @@ int main(void)
 					card_shown_course = g_courses[T.arg];
 					G.in_wipe = T.in;
 					G.in_wipe_set = true;
-					playing = start_course(g_courses[T.arg], !again);
+					demo_prof_log("before");
+					PROF(0, "all", playing = start_course(g_courses[T.arg], !again));
+					demo_prof_log(g_courses[T.arg]);
 					audio_stop_music();
 					if (playing)
 						menu_close();
-					else
+					else if (!G.lock_out)
 						menu_open(MN_COURSE, &md);
 					card = playing;
 					break;
 				}
+				case GO_ROOF:
+					keep_stats();
+					save_store();
+					playing = start_roof();
+					if (playing) {
+						menu_close();
+						T.phase = T_IDLE;   // it uncovers itself
+						T.t = 0;
+						continue;
+					}
+					// fall through
 				case GO_CONTINUE:
 				case GO_MAP:
 					playing = false;
@@ -1552,7 +1855,18 @@ int main(void)
 				case GO_FILE:
 					take_stats();
 					G.cp_set = false;
+					if (!save_exists(save_current()) && start_movie(MOVIE_OPENING))
+						break;
 					menu_open(MN_COURSE, &md);
+					break;
+				case GO_MOVIE:
+					playing = false;
+					keep_stats();
+					save_store();
+					G.next_course = 0;
+					G.cp_set = false;
+					if (!start_movie((MovieId)T.arg))
+						menu_open(MN_COURSE, &md);
 					break;
 				case GO_TITLE:
 					keep_stats();
@@ -1600,11 +1914,13 @@ int main(void)
 #endif
 			continue;
 		}
-		if (T.phase == T_UNCOVER && ++T.t > wipe_len(T.in, false))
+		if (T.phase == T_UNCOVER && (T.t += steps) > wipe_len(T.in, false))
 			T.phase = T_IDLE;
 
 		if (!playing || menu_current() != MN_NONE) {
 			MenuResult r = menu_update(down, held, &md);
+			for (int i = 1, id = menu_current(); i < steps && r.act == MA_NONE && menu_current() == (MenuId)id; i++)
+				r = menu_update(0, held, &md);
 			switch (r.act) {
 			case MA_QUIT:
 				goto done;
@@ -1635,7 +1951,7 @@ int main(void)
 			case MA_CONTINUE:
 				G.score += G.time_bonus;
 				G.time_left = G.time_bonus = 0;
-				go_to(GO_MAP, 0, WIPE_MARIO, WIPE_CIRCLE);
+				after_course();
 				break;
 			case MA_RETRY:
 				if (menu_current() == MN_TIMEUP) {
@@ -1675,7 +1991,7 @@ int main(void)
 			}
 		}
 
-		if (down & KEY_START) {
+		if ((down & KEY_START) && !staff_on()) {
 			menu_open(MN_PAUSE, &md);
 			audio_sfx(SFX_PAUSE);
 			continue;
@@ -1685,9 +2001,12 @@ int main(void)
 			snprintf(g_msg, sizeof g_msg, "%s", act3d_status());
 		}
 
-		g_threw = false;
-		update_play(held, down);
-		act3d_player_step(&G.pl, g_threw);
+		for (int i = 0; i < steps && !G.want_menu && (T.phase == T_IDLE || T.phase == T_UNCOVER); i++) {
+			g_threw = false;
+			update_play(held, i ? 0 : down);
+			act3d_player_step(&G.pl, g_threw);
+		}
+		act3d_headless = lock_locked() && G.clear_timer > 0 && G.goal >= 0 && G.pl.goal >= GOAL_FRONT;   // as he turns to the front
 		if (G.want_menu) {
 			md.lives = G.lives; md.score = G.score; md.stars = G.stars;
 			md.time_left = G.time_left; md.time_bonus = G.time_bonus;

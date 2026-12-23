@@ -36,7 +36,7 @@ bool u8_open_file(U8Arc *a, const char *path)
 	long n = ftell(f);
 	fseek(f, 0, SEEK_SET);
 	unsigned char *b = malloc(n);
-	if (!b || fread(b, 1, n, f) != (size_t)n) {
+	if (!b || vault_read(f, b, (size_t)n) != (size_t)n) {
 		free(b);
 		fclose(f);
 		return false;

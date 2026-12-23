@@ -55,12 +55,7 @@ u32 items_update(Items *s, CollMap *m, Player *p)
 		} else {
 			if (it->vy >= 0 && it->vy <= 1.0f)
 				coll_carry(m, &it->x, &it->y, I_HALF_W, I_HEIGHT);
-			float nx = it->x + it->vx;
-			if (coll_box_wall(m, nx, it->y, I_HALF_W, I_HEIGHT)) {
-				it->vx = -it->vx;
-				nx = it->x;
-			}
-			it->x = nx;
+			it->vx = coll_walk(m, &it->x, it->y, it->vx, I_HALF_W, I_HEIGHT);
 			it->vy += I_GRAVITY;
 			if (it->vy > I_FALL_MAX) it->vy = I_FALL_MAX;
 			float ny = it->y + it->vy;

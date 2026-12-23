@@ -51,6 +51,7 @@ typedef struct {
 // Draws the model as often as it takes to fill the width of the screen.
 void r3d_backdrop(R3DModel *r, const R3DBackdrop *p);
 
+void r3d_black(R3DModel *m, const char *material);     // all black from now on
 void r3d_bounds(const R3DModel *m, float lo[2], float hi[2]);
 
 typedef struct {
@@ -87,12 +88,31 @@ void r3d_draw_attached(R3DModel *body, R3DModel *head, const char *attach, const
 void r3d_draw_live(R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a, float frame,
                    BrLive *live, float w, const R3DPlace *p);
 
+// --- the story scenes: everything stands where its own bones put it, seen from the front
+// without perspective. Models loaded for them are posed by the GPU and only drawn here.
+R3DModel *r3d_film_load(const char *arc_path, const char *brres, const char *model);
+// The animation of the model's pictures by that name (free it with brtexanim_free).
+BrTexAnim *r3d_film_pictures(R3DModel *r, const char *name);
+// A view `height` units high with (cx, cy) in its middle; end it with r3d_end().
+void r3d_begin_film(int w, int h, float cx, float cy, float height);
+// Where the models drawn from here on stand (3x4, row-major) and how far that turns them,
+// for the light; NULL: where their own bones put them.
+void r3d_film_at(const float m[12], float yaw_deg);
+// clear: only the see-through parts, else only the solid ones (draw those of every model first).
+void r3d_film_draw(R3DModel *r, const BrAnim *a, float frame, const BrTexAnim *pics, bool lit, bool clear);
+// Smoke and sparks of a film: triangles in the scene's units, facing the viewer. A run is
+// blended from `dark` (where the picture is black) to the vertices' colour (white).
+typedef struct { int first, count; uint32_t dark; bool add; } FilmPuffs;
+void r3d_film_puffs(C3D_Tex *tex, const BrVert *v, const FilmPuffs *run, int n);
+
 // --- perspective drawing in world space (the world map). Units are the model's own.
 // Starts a 3D pass looking from `eye` at `at` (y up); end it with r3d_end().
 void r3d_begin_world(int w, int h, const float eye[3], const float at[3], float fovy_deg,
                      float znear, float zfar);
 // Draw the model's bind pose where it was authored. The posed vertices are kept
 // on the GPU side after the first call, so big static scenery is cheap.
+// The theme whose light falls on actors from here on; 0: none in particular.
+void r3d_area_light(int theme);
 void r3d_draw_static(R3DModel *m, const float tint[4]);
 // Materials by index (the map hides the roads that are not open yet).
 int r3d_material_count(const R3DModel *m);

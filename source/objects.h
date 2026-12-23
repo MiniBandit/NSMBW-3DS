@@ -89,11 +89,13 @@ void objects_exit(void);   // frees the cached rolling hill textures
 void objects_add_pswitch(Objects *s, int tx, int ty);
 // Before player_update: move platforms (and the player standing on one).
 void objects_move(Objects *s, Player *p, float cam_x, float cam_y);
+void objects_arrive(Objects *s, int ent);   // through entrance ent: turns a hill's slot to it
 // After player_update: platform landing, pickups, hazards.
 void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
                     ObjEvents *ev);
 // Things that sit behind the main layer (piranha plants in pipes).
 void objects_preload(const Objects *s);   // loads the models this area needs
+void objects_draw_coins(const Objects *s, const u16 *map, float cam_x, float cam_y, u32 frame);   // of one tile layer
 void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame);
 void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame);
 // Water / lava, drawn over everything.

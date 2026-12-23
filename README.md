@@ -12,7 +12,8 @@ Wii (USA) as a disc image (ISO, WBFS, RVZ or NKit).
 1. Download the builder from the
    [latest release](https://github.com/MiniBandit/NSMBW-3DS/releases/latest) and unzip it.
 2. Double-click `Build NSMBW CIA.bat` (Windows) or `Build NSMBW CIA.command` (macOS), and
-   drag your disc image into the window. `HOW TO BUILD.txt` has the details.
+   drag your disc image into the window. It asks for your 3DS's code unless that 3DS's SD
+   card is in the computer; `HOW TO BUILD.txt` says how to see it.
 3. Install `build/nsmbw3ds.cia` with FBI.
 
 After that you don't have to build again for every version: install the small
@@ -20,7 +21,8 @@ After that you don't have to build again for every version: install the small
 keeps your saves and the game files already on the console. A release says so when it
 needs a full build instead.
 
-The CIA you build holds files from your disc. Keep it to yourself.
+The CIA you build holds files from your disc. Keep it to yourself. It is made for your own
+3DS (up to three): on any other it stops after the first course.
 
 This is unfinished: `docs/ROADMAP.md` lists what works and what is missing.
 

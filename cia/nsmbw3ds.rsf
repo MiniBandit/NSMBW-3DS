@@ -2,7 +2,7 @@
 BasicInfo:
   Title                   : "NSMBW 3DS"
   ProductCode             : "CTR-H-NSMW"
-  Logo                    : Homebrew
+  Logo                    : Nintendo   # the usual start-up screen; own ones can crash the HOME Menu
 
 RomFs:
   RootPath                : "$(APP_ROMFS)"
@@ -28,7 +28,7 @@ AccessControlInfo:
     - CategorySystemApplication
     - DirectSdmc
   MemoryType              : Application
-  SystemMode              : 64MB
+  SystemMode              : 80MB
   IdealProcessor          : 0
   AffinityMask            : 1
   Priority                : 16

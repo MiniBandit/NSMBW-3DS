@@ -43,6 +43,7 @@ class Brsar:
         self.sounds = {}
         self.volume = {}      # sound -> 0..127
         self.seq_bank = {}
+        self.streams = {}     # sound -> name of its stream file
         banks = self.ref(b, b + 8)
         self.bank_file = []
         for i in range(u32(d, banks)):
@@ -57,6 +58,10 @@ class Brsar:
             name = self.names[sid] if sid < len(self.names) else f"#{i}"
             self.sounds[name] = (fid, stype, idx)
             self.volume[name] = d[o + 0x14]
+            if stype == 2:
+                e = self.ref(b, self.ref(b, files + 4 + 8 * fid) + 0xC)
+                if e:
+                    self.streams[name] = d[e:d.index(b"\0", e)].decode("ascii").split("/")[-1].removesuffix(".brstm")
             if stype == 1 and det:
                 self.seq_bank[name] = u32(d, det + 4)
         self.items = {}   # file id -> (rwsd offset, size, rwar offset, size)

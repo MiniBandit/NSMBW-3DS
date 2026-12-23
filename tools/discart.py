@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""HOME Menu icon, banner picture and start-up picture, converted from the title logo
+"""HOME Menu icon and banner picture, converted from the title logo
 in the disc's own channel banner (files/opening.bnr). The results go to the build
 folder, which git ignores: they are the game's art and must never be committed.
 
-Usage: discart.py opening.bnr outdir      -> icon.png, banner.png, banner.wav, splash.bin"""
+Usage: discart.py opening.bnr outdir      -> icon.png, banner.png, banner.wav"""
 import os
 import struct
 import sys
@@ -104,12 +104,6 @@ def main():
     os.makedirs(out, exist_ok=True)
     centred(sky(48, 48), fit(logo, 46, 46)).convert("RGB").save(os.path.join(out, "icon.png"))
     centred(Image.new("RGBA", (256, 128)), fit(logo, 240, 116)).save(os.path.join(out, "banner.png"))
-    splash = centred(Image.new("RGBA", (400, 240), (0, 0, 0, 255)), fit(logo, 330, 180)).convert("RGB")
-    # the screen's own order: columns from the left, each from the bottom up, BGR
-    r, g, b = splash.split()
-    turned = Image.merge("RGB", (b, g, r)).transpose(Image.ROTATE_270)
-    with open(os.path.join(out, "splash.bin"), "wb") as f:
-        f.write(turned.tobytes())
     with wave.open(os.path.join(out, "banner.wav"), "wb") as f:      # silent
         f.setnchannels(2)
         f.setsampwidth(2)

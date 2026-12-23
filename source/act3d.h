@@ -16,6 +16,7 @@ const char *act3d_status(void);  // for the bottom screen
 
 // The player's animation: a new start, and one step of the game (threw: a fireball).
 void act3d_player_reset(void);
+extern bool act3d_headless;         // Mario without his head (lockscreen.h)
 const char *act3d_player_pose(void);      // the name of the animation he is in
 void act3d_player_step(const Player *p, bool threw);
 // Player at world feet (x, y) minus the camera.
@@ -59,6 +60,7 @@ typedef enum {
 	A3_BULLET, A3_BOO, A3_BOO_SHY, A3_PODOBOO,
 	A3_MIDWAY_ON, A3_MIDWAY_SWING,
 	A3_GOAL_FLAG, A3_GOAL_SECRET, A3_GOAL_DOWN, A3_GOAL_SECRET_DOWN, A3_GOAL_BASE, A3_GOAL_FORT,
+	A3_GOAL_BASE_SECRET, A3_GOAL_FORT_SECRET,
 	A3_BLUE_COIN, A3_PSWITCH, A3_PSWITCH_DOWN,
 	A3_SIGN,             // tick: which frame, i.e. which way it points
 	A3_BOSS,             // + A3_BOSS_POSES * boss + pose

@@ -30,6 +30,11 @@ const PlayerAnimDef PLAYER_ANIMS[PA_COUNT] = {
 	[PA_SWIM_FIRE]  = { "swim_fire_at",  true,  1.2f,  0 },
 	[PA_POLE_START] = { "goal_start",    true,  0.5f,  5 },
 	[PA_POLE]       = { "goal_wait",     false, 1.0f,  5 },
+	[PA_GOAL_POSE]  = { "goal_pose",     true,  1.0f,  5 },
+	[PA_GOAL_HOP]   = { "goal_jump",     true,  1.0f,  3 },
+	[PA_GOAL_LAND]  = { "goal_jump_ed",  true,  1.0f,  0 },
+	[PA_LOOK]       = { "waitL3",        false, 1.0f,  5 },
+	[PA_GOAL_CAP]   = { "goal_puton_cap", true, 1.0f,  5 },
 	[PA_NET]        = { "net_wait",      false, 1.0f,  0 },
 	[PA_NET_UP]     = { "net_walk1",     false, 1.5f,  0 },
 	[PA_NET_SIDE]   = { "net_walk2",     false, 1.5f,  0 },
@@ -126,6 +131,11 @@ void player_anim_step(PlayerAnim *m, const Player *p, const float frames[PA_COUN
 		want = m->yaw = 90.0f;
 		if (m->id != PA_POLE)
 			set(m, m->id == PA_POLE_START && ended(m, frames) ? PA_POLE : PA_POLE_START);
+	} else if (p->goal && p->goal < GOAL_WALK) {      // off the pole, then to the front
+		want = p->goal == GOAL_POSE ? 90.0f : p->goal >= GOAL_FRONT ? 0 : 67.5f;
+		step = 5.625f;
+		set(m, p->goal == GOAL_POSE ? PA_GOAL_POSE : p->goal == GOAL_HOP ? PA_GOAL_HOP :
+		       p->goal == GOAL_LANDED ? PA_GOAL_LAND : p->goal == GOAL_FRONT ? PA_WAIT : PA_GOAL_CAP);
 	} else if (p->dead) {
 		want = m->yaw = 0;
 		set(m, PA_DEAD);
@@ -182,6 +192,8 @@ void player_anim_step(PlayerAnim *m, const Player *p, const float frames[PA_COUN
 		;                                   // it finishes, also while walking
 	} else if (v > 0) {
 		ground(m, v);
+	} else if (p->looks) {
+		set(m, PA_LOOK);
 	} else if (m->air) {
 		set(m, m->combo ? PA_LAND_B : PA_LAND);
 	} else if (m->id == PA_TURN) {

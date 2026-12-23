@@ -13,6 +13,8 @@
 typedef struct {
 	char magic[4];
 	u32 rate, samples, loop_start, loop_byte, bytes;   // bytes per channel
+	u32 loops;                                         // starts again at loop_start?
+	float volume;                                      // how loud the game plays it, 0 to 1
 } MusHeader;
 
 typedef struct {
@@ -30,8 +32,41 @@ static u8 *g_data[2];
 static ndspWaveBuf g_buf[2][2];
 static ndspAdpcmData g_start[2], g_loop[2];
 
+// A track starts with its first seconds in memory; the rest follows, a piece a picture.
+#define FIRST_PART (128 * 1024)      // of each channel: about 7 seconds
+#define NEXT_PART  (48 * 1024)
+static FILE *g_rest;
+static long g_rest_base;
+static u32 g_have[2];
+
+static bool read_part(int ch, u32 n)
+{
+	if (n > g_hd.bytes - g_have[ch])
+		n = g_hd.bytes - g_have[ch];
+	u8 *to = g_data[ch] + g_have[ch];
+	if (fseek(g_rest, g_rest_base + (long)(ch * g_hd.bytes + g_have[ch]), SEEK_SET) || vault_read(g_rest, to, n) != n)
+		return false;
+	DSP_FlushDataCache(to, n);
+	g_have[ch] += n;
+	return true;
+}
+
+void audio_update(void)
+{
+	if (!g_rest)
+		return;
+	int ch = g_have[1] < g_have[0];
+	if (g_have[ch] >= g_hd.bytes || !read_part(ch, NEXT_PART)) {
+		fclose(g_rest);
+		g_rest = NULL;
+	}
+}
+
 static void free_track(void)
 {
+	if (g_rest)
+		fclose(g_rest);
+	g_rest = NULL;
 	for (int ch = 0; ch < 2; ch++) {
 		ndspChnWaveBufClear(ch);
 		if (g_data[ch])
@@ -50,15 +85,20 @@ static bool load_track(int id)
 	if (!f)
 		return false;
 	MusChannel mc[2];
-	bool ok = fread(&g_hd, sizeof g_hd, 1, f) == 1 && memcmp(g_hd.magic, "MUS1", 4) == 0 &&
+	bool ok = fread(&g_hd, sizeof g_hd, 1, f) == 1 && memcmp(g_hd.magic, "MUS2", 4) == 0 &&
 	          fread(mc, sizeof mc, 1, f) == 1 && g_hd.bytes > 0;
 	for (int ch = 0; ok && ch < 2; ch++) {
 		g_data[ch] = linearAlloc(g_hd.bytes);
-		ok = g_data[ch] && fread(g_data[ch], 1, g_hd.bytes, f) == g_hd.bytes;
-		if (ok)
+		ok = g_data[ch] != NULL;
+		if (ok) {                // silent, should the music ever overtake the loading
+			memset(g_data[ch], 0, g_hd.bytes);
 			DSP_FlushDataCache(g_data[ch], g_hd.bytes);
+		}
 	}
-	fclose(f);
+	g_rest = f;
+	g_rest_base = ftell(f);
+	g_have[0] = g_have[1] = 0;
+	ok = ok && read_part(0, FIRST_PART) && read_part(1, FIRST_PART);
 	if (!ok) {
 		free_track();
 		return false;
@@ -70,7 +110,7 @@ static bool load_track(int id)
 		ndspChnSetFormat(ch, NDSP_FORMAT_ADPCM);
 		ndspChnSetAdpcmCoefs(ch, (u16 *)mc[ch].coefs);
 		float mix[12] = {0};
-		mix[ch] = g_vol[0];   // channel 0 left, 1 right
+		mix[ch] = g_vol[0] * g_hd.volume;   // channel 0 left, 1 right
 		ndspChnSetMix(ch, mix);
 		g_start[ch] = (ndspAdpcmData){ .index = mc[ch].start_ps };
 		g_loop[ch] = (ndspAdpcmData){ .index = mc[ch].loop_ps,
@@ -86,7 +126,7 @@ static bool load_track(int id)
 		g_buf[ch][n].data_adpcm = g_data[ch] + g_hd.loop_byte;
 		g_buf[ch][n].nsamples = g_hd.samples - g_hd.loop_start;
 		g_buf[ch][n].adpcm_data = g_hd.loop_start > 0 ? &g_loop[ch] : &g_start[ch];
-		g_buf[ch][n].looping = true;
+		g_buf[ch][n].looping = g_hd.loops != 0;
 	}
 	g_id = id;
 	return true;
@@ -95,7 +135,7 @@ static bool load_track(int id)
 // ---------------------------------------------------------------- effects
 
 #define SFX_CH0 2          // channels 0-1 are the music
-#define SFX_CHANNELS 6
+#define SFX_CHANNELS 14
 
 static const char *const sfx_files[SFX_COUNT] = {
 #define X(id, name) name,
@@ -108,30 +148,36 @@ static float g_sfx_rate[SFX_COUNT];
 static ndspWaveBuf g_sfx_buf[SFX_CHANNELS];
 static int g_sfx_next;
 
+static s16 *load_pcm(const char *path, u32 *len, float *rate, bool linear)
+{
+	FILE *f = data_fopen(path);
+	if (!f)
+		return NULL;
+	char magic[4];
+	u32 n;
+	s16 *pcm = NULL;
+	if (fread(magic, 4, 1, f) == 1 && memcmp(magic, "PCM1", 4) == 0 &&
+	    fread(rate, 4, 1, f) == 1 && fread(&n, 4, 1, f) == 1 && n > 0 && n < 1000000) {
+		pcm = linear ? linearAlloc(n * 2) : malloc(n * 2);
+		if (pcm && vault_read(f, pcm, n * 2) == n * 2) {
+			if (linear)
+				DSP_FlushDataCache(pcm, n * 2);
+			*len = n;
+		} else if (pcm) {
+			linear ? linearFree(pcm) : free(pcm);
+			pcm = NULL;
+		}
+	}
+	fclose(f);
+	return pcm;
+}
+
 static void load_sfx(void)
 {
 	for (int i = 0; i < SFX_COUNT; i++) {
 		char path[64];
 		snprintf(path, sizeof path, "romfs:/sfx/%s.pcm", sfx_files[i]);
-		FILE *f = data_fopen(path);
-		if (!f)
-			continue;
-		char magic[4];
-		float rate;
-		u32 n;
-		if (fread(magic, 4, 1, f) == 1 && memcmp(magic, "PCM1", 4) == 0 &&
-		    fread(&rate, 4, 1, f) == 1 && fread(&n, 4, 1, f) == 1 && n > 0 && n < 400000) {
-			g_sfx[i] = linearAlloc(n * 2);
-			if (g_sfx[i] && fread(g_sfx[i], 2, n, f) == n) {
-				DSP_FlushDataCache(g_sfx[i], n * 2);
-				g_sfx_len[i] = n;
-				g_sfx_rate[i] = rate;
-			} else if (g_sfx[i]) {
-				linearFree(g_sfx[i]);
-				g_sfx[i] = NULL;
-			}
-		}
-		fclose(f);
+		g_sfx[i] = load_pcm(path, &g_sfx_len[i], &g_sfx_rate[i], true);
 	}
 	for (int c = 0; c < SFX_CHANNELS; c++) {
 		int ch = SFX_CH0 + c;
@@ -144,21 +190,98 @@ static void load_sfx(void)
 	}
 }
 
-void audio_sfx(int id)
+static int play_pcm(s16 *pcm, u32 len, float rate)
 {
-	if (!g_ok || id < 0 || id >= SFX_COUNT || !g_sfx[id])
-		return;
 	int c = g_sfx_next;
-	g_sfx_next = (g_sfx_next + 1) % SFX_CHANNELS;
+	for (int k = 0; k < SFX_CHANNELS; k++) {       // a channel that is free, else the oldest
+		int i = (g_sfx_next + k) % SFX_CHANNELS;
+		if (g_sfx_buf[i].status == NDSP_WBUF_FREE || g_sfx_buf[i].status == NDSP_WBUF_DONE) {
+			c = i;
+			break;
+		}
+	}
+	g_sfx_next = (c + 1) % SFX_CHANNELS;
 	int ch = SFX_CH0 + c;
 	ndspChnWaveBufClear(ch);
-	ndspChnSetRate(ch, g_sfx_rate[id]);
+	ndspChnSetRate(ch, rate);
 	ndspWaveBuf *b = &g_sfx_buf[c];
 	memset(b, 0, sizeof *b);
-	b->data_pcm16 = g_sfx[id];
-	b->nsamples = g_sfx_len[id];
+	b->data_pcm16 = pcm;
+	b->nsamples = len;
 	b->looping = false;
 	ndspChnWaveBufAdd(ch, b);
+	return c;
+}
+
+void audio_sfx(int id)
+{
+	if (g_ok && id >= 0 && id < SFX_COUNT && g_sfx[id])
+		play_pcm(g_sfx[id], g_sfx_len[id], g_sfx_rate[id]);
+}
+
+// The story scenes' sounds wait in ordinary memory. One that is played is copied to where
+// the sound chip can read it, and the copy goes when its channel is done with it.
+static struct { int id; s16 *pcm; u32 len; float rate; } g_film[AUDIO_FILM_MAX];
+static int g_nfilm;
+static s16 *g_copy[SFX_CHANNELS];
+
+static void free_copies(bool all)
+{
+	for (int c = 0; c < SFX_CHANNELS; c++)
+		if (g_copy[c] && (all || g_sfx_buf[c].data_pcm16 != g_copy[c] || g_sfx_buf[c].status == NDSP_WBUF_DONE)) {
+			linearFree(g_copy[c]);
+			g_copy[c] = NULL;
+		}
+}
+
+void audio_film_load(const int *ids, int n)
+{
+	audio_film_free();
+	for (int i = 0; g_ok && i < n && g_nfilm < AUDIO_FILM_MAX; i++) {
+		char path[64];
+		snprintf(path, sizeof path, "romfs:/film/%d.pcm", ids[i]);
+		s16 *pcm = load_pcm(path, &g_film[g_nfilm].len, &g_film[g_nfilm].rate, false);
+		if (!pcm)
+			continue;
+		g_film[g_nfilm].id = ids[i];
+		g_film[g_nfilm++].pcm = pcm;
+	}
+}
+
+void audio_film_play(int id)
+{
+	free_copies(false);
+	for (int i = 0; i < g_nfilm; i++) {
+		if (g_film[i].id != id)
+			continue;
+		s16 *pcm = linearAlloc(g_film[i].len * 2);
+		if (!pcm)
+			return;
+		memcpy(pcm, g_film[i].pcm, g_film[i].len * 2);
+		DSP_FlushDataCache(pcm, g_film[i].len * 2);
+		int c = play_pcm(pcm, g_film[i].len, g_film[i].rate);
+		if (g_copy[c])
+			linearFree(g_copy[c]);
+		g_copy[c] = pcm;
+	}
+}
+
+void audio_film_stop(void)
+{
+	if (!g_nfilm)
+		return;
+	for (int c = 0; c < SFX_CHANNELS; c++)
+		ndspChnWaveBufClear(SFX_CH0 + c);
+	svcSleepThread(10 * 1000 * 1000);        // the sound chip works a few ms ahead
+	free_copies(true);
+}
+
+void audio_film_free(void)
+{
+	audio_film_stop();
+	for (int i = 0; i < g_nfilm; i++)
+		free(g_film[i].pcm);
+	g_nfilm = 0;
 }
 
 void audio_sfx_stop(int id)
@@ -227,7 +350,7 @@ void audio_volume(int music, int sound)
 	for (int ch = 0; ch < SFX_CH0 + SFX_CHANNELS; ch++) {
 		float mix[12] = {0};
 		if (ch < SFX_CH0)
-			mix[ch] = g_vol[0];
+			mix[ch] = g_vol[0] * g_hd.volume;
 		else
 			mix[0] = mix[1] = 0.9f * g_vol[1];
 		ndspChnSetMix(ch, mix);

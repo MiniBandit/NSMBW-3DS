@@ -113,10 +113,8 @@ static void walk_physics(Extra *e, CollMap *cm, float speed)
 		e->y = ny;
 	}
 	float vx = e->left ? -speed : speed;
-	if (coll_box_wall(cm, e->x + vx, e->y, half_w(e), height(e)))
-		e->left = !e->left;
-	else
-		e->x += vx;
+	if (vx != 0)
+		e->left = coll_walk(cm, &e->x, e->y, vx, half_w(e), height(e)) < 0;
 }
 
 void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *ev)

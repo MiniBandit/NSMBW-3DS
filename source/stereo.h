@@ -10,4 +10,6 @@ void stereo_eye(bool right);         // the eye drawn from here on
 bool stereo_second(void);            // drawing the right eye: nothing may move on
 void stereo_depth(float px);         // depth of what follows: 0 = the screen, more = behind it
 float stereo_shift(void);            // that depth in pixels sideways, for this eye
+void stereo_zoom(float k);            // the side view, drawn at k times its size from the next stereo_depth on
+float stereo_zoomed(void);
 float stereo_side(void);             // -slider (left eye), +slider (right eye), 0 when off

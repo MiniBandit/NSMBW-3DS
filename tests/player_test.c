@@ -244,6 +244,67 @@ int main(void)
 	run(&p, 0, 10);
 	assert(p.vy < 1 && p.vy >= 0);
 	assert(!(player_update(&p, &M, KEY_R, KEY_R) & PLAYER_EV_TWIRL));
+	// a rolling hill with a slot in it (1-1): he falls in, lands on the pipe's mouth 48 units
+	// down, stays between the walls while it turns, and can jump out again
+	for (int slots = 1; slots <= 8; slots += 7) {
+		Mover hill = { .round = true, .cx = 2000, .cy = 700, .r = 600, .omega = 0, .slots = slots, .ang = 0 };
+		CollMap hm = { cells, heights, W, H, &hill, 1 };
+		assert(coll_ground(&hm, 2100, 90, 200) > 0);            // the rim beside it
+		assert(coll_ground(&hm, 2000, 90, 130) < 0);            // open
+		player_init(&p, 2000, 60);
+		for (int i = 0; i < 60; i++)
+			player_update(&p, &hm, 0, 0);
+		assert(p.on_ground);
+		NEAR(p.y, 100 + 48 * 1.5f);
+		for (int i = 0; i < 40; i++)                            // the walls hold him
+			player_update(&p, &hm, KEY_RIGHT, 0);
+		assert(p.on_ground && p.x > 2000 && p.x < 2024 && p.y > 150);
+		hill.omega = 0.0008f;
+		for (int i = 0; i < 300; i++) {
+			hill.ang += hill.omega;
+			player_update(&p, &hm, 0, 0);
+			float dx = p.x - 2000 - 528 * sinf(hill.ang);
+			if (fabsf(dx) > 30 || p.y > 700 - 528 * cosf(hill.ang) + 12) {
+				printf("slot: frame %d, %f across, y %f\n", i, dx, p.y);
+				return 1;
+			}
+		}
+		player_update(&p, &hm, KEY_A, KEY_A);
+		float up = p.y;
+		for (int i = 0; i < 30; i++) {
+			player_update(&p, &hm, KEY_A, 0);
+			up = fminf(up, p.y);
+		}
+		assert(up < 700 - 600 * cosf(hill.ang));
+		// walking across: he drops into it from the rim
+		hill.ang = hill.omega = 0;
+		player_init(&p, 1900, 700 - sqrtf(600 * 600 - 100 * 100));
+		for (int i = 0; i < 120; i++)
+			player_update(&p, &hm, KEY_RIGHT, 0);
+		assert(p.y > 150 && p.x > 1970 && p.x < 2030);
+	}
+	// walkers: turn at a wall once, stand still when shut in, walk out of what they stand in
+	memset(cells, 0, 30 * W * sizeof *cells);
+	for (int y = 25; y < 30; y++)
+		cells[y * W + 20] = cells[y * W + 30] = C_SOLID;
+	float gx = 25 * TILE_PX, gv = 0.75f;
+	int turns = 0;
+	for (int i = 0; i < 2000; i++) {
+		float v = coll_walk(&M, &gx, 30 * TILE_PX, gv, 10, 22);
+		turns += v != gv;
+		gv = v;
+	}
+	assert(turns >= 5 && turns <= 8);
+	for (int y = 25; y < 30; y++)
+		cells[y * W + 21] = cells[y * W + 23] = C_SOLID;
+	gx = 22 * TILE_PX + 12;
+	gv = 6;
+	for (int i = 0; i < 20; i++)
+		assert(coll_walk(&M, &gx, 30 * TILE_PX, gv, 11, 22) == gv);
+	gx = 24 * TILE_PX + 4;                                    // its back is in the wall
+	gv = 0.75f;
+	for (int i = 0; i < 20; i++)
+		assert(coll_walk(&M, &gx, 30 * TILE_PX, gv, 10, 22) == gv);
 	puts("player ok");
 	return 0;
 }

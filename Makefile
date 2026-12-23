@@ -19,7 +19,7 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/playeranim.c source/enemies.c source/critters.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/gimmick.c source/rail.c source/backdrop.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/config.c source/unpack.c source/menus.c source/screens.c source/hud.c source/msgtext.c source/wm3d.c source/wmgraph.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/stereo.c source/screen.c source/act3d.c source/demo.c
+SOURCES := source/main.c source/player.c source/playeranim.c source/enemies.c source/critters.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/gimmick.c source/rail.c source/backdrop.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/config.c source/unpack.c source/menus.c source/screens.c source/hud.c source/msgtext.c source/wm3d.c source/wmgraph.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/stereo.c source/screen.c source/act3d.c source/heap.c source/vault.c source/lockscreen.c source/movie.c source/filmcue.c source/filmfx.c source/staff.c source/rooftop.c source/demo.c
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES))
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
@@ -36,7 +36,7 @@ endif
 CFLAGS  += -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS  += $(INCLUDES)
 
-LDFLAGS := -specs=3dsx.specs -L$(DEVKITPRO)/libctru/lib
+LDFLAGS := -specs=3dsx.specs -Wl,--wrap=__system_allocateHeaps -L$(DEVKITPRO)/libctru/lib
 LDLIBS  := -lcitro2d -lcitro3d -lctru -lm
 
 ELF := $(BUILD)/$(TARGET).elf
@@ -74,7 +74,7 @@ $(BUILD)/audio.o: source/audio.h
 # Course music: every stream the courses use, as DSP-ADPCM (the 3DS DSP
 # plays the Wii's codec natively) -> romfs/music/<zone music id>.mus
 MUSSTAMP := $(BUILD)/music.stamp
-$(MUSSTAMP): tools/mkmusic.py tools/brstm.py | $(BUILD)
+$(MUSSTAMP): tools/mkmusic.py tools/brstm.py tools/brsar.py | $(BUILD)
 	$(PY) tools/mkmusic.py --romfs $(ROMFS)/music
 	touch $@
 
@@ -117,7 +117,14 @@ $(GEN)/r3d.shbin: source/r3d.v.pica | $(BUILD)
 $(GEN)/r3d_shbin.h: $(GEN)/r3d.shbin tools/shbin2h.py
 	$(PY) tools/shbin2h.py $< $@ r3d_shbin
 
-$(BUILD)/r3d.o: $(GEN)/r3d_shbin.h source/r3d.h source/brres.h source/gxtex.h source/u8arc.h source/layout.h
+$(GEN)/skin.shbin: source/skin.v.pica | $(BUILD)
+	@mkdir -p $(GEN)
+	$(TOOLS)/picasso -o $@ $<
+
+$(GEN)/skin_shbin.h: $(GEN)/skin.shbin tools/shbin2h.py
+	$(PY) tools/shbin2h.py $< $@ skin_shbin
+
+$(BUILD)/r3d.o: $(GEN)/r3d_shbin.h $(GEN)/skin_shbin.h source/r3d.h source/brres.h source/gxtex.h source/u8arc.h source/layout.h
 $(BUILD)/act3d.o: source/act3d.h source/r3d.h source/player.h
 $(BUILD)/enemies.o: source/act3d.h
 $(BUILD)/ui2.o: source/ui2.h source/uicore.h source/player.h
@@ -138,7 +145,7 @@ ROMFS   := $(BUILD)/romfs
 LVSTAMP := $(BUILD)/levels.stamp
 
 # (mklevels.py needs numpy + Pillow: pip3 install numpy pillow)
-$(GEN)/lv.stamp: tools/mklevels.py tools/rails.py tools/render_bg.py tools/brres.py tools/render.py | $(BUILD)
+$(GEN)/lv.stamp: tools/mklevels.py tools/arealight.py tools/course.py tools/rails.py tools/render_bg.py tools/brres.py tools/render.py | $(BUILD)
 	$(PY) tools/mklevels.py --outdir $(ROMFS)/lv --pngdir $(GEN)/lv
 	touch $@
 
@@ -153,23 +160,29 @@ $(BUILD)/objects.o: source/objects.h source/level.h source/spr.h $(GEN)/spr.t3x
 SFXSTAMP := $(BUILD)/sfx.stamp
 $(SFXSTAMP): tools/mksfx.py tools/rseq.py tools/brsar.py tools/brstm.py source/audio.h | $(BUILD)
 	$(PY) tools/mksfx.py --outdir $(ROMFS)/sfx
+	$(PY) tools/mksfx.py --film $(ROMFS)/film
+	touch $@
+
+# The smoke and fireworks of the story scenes, and the credits.
+FXSTAMP := $(BUILD)/fx.stamp
+$(FXSTAMP): tools/mkfx.py tools/mkstaff.py tools/brres.py | $(BUILD)
+	mkdir -p $(ROMFS)/film
+	$(PY) tools/mkfx.py extracted/files/Effect $(ROMFS)/film/demo.fx $(GEN)/demo_fx.png
+	$(TEX3DS) -f la8 -z auto -o $(ROMFS)/film/demo_fx.t3x $(GEN)/demo_fx.png
+	$(PY) tools/mkstaff.py extracted/files/US/EngUS/staffroll/staffroll.bin extracted/files/Object $(ROMFS)/film/staff.bin $(GEN)/staff.png
+	$(TEX3DS) -f rgba5551 -z auto -o $(ROMFS)/film/staff.t3x $(GEN)/staff.png
 	touch $@
 
 SMDH := $(BUILD)/$(TARGET).smdh
-# Icon, banner and start-up picture from the disc's own channel banner.
+# Icon and banner from the disc's own channel banner.
 ART := $(BUILD)/art/icon.png
 $(ART): tools/discart.py extracted/files/opening.bnr | $(BUILD)
 	$(PY) tools/discart.py extracted/files/opening.bnr $(BUILD)/art
 
-SPLASH := $(ROMFS)/splash.bin
-$(SPLASH): $(ART)
-	mkdir -p $(ROMFS)
-	cp $(BUILD)/art/splash.bin $@
-
 $(SMDH): $(ART) | $(BUILD)
 	$(TOOLS)/smdhtool --create "NSMBW 3DS" "Homebrew port (own disc data)" "MiniBandit" $(ART) $@
 
-$(DSX): $(ELF) $(SMDH) $(SPLASH) $(SPRITES) $(LVSTAMP) $(MUSSTAMP) $(SFXSTAMP)
+$(DSX): $(ELF) $(SMDH) $(SPRITES) $(LVSTAMP) $(MUSSTAMP) $(SFXSTAMP) $(FXSTAMP)
 	$(DSXTOOL) $(ELF) $(DSX) --smdh=$(SMDH) --romfs=$(ROMFS)
 
 # Put the game files the program reads at runtime, and the .3dsx, on an SD card
@@ -188,7 +201,7 @@ MAKEROM    ?= $(firstword $(wildcard tools/bin/makerom tools/bin/makerom.exe) ma
 BANNERTOOL ?= $(firstword $(wildcard tools/bin/bannertool tools/bin/bannertool.exe) bannertool)
 CIA := $(BUILD)/$(TARGET).cia
 cia: $(CIA)
-$(CIA): $(DSX) cia/nsmbw3ds.rsf tools/ciafiles.py tools/sdcard.py
+$(CIA): $(DSX) cia/nsmbw3ds.rsf tools/ciafiles.py tools/sdcard.py tools/vault.py $(wildcard build/consoles.txt)
 	$(PY) tools/ciafiles.py $(ROMFS) extracted/files build/cia_romfs
 	$(BANNERTOOL) makebanner -i $(BUILD)/art/banner.png -a $(BUILD)/art/banner.wav -o $(GEN)/banner.bnr
 	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf cia/nsmbw3ds.rsf \

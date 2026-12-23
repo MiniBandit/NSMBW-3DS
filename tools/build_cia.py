@@ -238,6 +238,57 @@ def unpack(image):
     os.remove(mark)
 
 
+def choose_consoles(given=(), ask=input):
+    """Which 3DSes the build is for: from the command line, the SD card, or typed in. Only
+    their codes are kept (vault.py), in build/consoles.txt."""
+    import vault
+    codes = []
+
+    def add(new):
+        codes.extend(c for c in new if c not in codes)
+    for text in given:
+        code = vault.read_code(text)
+        if not code:
+            stop(f"{text} isn't a 3DS code. It has 16 letters and digits, like the 3DS shows it.")
+        add([code])
+    if not codes:
+        for card in vault.cards():
+            found = vault.codes_on(card)
+            if len(found) == 1:
+                say(f"found a 3DS's SD card at {card}; its code is {found[0]}")
+                add(found)
+            else:
+                say(f"the SD card at {card} has been in {len(found)} consoles, so type the code of yours")
+    before = vault.load_codes(ROOT)
+    if not codes:
+        say("the game is made to run on your own 3DS only (up to 3), so it needs that 3DS's code.")
+        if before:
+            say("Press Return to build for the same as last time:", ", ".join(before))
+        else:
+            say("Put its SD card in this computer and start again, or see the code on the 3DS: install")
+            say("NSMBW-3DS-Update.cia from the project's Releases page and start it.")
+        while len(codes) < vault.MOST:
+            try:
+                text = ask("Code of your 3DS: " if not codes else "Another 3DS? Its code, or just Return: ").strip()
+            except EOFError:
+                text = ""
+            if not text:
+                break
+            code = vault.read_code(text)
+            if code:
+                add([code])
+            else:
+                say("that isn't right: it has 16 letters and digits. Check it and type it again.")
+    codes = codes or before
+    if not codes:
+        stop("without a 3DS's code there is nothing to build.")
+    if len(codes) > vault.MOST:
+        stop(f"a build is for {vault.MOST} consoles at most.")
+    if codes != before:
+        vault.save_codes(ROOT, codes)
+    say("building for", ", ".join(codes))
+
+
 def scrub():
     """macOS puts "._" files next to every file on USB sticks and SD cards (exFAT, FAT)."""
     if sys.platform != "darwin":
@@ -324,6 +375,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=max(1, min(os.cpu_count() or 1, 8)))
     ap.add_argument("--check", action="store_true", help="only check that the tools are there")
     ap.add_argument("--unpacked", action="store_true", help="leave with 0 if the disc is unpacked, else 1")
+    ap.add_argument("--console", action="append", default=[], metavar="CODE", help="a 3DS to build for, by its code (up to 3)")
     args = ap.parse_args()
     if args.unpacked:
         sys.exit(not unpacked())
@@ -337,12 +389,13 @@ def main():
     if args.check:
         return
     unpack(args.image)
+    choose_consoles(args.console)
     with open(os.path.join(ROOT, "tools", "toolchain.json"), encoding="utf-8") as f:
         for name, spec in json.load(f).items():
             fetch_tool(name, spec)
     cia = build(dkp, max(1, args.jobs))
     say(f"done: {cia} ({os.path.getsize(cia) / 1e6:.0f} MB)")
-    say("Copy it to your SD card and install it with FBI. It holds files from your disc: don't share it.")
+    say("Copy it to your SD card and install it with FBI. It only runs on the 3DS it was made for, and holds files from your disc: don't share it.")
 
 
 if __name__ == "__main__":

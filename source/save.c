@@ -3,6 +3,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "save.h"
+#include "vault.h"
 
 #define SAVE_DIR "sdmc:/3ds/nsmbw-3ds"
 
@@ -74,6 +75,8 @@ void save_load(int file)
 
 void save_store(void)
 {
+	if (vault_state() == VAULT_LOCKED)      // the wrong console: the saves stay as they are
+		return;
 	mkdir("sdmc:/3ds", 0777);
 	mkdir(SAVE_DIR, 0777);
 	char path[96];

@@ -43,6 +43,7 @@ typedef struct Mover {
 	bool round, solid;
 	float x0, x1, top, bottom;
 	float cx, cy, r, omega;
+	int slots;           // round: slots cut into the rim, evenly spaced, the first turned by ang from the top
 	float dx, dy;        // how far it went this frame
 	// Tilted box (tilt): centre (cx, cy), half sizes, turned by ang (radians,
 	// clockwise), of which dang this frame. x0..bottom are its bounds. Solid.
@@ -50,6 +51,8 @@ typedef struct Mover {
 	float hw, hh, ang, dang;
 	int id;              // whose it is: 1 + the index in Gimmicks, 0 nobody asks
 } Mover;
+
+enum { GOAL_NONE, GOAL_POSE, GOAL_HOP, GOAL_LANDED, GOAL_FRONT, GOAL_CAP, GOAL_WALK };
 
 typedef struct {
 	float x, y;          // feet centre, world pixels
@@ -90,6 +93,9 @@ typedef struct {
 	bool carry;          // has something in his hands (its owner sets and clears this)
 	int throw_t;         // throwing it: frames so far, 0 not
 	int pole;            // sliding down the goal pole: frames so far
+	int goal;            // what he does after it (GOAL_*), and for how many frames
+	int goal_t;
+	bool looks;          // looks up at something in the distance (rooftop.h)
 	int star;            // frames of star invincibility left
 } Player;
 
@@ -137,6 +143,8 @@ Mover mover_tilted(float cx, float cy, float hw, float hh, float ang, float dx, 
 float coll_ground(const CollMap *m, float px, float from_y, float to_y);
 // True if a box (feet at x,y) overlaps a wall, ignoring the bottom step.
 bool coll_box_wall(const CollMap *m, float x, float y, float half_w, float height);
+// One step of vx for a walker; returns the speed to go on with: turned round at a wall ahead.
+float coll_walk(const CollMap *m, float *x, float y, float vx, float half_w, float height);
 // What stood at (x, y) before this frame's moves goes along with its platform.
 // Call it before the thing moves by itself. False if it stands on none.
 bool coll_carry(const CollMap *m, float *x, float *y, float half_w, float height);

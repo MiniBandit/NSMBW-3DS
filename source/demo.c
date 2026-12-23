@@ -6,6 +6,7 @@
 #include <string.h>
 #include <citro3d.h>
 #include "demo.h"
+#include "lockscreen.h"
 #include "stereo.h"
 
 #define DIR "sdmc:/3ds/nsmbw-3ds/demo/"
@@ -16,6 +17,7 @@ static int g_left;               // frames of the current command still to run
 static char g_shot[40];
 int demo_flag;
 float demo_tilt;                 // degrees to the right
+extern int demo_steps;
 float demo_slider;               // stands in for the 3D slider
 
 void demo_log(const char *fmt, ...)
@@ -71,12 +73,14 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 		else if (!strcmp(cmd, "flag")) demo_flag = atoi(a);
 		else if (!strcmp(cmd, "tilt")) demo_tilt = strtof(a, NULL);
 		else if (!strcmp(cmd, "slider")) demo_slider = strtof(a, NULL);
+		else if (!strcmp(cmd, "steps")) demo_steps = atoi(a);
 		else if (!strcmp(cmd, "press")) g_keys = keys_of(a), g_left = 2;
 		else if (!strcmp(cmd, "shot")) snprintf(g_shot, sizeof g_shot, "%s", a), g_left = 1;
 		else {
 			act = !strcmp(cmd, "course") ? DEMO_COURSE : !strcmp(cmd, "world") ? DEMO_WORLD :
 			      !strcmp(cmd, "warp") ? DEMO_WARP : !strcmp(cmd, "area") ? DEMO_AREA :
-			      !strcmp(cmd, "arrive") ? DEMO_ARRIVE : !strcmp(cmd, "state") ? DEMO_STATE : !strcmp(cmd, "clear") ? DEMO_CLEAR : !strcmp(cmd, "shell") ? DEMO_SHELL : !strcmp(cmd, "quit") ? DEMO_QUIT : DEMO_NONE;
+			      !strcmp(cmd, "arrive") ? DEMO_ARRIVE : !strcmp(cmd, "state") ? DEMO_STATE : !strcmp(cmd, "clear") ? DEMO_CLEAR : !strcmp(cmd, "shell") ? DEMO_SHELL :
+			      !strcmp(cmd, "movie") ? DEMO_MOVIE : !strcmp(cmd, "staff") ? DEMO_STAFF : !strcmp(cmd, "roof") ? DEMO_ROOF : !strcmp(cmd, "seek") ? DEMO_SEEK : !strcmp(cmd, "quit") ? DEMO_QUIT : DEMO_NONE;
 			if (act == DEMO_NONE)
 				continue;
 			demo_log("%s %s", cmd, a);
@@ -90,6 +94,20 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 	*held = g_keys;
 	g_prev = g_keys;
 	return act;
+}
+
+u64 demo_prof_t[DEMO_PROFS];
+const char *demo_prof_n[DEMO_PROFS];
+void demo_prof_log(const char *when)
+{
+	char line[300];
+	int n = snprintf(line, sizeof line, "time %s:", when);
+	for (int i = 0; i < DEMO_PROFS; i++) {
+		if (demo_prof_t[i] && n < (int)sizeof line - 40)
+			n += snprintf(line + n, sizeof line - (size_t)n, " %s %d", demo_prof_n[i], (int)(demo_prof_t[i] / 268111));
+		demo_prof_t[i] = 0;
+	}
+	demo_log("%s", line);
 }
 
 void demo_frame_end(void)
@@ -120,6 +138,22 @@ void demo_frame_end(void)
 	if (f)
 		fclose(f);
 	free(out);
+	}
+	if (lock_showing()) {              // this one says something on the bottom screen too
+		u16 h, w;
+		const u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &h, &w);
+		char path[96];
+		GSPGPU_InvalidateDataCache(fb, (u32)w * h * 3);
+		snprintf(path, sizeof path, DIR "%s_bottom.ppm", g_shot);
+		FILE *f = fopen(path, "wb");
+		if (f) {
+			fprintf(f, "P6 %d %d 255\n", w, h);
+			for (int i = 0; i < w * h; i++) {
+				const u8 *p = &fb[((i % w) * h + (h - 1 - i / w)) * 3];
+				fputc(p[2], f), fputc(p[1], f), fputc(p[0], f);
+			}
+			fclose(f);
+		}
 	}
 	demo_log("shot %s cpu %.1f ms gpu %.1f ms linear free %lu K", g_shot, C3D_GetProcessingTime(),
 	         C3D_GetDrawingTime(), (unsigned long)(linearSpaceFree() >> 10));

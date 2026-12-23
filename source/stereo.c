@@ -2,6 +2,7 @@
 #include <citro2d.h>
 
 static float g_slider, g_depth;
+static float g_zoom = 1.0f;
 static bool g_right;
 
 void stereo_frame(float slider)
@@ -17,10 +18,15 @@ bool stereo_second(void) { return g_right; }
 float stereo_side(void) { return g_right ? g_slider : -g_slider; }
 float stereo_shift(void) { return stereo_side() * g_depth; }
 
+void stereo_zoom(float k) { g_zoom = k; }
+float stereo_zoomed(void) { return g_zoom; }
+
 void stereo_depth(float px)
 {
 	g_depth = px;
 	C2D_ViewReset();
 	if (stereo_shift() != 0.0f)
 		C2D_ViewTranslate(stereo_shift(), 0.0f);
+	if (g_zoom != 1.0f)
+		C2D_ViewScale(g_zoom, g_zoom);
 }

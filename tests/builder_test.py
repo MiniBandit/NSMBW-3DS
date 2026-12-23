@@ -16,8 +16,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_cia  # noqa: E402
 import check_disc  # noqa: E402
+import ciafiles  # noqa: E402
 import fresh  # noqa: E402
 import host  # noqa: E402
+import vault  # noqa: E402
 
 
 def put(root, path, text="x"):
@@ -237,6 +239,59 @@ class Computer(Folder):
         out = subprocess.run([sys.executable, "-c", "import os,glob; print(os.listdir('.'), glob.glob('*'), [e.name for e in os.scandir('.')])"],
                              cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(out.stdout.strip(), "['a.png'] ['a.png'] ['a.png']", out.stderr)
+
+
+class Consoles(Folder):
+    A, B, C, D = (vault.code_of(x * 32) for x in "abcd")
+
+    def choose(self, given=(), typed=(), cards=()):
+        answers = iter(typed)
+        with mock.patch.object(build_cia, "ROOT", self.root), mock.patch.object(vault, "cards", return_value=list(cards)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            build_cia.choose_consoles(given, lambda _: next(answers))
+        return vault.load_codes(self.root)
+
+    def test_typed_with_a_mistake_first(self):
+        wrong = self.A[:-1] + ("0" if self.A[-1] != "0" else "1")
+        self.assertEqual(self.choose(typed=[wrong, self.A.lower(), self.B, ""]), [self.A, self.B])
+        self.assertEqual(self.choose(typed=[""]), [self.A, self.B])         # as last time
+        self.assertEqual(self.choose(typed=[self.C, ""]), [self.C])
+
+    def test_from_the_sd_card(self):
+        os.makedirs(os.path.join(self.root, "card", "Nintendo 3DS", "A" * 32))
+        self.assertEqual(self.choose(cards=[os.path.join(self.root, "card")]), [self.A])
+        os.makedirs(os.path.join(self.root, "card", "Nintendo 3DS", "b" * 32))
+        self.assertEqual(self.choose(typed=[self.B, ""], cards=[os.path.join(self.root, "card")]), [self.B])
+
+    def test_limits(self):
+        self.assertEqual(self.choose(typed=[self.A, self.B, self.C]), [self.A, self.B, self.C])
+        with self.assertRaisesRegex(SystemExit, "3 consoles at most"):
+            self.choose(given=[self.A, self.B, self.C, self.D])
+        with self.assertRaisesRegex(SystemExit, "isn't a 3DS code"):
+            self.choose(given=["nonsense"])
+
+    def test_nobody_to_ask(self):
+        with self.assertRaisesRegex(SystemExit, "without a 3DS's code"):
+            self.choose(typed=[""])
+
+    def test_only_the_first_course_stays_readable(self):
+        for n in ("lv/01-01-1.lvl", "lv/01-02-1.lvl", "spr.t3x"):
+            put(self.root, "romfs/" + n, "contents of " + n)
+        for d in ciafiles.DIRS:
+            put(self.root, f"files/{d}/x.arc", "contents of x")
+        put(self.root, "files/Object/Mario.arc", "contents of Mario")
+        out, key = os.path.join(self.root, "out"), vault.load_key(self.root)
+        self.assertEqual(key, vault.load_key(self.root))
+        ciafiles.gather(os.path.join(self.root, "romfs"), os.path.join(self.root, "files"), out, key, [self.A])
+        plain = set()
+        for d, _, names in os.walk(out):
+            for n in names:
+                with open(os.path.join(d, n), "rb") as f:
+                    if b"contents" in f.read():
+                        plain.add(os.path.relpath(os.path.join(d, n), out).replace(os.sep, "/"))
+        self.assertEqual(plain, {"lv/01-01-1.lvl", "spr.t3x", "files/Object/Mario.arc", "files/Layout/x.arc"})
+        with open(os.path.join(self.root, "romfs", "lv", "01-02-1.lvl")) as f:      # the originals are untouched
+            self.assertEqual(f.read(), "contents of lv/01-02-1.lvl")
 
 
 class Build(Folder):

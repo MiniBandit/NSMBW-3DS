@@ -1,4 +1,5 @@
 // NSMBW-3DS - character sprite sheet.
+#include <stdlib.h>
 #include "spr.h"
 
 #include "gamefiles.h"
@@ -11,10 +12,25 @@ static C2D_SpriteSheet g_sheet;
 static C3D_Tex *g_tex;
 static Tex3DS_SubTexture g_sub[SPR_COLS * SPR_ROWS];
 
+C2D_SpriteSheet sheet_open(const char *path)
+{
+	FILE *f = data_fopen(path);
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	long n = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	// all of it at once: unpacking straight from the file reads it in little bits
+	void *b = n > 0 ? malloc((size_t)n) : NULL;
+	C2D_SpriteSheet s = b && vault_read(f, b, (size_t)n) == (size_t)n ? C2D_SpriteSheetLoadFromMem(b, (size_t)n) : NULL;
+	free(b);
+	fclose(f);
+	return s;
+}
+
 bool spr_init(void)
 {
-	char where[128];
-	g_sheet = C2D_SpriteSheetLoad(data_path("romfs:/spr.t3x", where, sizeof where));   // never in the program: it is the game's art
+	g_sheet = sheet_open("romfs:/spr.t3x");   // never in the program: it is the game's art
 	if (!g_sheet)
 		return false;
 	C2D_Image img = C2D_SpriteSheetGetImage(g_sheet, 0);

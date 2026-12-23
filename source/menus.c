@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include "screen.h"
 #include "menus.h"
+#include "lockscreen.h"
 #include "r3d.h"
 #include "layout.h"
 #include "save.h"
@@ -232,6 +233,8 @@ static void refresh_slots(void)
 // Open the map of the world that holds course `course` and stand on it.
 void menu_open_world(const MenuData *d, int course)
 {
+	if (lock_locked())
+		course = 0;           // the only map it can read (vault.h)
 	int w = world_of(d->courses[course]);
 	if (!wm3d_ready() || wm3d_world() != w)
 		wm3d_open(w, d->courses, d->ncourses);

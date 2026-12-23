@@ -214,6 +214,55 @@ static bool tilt_sides(const Mover *v, float y0, float y1, float *left, float *r
 	return any;
 }
 
+// The slots of a rolling hill (0x808b2280, 0x808afc50), in the game's units: how wide
+// the rim is open, the walls inside, and the pipe's mouth they end at.
+#define SLOT_WALL   16.0f
+#define SLOT_THICK  14.0f
+#define SLOT_FLOOR  48.0f
+#define SLOT_TURN   (2.0f * 3.14159265f / 65536.0f)
+
+static float slot_open(const Mover *v) { return (v->slots == 1 ? 560.0f : 736.0f) * 0.5f * SLOT_TURN; }
+
+// The slot nearest to a direction from the middle (radians clockwise from the top).
+static float slot_near(const Mover *v, float dir)
+{
+	float step = 2.0f * 3.14159265f / (float)v->slots;
+	return v->ang + roundf((dir - v->ang) / step) * step;
+}
+
+// The pipe's mouth at the bottom of a slot, where it crosses column px.
+static bool slot_floor(const Mover *v, float px, float *top)
+{
+	if (!v->round || !v->slots)
+		return false;
+	float dx = px - v->cx, depth = v->r - SLOT_FLOOR * U;
+	if (fabsf(dx) > v->r * 0.9f)
+		return false;
+	float a = slot_near(v, asinf(dx / v->r)), c = cosf(a), s = sinf(a);
+	if (c < 0.5f)
+		return false;
+	float along = (dx - depth * s) / c;
+	if (fabsf(along) > (SLOT_WALL + 2.0f) * U)
+		return false;
+	*top = v->cy - depth * c + along * s;
+	return true;
+}
+
+// Between the walls of a slot, below the rim: where they are at height y.
+static bool slot_walls(const Mover *v, float px, float y, float *l, float *r)
+{
+	if (!v->round || !v->slots)
+		return false;
+	float dx = px - v->cx, up = v->cy - y;
+	float a = slot_near(v, atan2f(dx, up)), c = cosf(a), s = sinf(a);
+	float along = dx * c - up * s, out = dx * s + up * c;
+	if (c < 0.5f || fabsf(along) >= SLOT_WALL * U || out > v->r - 2.0f * U || out < v->r - 80.0f * U)
+		return false;
+	*l = v->cx + (up * s - SLOT_WALL * U) / c;
+	*r = v->cx + (up * s + SLOT_WALL * U) / c;
+	return true;
+}
+
 // Height of a mover's top at column px; false if it does not reach there.
 static bool mover_top(const Mover *v, float px, float *top)
 {
@@ -221,6 +270,11 @@ static bool mover_top(const Mover *v, float px, float *top)
 		float dx = px - v->cx;
 		if (fabsf(dx) > v->r * 0.9f)     // too steep to stand on
 			return false;
+		if (v->slots) {
+			float a = asinf(dx / v->r);
+			if (fabsf(a - slot_near(v, a)) < slot_open(v))
+				return false;
+		}
 		*top = v->cy - sqrtf(v->r * v->r - dx * dx);
 		return true;
 	}
@@ -256,6 +310,8 @@ float coll_ground(const CollMap *m, float px, float from_y, float to_y)
 	for (int i = 0; i < m->nmv; i++) {
 		const Mover *v = &m->mv[i];
 		float top;
+		if (slot_floor(v, px, &top) && to_y >= top - 0.01f && from_y <= top + 8.0f && (best < 0 || top < best))
+			best = top;
 		if (!mover_top(v, px, &top) || to_y < top - 0.01f)
 			continue;
 		// from above only: compare with where it was before it moved, too
@@ -272,10 +328,17 @@ bool coll_carry(const CollMap *m, float *x, float *y, float half_w, float height
 		const Mover *v = &m->mv[i];
 		float nx = *x, ny = *y, top;
 		if (v->round) {
-			if (!mover_top(v, *x, &top) || fabsf(*y - top) > 3.0f)
+			// (as it was before it turned; one foot may still be on the rim)
+			Mover was = *v;
+			was.ang -= v->omega;
+			bool rim = false;
+			for (int k = -1; k <= 1 && !rim; k++)
+				rim = mover_top(&was, *x + (float)k * 5.0f * U, &top) && fabsf(*y - top) <= 3.0f;
+			bool in = !rim && slot_floor(&was, *x, &top) && fabsf(*y - top) <= 3.0f;
+			if (!rim && !in)
 				continue;
 			nx = *x + v->omega * (v->cy - *y);
-			if (mover_top(v, nx, &top))
+			if (in ? slot_floor(v, nx, &top) : mover_top(v, nx, &top))
 				ny = top;
 		} else if (v->tilt) {                  // as it was, then turned with it
 			Mover was = mover_tilted(v->cx - v->dx, v->cy - v->dy, v->hw, v->hh, v->ang - v->dang, 0, 0, 0);
@@ -305,6 +368,13 @@ bool coll_push(const CollMap *m, float *x, float *y, float half_w, float height)
 {
 	for (int i = 0; i < m->nmv; i++) {
 		const Mover *v = &m->mv[i];
+		float wl, wr;
+		if (slot_walls(v, *x, *y - height * 0.5f, &wl, &wr)) {    // the walls take him along
+			float nx = fmaxf(wl + half_w, fminf(wr - half_w, *x));
+			if (!map_box_wall(m, nx, *y, half_w, height))
+				*x = nx;
+			continue;
+		}
 		if (!v->solid || *x + half_w <= v->x0 || *x - half_w >= v->x1 || *y <= v->top + STEP_UP ||
 		    *y - height >= v->bottom)
 			continue;
@@ -396,6 +466,9 @@ bool coll_box_wall(const CollMap *m, float x, float y, float half_w, float heigh
 {
 	for (int i = 0; i < m->nmv; i++) {
 		const Mover *v = &m->mv[i];
+		float wl, wr;
+		if (slot_walls(v, x, y - STEP_UP, &wl, &wr) && (x - half_w < wl || x + half_w > wr))
+			return true;
 		if (!v->solid || x + half_w <= v->x0 || x - half_w >= v->x1 || y - STEP_UP <= v->top ||
 		    y - height >= v->bottom)
 			continue;
@@ -407,6 +480,20 @@ bool coll_box_wall(const CollMap *m, float x, float y, float half_w, float heigh
 			return true;
 	}
 	return map_box_wall(m, x, y, half_w, height);
+}
+
+float coll_walk(const CollMap *m, float *x, float y, float vx, float half_w, float height)
+{
+	if (vx == 0)
+		return 0;
+	// only what is in front stops it: something it already stands in, or that moved
+	// up behind it, must not turn it round again on every frame
+	float nx = *x + vx, half = half_w * 0.5f, dir = vx < 0 ? -1.0f : 1.0f;
+	if (!coll_box_wall(m, nx + dir * half, y, half, height)) {
+		*x = nx;
+		return vx;
+	}
+	return coll_box_wall(m, *x - vx - dir * half, y, half, height) ? vx : -vx;   // shut in: waits
 }
 
 static float chase(float v, float target, float step)
@@ -519,6 +606,12 @@ static bool side_hit(const CollMap *m, const Player *p, float px, float *left, f
 		}
 	for (int i = 0; i < m->nmv; i++) {
 		const Mover *v = &m->mv[i];
+		float wl, wr;
+		if (slot_walls(v, p->x, y1, &wl, &wr) && (px <= wl || px >= wr)) {
+			*left = px <= wl ? wl - SLOT_THICK * U : wr;
+			*right = *left + SLOT_THICK * U;
+			return true;
+		}
 		if (v->tilt && px > v->x0 && px < v->x1 && y1 > v->top && y0 < v->bottom) {
 			float top;
 			if ((mover_top(v, p->x, &top) && p->y <= top + 8.0f) || !tilt_sides(v, y0, y1, left, right) ||

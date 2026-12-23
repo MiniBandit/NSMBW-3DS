@@ -138,16 +138,16 @@ static bool hill_texture(int t)
 	if (!hill_sheet[t]) {
 		// the theme's own, else its one hill for every size, else the grassy one
 		const char *th = hill_themes[hill_theme];
-		char path[64], where[128];
+		char path[64];
 		snprintf(path, sizeof path, "romfs:/lv/hill_%s%s.t3x", hill_names[t], th);
-		hill_sheet[t] = C2D_SpriteSheetLoad(data_path(path, where, sizeof where));
+		hill_sheet[t] = sheet_open(path);
 		if (!hill_sheet[t] && hill_theme && t < HT_L) {
 			snprintf(path, sizeof path, "romfs:/lv/hill_L%s.t3x", th);
-			hill_sheet[t] = C2D_SpriteSheetLoad(data_path(path, where, sizeof where));
+			hill_sheet[t] = sheet_open(path);
 		}
 		if (!hill_sheet[t]) {
 			snprintf(path, sizeof path, "romfs:/lv/hill_%s.t3x", hill_names[t]);
-			hill_sheet[t] = C2D_SpriteSheetLoad(data_path(path, where, sizeof where));
+			hill_sheet[t] = sheet_open(path);
 		}
 		if (!hill_sheet[t])
 			return false;
@@ -585,27 +585,22 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			// the sprite marks the top of the circle
 			int ru = 400;
 			if (type == O_HILL)
-				ru = hill_radius_units[nyb(sp->settings, 7) & 7];
+				ru = nyb(sp->settings, 7) & 7 ? hill_radius_units[nyb(sp->settings, 7) & 7]
+				                              : 16 * (nyb(sp->settings, 9) * 16 + nyb(sp->settings, 10) + 1);
 			o->r = ru * 1.5f;
 			o->cx = sp->x + 12.0f;
 			o->cy = sp->y + o->r;
 			o->tex = type == O_HILL_PIPE ? HT_D : type == O_HILL_PIPES8 ? HT_D8 :
 			         ru <= 160 ? HT_S : ru <= 256 ? HT_M : HT_L;
-			int speed = type == O_HILL ? 0 : nyb(sp->settings, 11);
-			bool cw = nyb(sp->settings, 12) != 0;
-			o->omega = (0.6f + 0.4f * speed) / o->r * (cw ? 1.0f : -1.0f);
+			// whole steps of 1/65536 turn a frame (0x808b1640)
+			int turn = (int)(32.0f * (float)(1 + nyb(sp->settings, 11)) * 160.0f / (float)ru);
+			o->omega = (float)turn * (2.0f * 3.14159265f / 65536.0f) * (nyb(sp->settings, 12) & 1 ? 1.0f : -1.0f);
 			o->pipes = type == O_HILL_PIPE ? 1 : type == O_HILL_PIPES8 ? 8 : 0;
 			o->ent = -1;
 			o->ang = 0;
 			if (o->pipes) {
 				o->ent = nyb(sp->settings, 10);
-				const LvEntrance *e = level_entrance(lv, o->ent);
-				if (e) {
-					// line a pipe up with where the course puts the entrance;
-					// pipe k sits at (90 deg - ang + k * 360/n), y up
-					float a = atan2f(o->cy - e->y, e->x + 12.0f - o->cx);
-					o->ang = 90.0f * DEG - a;
-				}
+				o->ang = (float)nyb(sp->settings, 6) * 22.5f * DEG;
 			}
 			break;
 		}
@@ -634,6 +629,17 @@ static void add_mover(Objects *s, const Player *p, const Mover *m)
 		s->mv[s->nmv++] = *m;
 }
 
+// Coming out of a hill's pipe: one of its slots is where the course puts the entrance.
+void objects_arrive(Objects *s, int ent)
+{
+	const LvEntrance *e = level_entrance(s->lv, ent);
+	for (int i = 0; e && i < s->count; i++) {
+		Obj *o = &s->o[i];
+		if (is_hill(o->type) && o->pipes && o->ent == ent)
+			o->ang = atan2f(e->x + 12.0f - o->cx, o->cy - e->y);
+	}
+}
+
 void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 {
 	s->nmv = gimmick_move(&s->gim, p, cam_x, cam_y, s->mv, 0, MAX_MOVERS - 32);
@@ -652,7 +658,8 @@ void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 		Obj *o = &s->o[i];
 		if (is_hill(o->type)) {
 			o->ang += o->omega;
-			add_mover(s, p, &(Mover){ .round = true, .cx = o->cx, .cy = o->cy, .r = o->r, .omega = o->omega });
+			add_mover(s, p, &(Mover){ .round = true, .cx = o->cx, .cy = o->cy, .r = o->r, .omega = o->omega,
+			                              .slots = o->pipes, .ang = o->ang });
 			continue;
 		}
 		if (o->type == O_TOWER_BLOCK) {
@@ -1318,20 +1325,10 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			float dx = p->x - o->cx;
 			if (fabsf(dx) > o->r * 0.9f)   // too steep to stand on
 				break;
-			float top = o->cy - sqrtf(o->r * o->r - dx * dx);
-			// pipes: one near the top and the player on it pressing down
-			if (p->on_ground && fabsf(p->y - top) < 2.0f && o->pipes && o->ent >= 0 && (held & KEY_DOWN)) {
-				float step = 2.0f * 3.14159265f / o->pipes;
-				for (int k = 0; k < o->pipes; k++) {
-					float a = 90.0f * DEG - o->ang + k * step;   // y up
-					float c = cosf(a), sn = sinf(a);
-					if (sn < 0.97f)
-						continue;
-					float px = o->cx + o->r * c;
-					if (fabsf(p->x - px) < 18.0f)
-						ev->enter_ent = o->ent;
-				}
-			}
+			// down in a slot, on the pipe's mouth
+			float deep = o->r - hypotf(dx, p->y - o->cy);
+			if (p->on_ground && deep > 40.0f * 1.5f && deep < 56.0f * 1.5f && o->pipes && o->ent >= 0 && (held & KEY_DOWN))
+				ev->enter_ent = o->ent;
 			break;
 		}
 		}
@@ -1369,7 +1366,9 @@ static int boss_model(int t)
 void objects_preload(const Objects *s)
 {
 	gimmick_preload(&s->gim);
+	static const float nowhere[1][2];
 	act3d_prop_preload(A3_COIN);
+	act3d_copies("obj_coin", "obj_coin", NULL, nowhere, 0, 0, 0);
 	if (s->nblue) {
 		act3d_prop_preload(A3_BLUE_COIN);
 		act3d_prop_preload(A3_PSWITCH);
@@ -1412,10 +1411,43 @@ void objects_preload(const Objects *s)
 	}
 }
 
+// Every coin is the disc's one model, all turning together; x, y: its middle.
+#define COIN_BATCH 32
+static float coin_at[COIN_BATCH][2];
+static int coin_n;
+
+static void coins_flush(u32 frame)
+{
+	if (!coin_n)
+		return;
+	act3d_copies_yaw((float)(frame % 72) * 5.0f);
+	if (!act3d_copies("obj_coin", "obj_coin", NULL, coin_at, coin_n, 0, 0))
+		for (int i = 0; i < coin_n; i++)
+			spr_draw(SPR_COIN + (frame / 8) % SPR_COIN_N, coin_at[i][0], coin_at[i][1] + 12, false);
+	coin_n = 0;
+}
+
 static void draw_coin(float x, float y, u32 frame)
 {
-	if (!act3d_prop(A3_COIN, x, y, false, (int)frame))
-		spr_draw(SPR_COIN + (frame / 8) % SPR_COIN_N, x, y, false);
+	if (coin_n == COIN_BATCH)
+		coins_flush(frame);
+	coin_at[coin_n][0] = x;
+	coin_at[coin_n++][1] = y;
+}
+
+// The coins that are part of the course's tiles: the tile sheet only has a still picture.
+void objects_draw_coins(const Objects *s, const u16 *map, float cam_x, float cam_y, u32 frame)
+{
+	const Level *lv = s->lv;
+	int x0 = (int)cam_x / LV_TILE - 1, y0 = (int)cam_y / LV_TILE;
+	for (int ty = y0 < 0 ? 0 : y0; ty <= y0 + 11 && ty < lv->h; ty++)
+		for (int tx = x0 < 0 ? 0 : x0; tx <= x0 + 19 && tx < lv->w; tx++) {
+			int i = ty * lv->w + tx;
+			if ((s->coin_cell >= 0 && map[i] == s->coin_cell) ||
+			    (map == lv->map && p_mark && p_mark[i] == 2 && lv->coll[i] == C_COIN))
+				draw_coin(tx * LV_TILE + 12 - cam_x, ty * LV_TILE + 12 - cam_y, frame);
+		}
+	coins_flush(frame);
 }
 
 // Coins laid inside a pipe are behind its wall.
@@ -1432,7 +1464,7 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 		if (o->alive && o->type == O_COIN && in_pipe(s->lv, o)) {
 			float x = o->x - cam_x, y = o->y - cam_y;
 			if (x > -24 && x < 400 && y > -24 && y < 240)
-				draw_coin(x + 12, y + 24, frame);
+				draw_coin(x + 12, y + 12, frame);
 			continue;
 		}
 		if (o->alive && o->w > 0.0f && (o->type == O_PIRANHA_DOWN || o->type == O_PIRANHA_RIGHT ||
@@ -1452,6 +1484,16 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 				continue;
 			if (!hill_texture(o->tex))
 				continue;
+			// the pipes at the bottom of the slots: mouth and body (0x808b2a70)
+			for (int k = 0; k < o->pipes; k++) {
+				float a = o->ang + (float)k * 2.0f * 3.14159265f / (float)o->pipes, s = sinf(a), c = cosf(a);
+				float body[1][2] = { { x + 328.0f * 1.5f * s, y - 328.0f * 1.5f * c } };
+				float mouth[1][2] = { { x + 336.0f * 1.5f * s, y - 336.0f * 1.5f * c } };
+				if (c < 0.2f || body[0][0] < -60 || body[0][0] > 460 || body[0][1] < -60 || body[0][1] > 300)
+					continue;
+				act3d_copies("obj_dokan", "obj_dokan_B", NULL, body, 1, a, 0);
+				act3d_copies("obj_dokan", "obj_dokan_A", NULL, mouth, 1, a, 0);
+			}
 			float sc = 2.0f * o->r / (float)(hill_img[o->tex].subtex->width - 2 * HILL_EDGE);
 			C2D_DrawImageAtRotated(hill_img[o->tex], x, y, 0.0f, o->ang, NULL, sc, sc);
 			continue;
@@ -1465,6 +1507,7 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 		if (!act3d_prop(A3_PIRANHA, x, y, false, (int)frame))
 			spr_draw(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, x, y, false);
 	}
+	coins_flush(frame);
 }
 
 static void draw_door(int type, float x, float y)
@@ -1489,16 +1532,9 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 			float x = s->blue[i].x - cam_x, y = s->blue[i].y - cam_y;
 			if (s->blue[i].taken || x < -24 || x > 400 || y < -24 || y > 240)
 				continue;
-			if (!act3d_prop(A3_BLUE_COIN, x + 12, y + 24, false, (int)frame))
+			if (!act3d_prop_rot(A3_BLUE_COIN, x + 12, y + 12, -1.0f, 0, (int)frame))
 				spr_draw(SPR_COIN + (frame / 8) % SPR_COIN_N, x + 12, y + 24, false);
 		}
-	}
-	if (p_mark && s->coin_cell < 0) {            // the bricks that are coins now
-		int w = s->lv->w, x0 = (int)cam_x / LV_TILE, y0 = (int)cam_y / LV_TILE;
-		for (int ty = y0 < 0 ? 0 : y0; ty <= y0 + 11 && ty < s->lv->h; ty++)
-			for (int tx = x0 < 0 ? 0 : x0; tx <= x0 + 17 && tx < w; tx++)
-				if (p_mark[ty * w + tx] == 2 && s->lv->coll[ty * w + tx] == C_COIN)
-					draw_coin(tx * LV_TILE + 12 - cam_x, ty * LV_TILE + 24 - cam_y, frame);
 	}
 	for (int i = 0; i < s->count; i++) {
 		const Obj *o = &s->o[i];
@@ -1510,7 +1546,7 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 		switch (o->type) {
 		case O_COIN:
 			if (!in_pipe(s->lv, o))
-				draw_coin(x + 12, y + 24, frame);
+				draw_coin(x + 12, y + 12, frame);
 			break;
 		case O_PSWITCH:
 			if (o->pipes ? !act3d_prop_rot(A3_PSWITCH, x + 12, y, 0, 3.14159f, 0)
@@ -1535,7 +1571,7 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 		case O_RED_COIN:
 			if (o->state == 1)
 				break;
-			if (!act3d_prop(A3_RED_COIN, x + 12, y + 24, false, (int)frame))
+			if (!act3d_prop_rot(A3_RED_COIN, x + 12, y + 12, -1.0f, 0, (int)frame))
 				spr_draw(SPR_RED_COIN + (frame / 8) % SPR_RED_COIN_N, x + 12, y + 24, false);
 			break;
 		case O_STAR_COIN:
@@ -1709,6 +1745,7 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 		}
 		}
 	}
+	coins_flush(frame);
 }
 
 void objects_draw_front(const Objects *s, float cam_x, float cam_y, u32 frame)

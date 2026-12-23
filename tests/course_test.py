@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as t:
     os.makedirs(sd)
     cmd = [sys.executable, os.path.join(ROOT, "tools", "sdcard.py"), "--sd", sd, "--src", src]
     assert subprocess.run(cmd, capture_output=True).returncode != 0   # nothing extracted
-    for n in ("Object", "Layout", "US/Layout", "WorldMap"):
+    for n in ("Object", "Layout", "US/Layout", "WorldMap", "MovieDemo"):
         os.makedirs(os.path.join(src, n))
         open(os.path.join(src, n, "x.arc"), "wb").write(b"abc")
     assert "Object: 1 copied" in subprocess.run(cmd, capture_output=True, text=True, check=True).stdout

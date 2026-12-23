@@ -21,10 +21,12 @@ import os
 import struct
 import sys
 
+import brsar
 import brstm
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STREAM_DIR = "extracted/files/Sound/stream"
+BRSAR = "extracted/files/Sound/wii_mj2d_sound.brsar"
 
 
 def raw_channels(path):
@@ -95,6 +97,9 @@ MUSIC_IDS = {
     93: "BGM_SIRO_CLEAR.32",         # castle boss beaten
     94: "title_lr.ry.32",
     95: "STRM_BGM_MENU",             # file select
+    # the story scenes
+    96: "DEMO_op_lr.ry.32",
+    97: "DEMO_end_lr.ry.32",
     # the world maps, 100 + world
     101: "select_map01_nohara_lr.n.32",
     102: "select_map02_sabaku.ry.32",
@@ -108,15 +113,24 @@ MUSIC_IDS = {
 }
 
 
-def pack_stream(name, out_path):
+def loudness():
+    """{stream: how loud the game plays it, 0 to 1}, from its sound archive"""
+    b = brsar.Brsar(BRSAR)
+    out = {}
+    for sound, stream in b.streams.items():       # a sound that is silent on purpose uses one too
+        out[stream] = max(out.get(stream, 0), b.volume[sound] / 127.0)
+    return out
+
+
+def pack_stream(name, out_path, volume=1.0):
     """One stream -> a .mus file the game loads from romfs (see audio.c)."""
     info, coefs, streams = raw_channels(os.path.join(STREAM_DIR, name + ".brstm"))
     ls = info["loop_start"] if info["loop"] else 0
     ls -= ls % 14
     chans = [0, 1] if info["channels"] >= 2 else [0, 0]
     nbytes = min(len(streams[c]) for c in chans)
-    head = struct.pack("<4sIIIII", b"MUS1", info["rate"], info["samples"], ls,
-                       ls // 14 * 8, nbytes)
+    head = struct.pack("<4sIIIIIIf", b"MUS2", info["rate"], info["samples"], ls,
+                       ls // 14 * 8, nbytes, bool(info["loop"]), volume)
     for c in chans:
         data = bytes(streams[c][:nbytes])
         pcm = brstm.decode_dsp(data, coefs[c], ls) if ls else []
@@ -140,12 +154,11 @@ def main():
     os.chdir(ROOT)
     if args.romfs:
         os.makedirs(args.romfs, exist_ok=True)
+        loud = loudness()
         for mid, name in sorted(MUSIC_IDS.items()):
             out = os.path.join(args.romfs, f"{mid}.mus")
-            if os.path.exists(out) and os.path.getmtime(out) > os.path.getmtime(__file__):
-                continue
             try:
-                info = pack_stream(name, out)
+                info = pack_stream(name, out, loud.get(name, 1.0))
                 print(f"music {mid}: {name} {info['samples'] / info['rate']:.0f}s")
             except Exception as e:
                 print(f"music {mid}: {name}: {e}")

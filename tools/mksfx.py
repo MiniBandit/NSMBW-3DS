@@ -26,6 +26,7 @@ import brsar
 import brstm
 import rseq
 from host import workers
+from u8 import read_archive
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BRSAR = "extracted/files/Sound/wii_mj2d_sound.brsar"
@@ -38,7 +39,35 @@ def wanted():
         return re.findall(r'X\(\w+,\s*"(\w+)"\)', f.read())
 
 
-def convert(name):
+ROOF = ["SE_VOC_PCH_HELP", "SE_VOC_JR_PROV1", "SE_VOC_JR_PROV2", "SE_VOC_JR_JUMP", "SE_VOC_JR_GO", "SE_VOC_JR_ANGRY",
+        "SE_VOC_JR_SURPRISE", "SE_BOSS_JR_JUMP_S", "SE_BOSS_JR_JUMP_L", "SE_BOSS_JR_LAND", "SE_BOSS_SHIP_PRPL"]
+
+
+def film_sounds():
+    """The story scenes' sounds: [(number, name, seconds there are for it)]. Some are engines
+    that run until the view changes, so a sound ends with the cut it starts in."""
+    b = brsar.Brsar(BRSAR)
+    names = [n for n in b.sounds if n.startswith("SE_DEMO_")]
+    out = []
+    for film in ("", "_ed", "_omake"):
+        cues = _cues("moviedata", f"demodata{film}.bin")
+        ends = sorted(f for f, kind, *_ in cues if kind in (1, 5))
+        for f, kind, n, *_ in _cues("moviesound", f"demosound{film or '_op'}.bin"):
+            if kind == 3 and n < len(names):
+                out.append((n, names[n], min([e for e in ends if e > f], default=f + 240) / 60 - f / 60))
+    # and those of the scene on a castle's roof (source/rooftop.c)
+    names = list(b.sounds)
+    out += [(names.index(n), n, 6) for n in ROOF]
+    return out
+
+
+def _cues(arc, name):
+    a, blob = read_archive(f"extracted/files/MovieDemo/{arc}.arc")
+    f = next((blob[o:o + size] for n, o, size in a.files() if n == name), b"")
+    return [r for r in struct.iter_unpack(">9i", f[:len(f) // 36 * 36]) if 1 <= r[1] <= 6]
+
+
+def convert(name, seconds=rseq.MAX_SECONDS):
     """-> (rate, pcm, notes, commands not played)"""
     global _arc
     b = _arc = _arc or brsar.Brsar(BRSAR)
@@ -63,7 +92,7 @@ def convert(name):
         return cache[k]
 
     p = rseq.Player(d, base, start, region, decode)
-    out = p.play()
+    out = p.play(seconds)
     n = len(out)
     while n and abs(out[n - 1]) < QUIET:
         n -= 1
@@ -73,9 +102,9 @@ def convert(name):
     return rseq.RATE, pcm, len(p.notes), sorted(p.odd)
 
 
-def work(name):
+def work(name, seconds=rseq.MAX_SECONDS):
     try:
-        return name, convert(name), None
+        return name, convert(name, seconds), None
     except Exception as e:
         return name, None, f"{type(e).__name__}: {e}"
 
@@ -85,12 +114,25 @@ def main():
     ap.add_argument("--outdir", default=None)
     ap.add_argument("--find", default=None, help="list the archive's sounds with this in their name")
     ap.add_argument("--wav", default=None, metavar="DIR", help="write WAV files there instead")
+    ap.add_argument("--film", default=None, metavar="DIR", help="write the story scenes' sounds there, by number")
     ap.add_argument("names", nargs="*")
     args = ap.parse_args()
     os.chdir(ROOT)
     if args.find:
         b = brsar.Brsar(BRSAR)
         print("\n".join(n for n in sorted(b.sounds) if args.find in n))
+        return 0
+    if args.film:
+        os.makedirs(args.film, exist_ok=True)
+        todo = film_sounds()
+        with ProcessPoolExecutor(workers(200)) as ex:
+            for (n, name, _), (_, r, err) in zip(todo, ex.map(work, [t[1] for t in todo], [t[2] for t in todo])):
+                if err:
+                    print(f"film {name}: left out: {err}")
+                else:
+                    with open(os.path.join(args.film, f"{n}.pcm"), "wb") as f:
+                        f.write(b"PCM1" + struct.pack(f"<fI{len(r[1])}h", r[0], len(r[1]), *r[1]))
+        print(f"{len(todo)} sounds of the story scenes")
         return 0
     outdir = args.wav or args.outdir or os.path.join(ROOT, "build", "romfs", "sfx")
     os.makedirs(outdir, exist_ok=True)

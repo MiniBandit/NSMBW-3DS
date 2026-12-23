@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include "vault.h"
 
 #define GAME_FILES "sdmc:/nsmbw/files"
 #define GAME_FILES_INSIDE "romfs:/files"
@@ -16,7 +17,7 @@
 
 // Goes up when the program needs game files that older builds did not make
 // (tools/ciafiles.py writes it into data.txt).
-#define DATA_VERSION 3
+#define DATA_VERSION 4
 
 // The same file below another root. False if it is not one of the disc's files.
 static inline bool game_path_under(const char *root, const char *path, char *out, size_t n)
@@ -30,30 +31,20 @@ static inline bool game_path_under(const char *root, const char *path, char *out
 static inline FILE *game_fopen(const char *path)
 {
 	char in[256];
-	FILE *f = fopen(path, "rb");
+	FILE *f = vault_fopen(path);
 	if (!f && game_path_under(GAME_FILES_INSIDE, path, in, sizeof in))
-		f = fopen(in, "rb");
+		f = vault_fopen(in);
 	if (!f && game_path_under(GAME_FILES_COPIED, path, in, sizeof in))
-		f = fopen(in, "rb");
+		f = vault_fopen(in);
 	return f;
 }
 
-// Where a file the build made ("romfs:/lv/index.txt") really is: inside the app, or in
-// the copy on the card.
-static inline const char *data_path(const char *path, char *buf, size_t n)
-{
-	FILE *f = fopen(path, "rb");
-	if (f) {
-		fclose(f);
-		return path;
-	}
-	if (!strncmp(path, "romfs:", 6) && snprintf(buf, n, "%s%s", DATA_DIR, path + 6) < (int)n)
-		return buf;
-	return path;
-}
-
+// A file the build made ("romfs:/lv/index.txt"): inside the app, or in the copy on the card.
 static inline FILE *data_fopen(const char *path)
 {
 	char b[256];
-	return fopen(data_path(path, b, sizeof b), "rb");
+	FILE *f = vault_fopen(path);
+	if (!f && !strncmp(path, "romfs:", 6) && snprintf(b, sizeof b, "%s%s", DATA_DIR, path + 6) < (int)sizeof b)
+		f = vault_fopen(b);
+	return f;
 }

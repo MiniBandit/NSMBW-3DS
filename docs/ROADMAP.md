@@ -36,6 +36,14 @@ seen on a real 3DS.
 - [x] Cloud trampolines, tilting lifts (with the console's tilt sensor), hidden blocks, pipes
       that grow and shrink, Bloopers, Fire and Boomerang Bros.
 - [x] The floors of the boss rooms, and Kamek on his blocks
+- [x] The opening, the ending and the scene after the credits, from the disc's own models,
+      cameras, sounds and effects
+- [x] The credits as a course: the names rise as bricks to stand on and break, with coins
+- [x] The scene on the roof after each castle: Bowser Jr., the airship and Peach
+- [x] Each area's own light on Mario, enemies, coins and items
+- [x] The whole end of a course: down the pole, the hop, the cap, the walk into the fort
+- [x] The jump sounds and Mario's voice
+- [x] A build is for its owner's consoles only (console; `docs/BUILDING.md`)
 - [x] Quick update: a small CIA with only the program in it (tested in Azahar)
 
 ## Courses
@@ -91,7 +99,9 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 
 - [ ] Continue and game over, time up, copy and erase checked against the game
 - [ ] Hint movies
-- [ ] Intro, castle scenes, ending and credits, from the game's own scenes
+- [ ] Kamek's scene before each castle boss, the scenes on Bowser Jr.'s airships, and the one
+      before and after Bowser
+- [ ] The high score of the credits kept in the save file
 - [ ] Coin filter and POW sound effects on the music
 
 ## Building and updating

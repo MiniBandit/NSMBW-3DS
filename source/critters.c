@@ -204,10 +204,8 @@ static bool walk(Critter *c, CollMap *m, float bounce)
 	float hw = K[c->kind].hw * U * 0.75f, h = K[c->kind].hh * 2 * U - 2;
 	if (c->vy >= 0 && c->vy <= 1.0f)
 		coll_carry(m, &c->x, &c->y, hw, h);
-	if (c->vx != 0 && coll_box_wall(m, c->x + c->vx, c->y, hw, h))
-		c->vx = -c->vx * bounce;
-	else
-		c->x += c->vx;
+	float vx = coll_walk(m, &c->x, c->y, c->vx, hw, h);
+	c->vx = vx == c->vx ? vx : vx * bounce;
 	c->vy = fminf(c->vy + GRAVITY, FALL_MAX);
 	float g = c->vy < 0 ? -1.0f : coll_ground(m, c->x, c->y, c->y + c->vy + 4.0f);
 	if (g < 0) {

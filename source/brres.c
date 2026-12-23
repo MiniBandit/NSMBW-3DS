@@ -313,6 +313,22 @@ static bool layer_name(const Brres *b, size_t mo, int i, char *out, size_t n)
 	return strncmp(out, "lm_", 3) && strncmp(out, "texMask", 7) && !strstr(out, "env");
 }
 
+// The light map that counts as full on: lm_01 (lm_02 and up are the highlights),
+// whichever of them the shader reads first.
+static int main_light(const Brres *b, size_t mo, int ntex)
+{
+	int best = -1;
+	char nm[40], least[40] = "";
+	for (int i = 0; i < ntex && i < 8; i++) {
+		layer_name(b, mo, i, nm, sizeof nm);
+		if (!strncmp(nm, "lm_", 3) && (best < 0 || strcmp(nm, least) < 0)) {
+			best = i;
+			memcpy(least, nm, sizeof least);
+		}
+	}
+	return best;
+}
+
 // One colour channel of the stage that draws the picture, with the picture at t.
 static float tev_rgb(const GxState *g, uint32_t env, int kc, int ch, float t)
 {
@@ -345,7 +361,7 @@ static float tev_rgb(const GxState *g, uint32_t env, int kc, int ch, float t)
 static float tev_run(const Brres *b, size_t mo, int ntex, const GxState *g, int ns, int pic, int ch, float t)
 {
 	float cr[4], ar[4];                       // previous, C0, C1, C2 and their alphas
-	bool lit = false;
+	int light = main_light(b, mo, ntex);
 	cr[0] = ar[0] = 0.0f;
 	for (int i = 1; i < 4; i++) {
 		cr[i] = (float)g->reg[i][ch] / 255.0f;
@@ -364,8 +380,7 @@ static float tev_run(const Brres *b, size_t mo, int ntex, const GxState *g, int 
 			char nm[40];
 			if (!layer_name(b, mo, map, nm, sizeof nm)) {
 				if (!strncmp(nm, "lm_", 3)) {
-					tex = lit ? 0.0f : 1.0f;
-					lit = true;
+					tex = map == light ? 1.0f : 0.0f;
 				} else if (!strncmp(nm, "texMask", 7)) {
 					tex = 1.0f;
 				} else if (!strncmp(nm, "turara_env", 10)) {
@@ -465,6 +480,8 @@ static int read_shader(const Brres *b, size_t mo, size_t lim, BrMaterial *mt, co
 		bool pic = map >= 0 && map < ntex && layer_name(b, mo, map, nm, sizeof nm);
 		if (map >= 0 && map < ntex && !strncmp(nm, "lm_", 3))
 			mt->soft_light = true;
+		if (map >= 0 && map < ntex && !strncmp(nm, "lm_01", 5))
+			mt->light = !strcmp(nm + 5, "mo") ? 'o' : nm[5] && strchr("pebi", nm[5]) && !nm[6] ? nm[5] : 0;
 		shiny |= map >= 0 && map < ntex && !strncmp(nm, "turara_env", 10);
 		if (pic && stage < 0) {
 			stage = s;
@@ -584,7 +601,7 @@ uint32_t *brres_mix(const Brres *b, const BrMaterial *mt, int *ow, int *oh)
 	typedef struct { int c[4], a[4], map, sw[4], bias[2], sub[2], clamp[2], dst[2]; float scale[2], k[4]; } Stage;
 	Stage S[16];
 	static const float scales[4] = { 1.0f, 2.0f, 4.0f, 0.5f };
-	int lights = 0;
+	int light = main_light(b, mo, ntex);
 	for (int s = 0; s < ns && s < 16; s++) {
 		uint32_t e[2] = { (uint32_t)g.bp[0xC0 + 2 * s], (uint32_t)g.bp[0xC1 + 2 * s] };
 		uint32_t od = (uint32_t)g.bp[0x28 + s / 2] >> (12 * (s & 1));
@@ -595,7 +612,7 @@ uint32_t *brres_mix(const Brres *b, const BrMaterial *mt, int *ow, int *oh)
 			char nm[40] = "";
 			if (q->map < ntex)
 				layer_name(b, mo, q->map, nm, sizeof nm);
-			q->map = !strncmp(nm, "lm_", 3) ? (lights++ ? -3 : -2) : !strncmp(nm, "texMask", 7) ? -2 : -3;
+			q->map = !strncmp(nm, "lm_", 3) ? (q->map == light ? -2 : -3) : !strncmp(nm, "texMask", 7) ? -2 : -3;
 		}
 		for (int i = 0; i < 4; i++) {
 			q->c[i] = (int)(e[0] >> (12 - 4 * i)) & 15;
@@ -612,53 +629,93 @@ uint32_t *brres_mix(const Brres *b, const BrMaterial *mt, int *ow, int *oh)
 			q->dst[k] = (int)(e[k] >> 22) & 3;
 		}
 	}
-	for (int y = 0; out && y < h; y++)
-		for (int x = 0; x < w; x++) {
-			float r[4][4], tx[8][4];
-			memset(r, 0, sizeof r);
-			for (int i = 1; i < 4; i++)
-				for (int c = 0; c < 4; c++)
-					r[i][c] = (float)g.reg[i][c] / 255.0f;
-			for (int i = 0; i < 8; i++)
-				if (L[i].px) {
-					int px = (int)(((float)x + 0.5f) / (float)w * L[i].su / base[0] * (float)L[i].w) % L[i].w;
-					int py = (int)(((float)y + 0.5f) / (float)h * L[i].sv / base[1] * (float)L[i].h) % L[i].h;
-					uint32_t c = L[i].px[py * L[i].w + px];
-					for (int k = 0; k < 4; k++)
-						tx[i][k] = (float)((c >> (24 - 8 * k)) & 255) / 255.0f;
-				}
-			for (int s = 0; s < ns && s < 16; s++) {
-				const Stage *q = &S[s];
-				float t[4];
-				for (int k = 0; k < 4; k++)
-					t[k] = q->map >= 0 ? tx[q->map][q->sw[k]] : q->map == -3 && k < 3 ? 0.0f : 1.0f;
-				float res[4];
-				for (int ch = 0; ch < 4; ch++) {
-					float v[4];
-					for (int i = 0; i < 4; i++) {
-						int c = ch < 3 ? q->c[i] : q->a[i];
-						if (ch < 3)
-							v[i] = c < 8 ? (c & 1 ? r[c >> 1][3] : r[c >> 1][ch]) : c == 8 ? t[ch] : c == 9 ? t[3]
-							     : c == 13 ? 0.5f : c == 14 ? q->k[ch] : c == 15 ? 0.0f : 1.0f;
-						else
-							v[i] = c < 4 ? r[c][3] : c == 4 ? t[3] : c == 6 ? q->k[3] : c == 7 ? 0.0f : 1.0f;
-					}
-					int k = ch == 3;
-					float mix = v[0] * (1.0f - v[2]) + v[1] * v[2];
-					float o = q->bias[k] == 3 ? v[3]
-					        : (v[3] + (q->sub[k] ? -mix : mix) + (q->bias[k] == 1 ? 0.5f : q->bias[k] == 2 ? -0.5f : 0.0f)) * q->scale[k];
-					res[ch] = q->clamp[k] ? (o < 0 ? 0 : o > 1 ? 1 : o) : o;
-				}
-				for (int ch = 0; ch < 4; ch++)
-					r[q->dst[ch == 3]][ch] = res[ch];
+	// A row at a time: what each stage reads is looked up once for all of it, and what
+	// is left is one short sum. (A pixel at a time took seconds for a world map.)
+	typedef float Row[512];
+	enum { REG = 0, TEX = 16, RES = 48, ONE = 52, ZERO, HALF, K0, ROWS = K0 + 4 };
+	Row *R = out ? malloc(ROWS * sizeof(Row)) : NULL;
+	int *col = R ? malloc(8 * 512 * sizeof(int)) : NULL;
+	if (!col) {
+		free(out);
+		out = NULL;
+	}
+	float byte[256];
+	for (int i = 0; i < 256; i++)
+		byte[i] = (float)i / 255.0f;
+	for (int i = 0; col && i < 8; i++)
+		for (int x = 0; L[i].px && x < w; x++)
+			col[i * 512 + x] = (int)(((float)x + 0.5f) / (float)w * L[i].su / base[0] * (float)L[i].w) % L[i].w;
+	for (int x = 0; col && x < w; x++)
+		R[ONE][x] = 1.0f, R[ZERO][x] = 0.0f, R[HALF][x] = 0.5f;
+	for (int y = 0; col && y < h; y++) {
+		for (int i = 0; i < 4; i++)
+			for (int c = 0; c < 4; c++) {
+				float v = i ? (float)g.reg[i][c] / 255.0f : 0.0f;
+				for (int x = 0; x < w; x++)
+					R[REG + 4 * i + c][x] = v;
 			}
+		for (int i = 0; i < 8; i++) {
+			if (!L[i].px)
+				continue;
+			int py = (int)(((float)y + 0.5f) / (float)h * L[i].sv / base[1] * (float)L[i].h) % L[i].h;
+			const uint32_t *src = L[i].px + py * L[i].w;
+			float *t0 = R[TEX + 4 * i], *t1 = R[TEX + 4 * i + 1], *t2 = R[TEX + 4 * i + 2], *t3 = R[TEX + 4 * i + 3];
+			for (int x = 0; x < w; x++) {
+				uint32_t c = src[col[i * 512 + x]];
+				t0[x] = byte[c >> 24];
+				t1[x] = byte[(c >> 16) & 255];
+				t2[x] = byte[(c >> 8) & 255];
+				t3[x] = byte[c & 255];
+			}
+		}
+		for (int s = 0; s < ns && s < 16; s++) {
+			const Stage *q = &S[s];
+			const float *t[4];
+			for (int k = 0; k < 4; k++) {
+				t[k] = q->map >= 0 ? R[TEX + 4 * q->map + q->sw[k]] : q->map == -3 && k < 3 ? R[ZERO] : R[ONE];
+				for (int x = 0; x < w; x++)
+					R[K0 + k][x] = q->k[k];
+			}
+			for (int ch = 0; ch < 4; ch++) {
+				const float *v[4];
+				for (int i = 0; i < 4; i++) {
+					int c = ch < 3 ? q->c[i] : q->a[i];
+					if (ch < 3)
+						v[i] = c < 8 ? R[REG + 4 * (c >> 1) + (c & 1 ? 3 : ch)] : c == 8 ? t[ch] : c == 9 ? t[3]
+						     : c == 13 ? R[HALF] : c == 14 ? R[K0 + ch] : c == 15 ? R[ZERO] : R[ONE];
+					else
+						v[i] = c < 4 ? R[REG + 4 * c + 3] : c == 4 ? t[3] : c == 6 ? R[K0 + 3] : c == 7 ? R[ZERO] : R[ONE];
+				}
+				int k = ch == 3;
+				float bias = q->bias[k] == 1 ? 0.5f : q->bias[k] == 2 ? -0.5f : 0.0f, scale = q->scale[k];
+				float sign = q->sub[k] ? -1.0f : 1.0f, lo = q->clamp[k] ? 0.0f : -1e9f, hi = q->clamp[k] ? 1.0f : 1e9f;
+				const float *va = v[0], *vb = v[1], *vc = v[2], *vd = v[3];
+				float *res = R[RES + ch];
+				if (q->bias[k] == 3 || (va == vb && va == R[ZERO] && bias == 0 && scale == 1.0f))
+					for (int x = 0; x < w; x++) {
+						float o = vd[x];
+						res[x] = o < lo ? lo : o > hi ? hi : o;
+					}
+				else
+					for (int x = 0; x < w; x++) {
+						float o = (vd[x] + sign * (va[x] * (1.0f - vc[x]) + vb[x] * vc[x]) + bias) * scale;
+						res[x] = o < lo ? lo : o > hi ? hi : o;
+					}
+			}
+			for (int ch = 0; ch < 4; ch++)
+				memcpy(R[REG + 4 * q->dst[ch == 3] + ch], R[RES + ch], (size_t)w * sizeof(float));
+		}
+		for (int x = 0; x < w; x++) {
 			uint32_t c = 0;
 			for (int k = 0; k < 4; k++) {
-				float v = r[0][k];
+				float v = R[REG + k][x];
 				c = c << 8 | (uint32_t)((v < 0 ? 0 : v > 1 ? 1 : v) * 255.0f + 0.5f);
 			}
 			out[y * w + x] = c;
 		}
+	}
+	free(col);
+	free(R);
 	for (int i = 0; i < 8; i++)
 		free(L[i].px);
 	*ow = w;
@@ -1322,6 +1379,164 @@ void branim_free(BrAnim *a)
 int branim_frames(const BrAnim *a) { return a ? a->frames : 0; }
 bool branim_loops(const BrAnim *a) { return a && a->loop; }
 
+// ---- PAT0 (which picture) and SRT0 (how it lies)
+
+typedef struct { float frame; int pic; } PicKey;
+
+typedef struct {
+	char name[40];
+	PicKey *keys; int nkeys;   // of a picture animation, or
+	bool place;                // of a position one:
+	Track tr[5];               // scale u, v; turn in degrees; move u, v
+	float fixed[5];            // what a track without keys stays at
+} TexTrack;
+
+struct BrTexAnim {
+	TexTrack *mats; int nmats;
+	char (*pics)[40]; int npics;
+};
+
+static void load_pictures(const Brres *b, size_t o, BrTexAnim *a)
+{
+	size_t names = o + u32(b, o + 0x14), g = o + u32(b, o + 0x10);
+	a->npics = (int)u16(b, o + 0x34);
+	a->pics = calloc(a->npics ? (size_t)a->npics : 1, sizeof *a->pics);
+	for (int i = 0; i < a->npics; i++)
+		name_at(b, names + u32(b, names + 4 * (size_t)i), a->pics[i], sizeof a->pics[i]);
+	int n = (int)group_count(b, g);
+	for (int i = 0; i < n; i++) {
+		TexTrack *t = &a->mats[a->nmats];
+		size_t e = group_entry(b, g, (unsigned)i, t->name, sizeof t->name);
+		uint32_t flags = u32(b, e + 4);
+		if (!e || !(flags & 1) || !(flags & 4))    // only the first layer's picture is shown
+			continue;
+		if (flags & 2) {                           // the same one throughout
+			t->nkeys = 1;
+			t->keys = calloc(1, sizeof *t->keys);
+			t->keys[0].pic = (int)u16(b, e + 8);
+		} else {
+			size_t k = e + u32(b, e + 8);
+			t->nkeys = (int)u16(b, k);
+			t->keys = calloc(t->nkeys ? (size_t)t->nkeys : 1, sizeof *t->keys);
+			for (int j = 0; j < t->nkeys; j++)
+				t->keys[j] = (PicKey){ f32(b, k + 8 + 8 * (size_t)j), (int)u16(b, k + 12 + 8 * (size_t)j) };
+		}
+		a->nmats++;
+	}
+}
+
+static void load_places(const Brres *b, size_t o, BrTexAnim *a)
+{
+	size_t g = o + u32(b, o + 0x10);
+	int n = (int)group_count(b, g), frames = (int)u16(b, o + 0x20);
+	for (int i = 0; i < n; i++) {
+		TexTrack *t = &a->mats[a->nmats];
+		size_t e = group_entry(b, g, (unsigned)i, t->name, sizeof t->name);
+		if (!e || !(u32(b, e + 4) & 1))            // the first layer; the others are masks and ripples
+			continue;
+		size_t q = e + u32(b, e + 12), p = q + 4;
+		uint32_t c = u32(b, q);
+		if (!(c & 1))
+			continue;
+		t->place = true;
+		t->fixed[0] = t->fixed[1] = 1.0f;
+		// bits: 1 no scale, 2 no turn, 3 no move, 4 one scale for both; 5-9 these stay the same
+		bool there[5] = { !(c & 2), !(c & 2) && !(c & 16), !(c & 4), !(c & 8), !(c & 8) };
+		for (int k = 0; k < 5; k++) {
+			if (!there[k])
+				continue;
+			if (c & (32u << k))
+				t->fixed[k] = f32(b, p);
+			else
+				read_track(b, p + u32(b, p), 3, frames, false, &t->tr[k]);
+			p += 4;
+		}
+		if (there[0] && !there[1]) {
+			t->fixed[1] = t->fixed[0];
+			if (t->tr[0].v)
+				read_track(b, (q + 4) + u32(b, q + 4), 3, frames, false, &t->tr[1]);
+		}
+		a->nmats++;
+	}
+}
+
+BrTexAnim *brtexanim_load(const Brres *b, const char *name)
+{
+	size_t gp = root_group(b, "AnmTexPat(NW4R)"), gs = root_group(b, "AnmTexSrt(NW4R)");
+	size_t pat = gp ? group_find(b, gp, name) : 0, srt = gs ? group_find(b, gs, name) : 0;
+	if (pat && u32(b, pat + 8) != 4) pat = 0;     // only the layouts this game has
+	if (srt && u32(b, srt + 8) != 5) srt = 0;
+	if (!pat && !srt)
+		return NULL;
+	BrTexAnim *a = calloc(1, sizeof *a);
+	size_t n = (pat ? group_count(b, pat + u32(b, pat + 0x10)) : 0) + (srt ? group_count(b, srt + u32(b, srt + 0x10)) : 0);
+	a->mats = calloc(n ? n : 1, sizeof *a->mats);
+	if (pat) load_pictures(b, pat, a);
+	if (srt) load_places(b, srt, a);
+	return a;
+}
+
+void brtexanim_free(BrTexAnim *a)
+{
+	if (!a) return;
+	for (int i = 0; i < a->nmats; i++) {
+		free(a->mats[i].keys);
+		for (int k = 0; k < 5; k++)
+			free(a->mats[i].tr[k].v);
+	}
+	free(a->mats);
+	free(a->pics);
+	free(a);
+}
+
+int brtexanim_pictures(const BrTexAnim *a) { return a ? a->npics : 0; }
+const char *brtexanim_picture(const BrTexAnim *a, int i) { return a && i >= 0 && i < a->npics ? a->pics[i] : ""; }
+
+static const TexTrack *tex_track(const BrTexAnim *a, const char *material, bool place)
+{
+	for (int i = 0; a && i < a->nmats; i++)
+		if (a->mats[i].place == place && !strcmp(a->mats[i].name, material))
+			return &a->mats[i];
+	return NULL;
+}
+
+const char *brtexanim_tex(const BrTexAnim *a, const char *material, float frame)
+{
+	const TexTrack *t = tex_track(a, material, false);
+	if (!t || t->nkeys <= 0)
+		return NULL;
+	int k = 0;
+	while (k + 1 < t->nkeys && t->keys[k + 1].frame <= frame)
+		k++;
+	return t->keys[k].pic < a->npics ? a->pics[t->keys[k].pic] : NULL;
+}
+
+bool brtexanim_place(const BrTexAnim *a, const BrMaterial *mt, float frame, float m[6])
+{
+	const TexTrack *t = tex_track(a, mt->name, true);
+	if (!t)
+		return false;
+	float v[5];
+	for (int k = 0; k < 5; k++)
+		v[k] = t->tr[k].v ? track_at(&t->tr[k], frame) : t->fixed[k];
+	// the turn is about the picture's middle and the move goes against u, as in the
+	// program the pictures were made with (Maya)
+	float c = cosf(v[2] * 0.017453292519943295f), s = sinf(v[2] * 0.017453292519943295f);
+	float A[6] = {
+		v[0] * c, v[0] * s, v[0] * (-0.5f * c - 0.5f * s + 0.5f - v[3]),
+		-v[1] * s, v[1] * c, v[1] * (-0.5f * c + 0.5f * s - 0.5f + v[4]) + 1.0f,
+	};
+	// take the material's own position back out: it is in the coordinates already
+	float su = mt->tsrt[0] != 0 ? mt->tsrt[0] : 1.0f, sv = mt->tsrt[1] != 0 ? mt->tsrt[1] : 1.0f;
+	for (int r = 0; r < 2; r++) {
+		float *R = &A[r * 3];
+		m[r * 3] = R[0] / su;
+		m[r * 3 + 1] = R[1] / sv;
+		m[r * 3 + 2] = R[2] - R[0] / su * mt->tsrt[3] - R[1] / sv * mt->tsrt[4];
+	}
+	return true;
+}
+
 // ---- posing
 
 #define MAX_BONES 512
@@ -1447,10 +1662,8 @@ void brmodel_pose(const BrModel *m, const BrAnim *a, float frame, BrVert *out)
 	brmodel_pose_at(m, a, frame, NULL, out);
 }
 
-static void skin(const BrModel *m, const M34 *W, int nb, BrVert *out)
+static void skin_mats(const BrModel *m, const M34 *W, int nb, M34 *sk)
 {
-	// skin matrices
-	M34 *sk = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof(M34));
 	for (int s = 0; s < m->nskin; s++) {
 		int mid = m->skin_id[s];
 		M34 r = m34_ident();
@@ -1471,6 +1684,32 @@ static void skin(const BrModel *m, const M34 *W, int nb, BrVert *out)
 		}
 		sk[s] = r;
 	}
+}
+
+void brmodel_matrices(const BrModel *m, const BrAnim *a, float frame, float (*out)[12])
+{
+	M34 W[MAX_BONES];
+	int nb = world_mats(m, a, frame, NULL, W);
+	skin_mats(m, W, nb, (M34 *)out);
+}
+
+void brmodel_drop_mesh(BrModel *m)
+{
+	free(m->src);
+	free(m->uv);
+	free(m->clr);
+	free(m->nrm);
+	free(m->mix);
+	m->src = m->uv = NULL;
+	m->clr = NULL;
+	m->nrm = NULL;
+	m->mix = NULL;
+}
+
+static void skin(const BrModel *m, const M34 *W, int nb, BrVert *out)
+{
+	M34 *sk = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof(M34));
+	skin_mats(m, W, nb, sk);
 	// normals turn with the bones; undo each matrix's size so they still fit a byte
 	float *ns = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof(float));
 	for (int s = 0; s < m->nskin; s++) {

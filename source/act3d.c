@@ -10,6 +10,7 @@
 enum { SZ_SMALL, SZ_BIG, SZ_FIRE };
 
 static R3DModel *g_body[3], *g_head[3];
+bool act3d_headless;
 static R3DAnims *g_pa;               // player animations (P_rcha)
 static R3DModel *g_goomba;
 static R3DAnims *g_ga;
@@ -144,7 +145,7 @@ bool act3d_player(const Player *p, float x, float y)
 	if (!act3d_ok())
 		return false;
 	int set = p->fire ? SZ_FIRE : p->big ? SZ_BIG : SZ_SMALL;
-	R3DModel *body = g_body[set], *head = g_head[set];
+	R3DModel *body = g_body[set], *head = act3d_headless ? NULL : g_head[set];
 	const BrAnim *a = g_mario_anim[g_mario.id];
 	if (!body || !g_pa || !a)
 		return false;
@@ -420,11 +421,14 @@ static const PropDef PROPS[A3_BOSS] = {
 	[A3_MIDWAY_SWING]  = { "middle_flag", "middle_flag", { "swing" }, 1.5f, -90, 0, F_ONCE, "middle_flag" },
 	// (the flags are built edge-on: both hang along the pole's depth)
 	[A3_GOAL_FLAG]     = { "goal_set", "goal_flag", { "wait" }, 1.5f, -90, 0, 0, NULL },
-	[A3_GOAL_SECRET]   = { "goal_set", "goal_flag", { "wait" }, 1.5f, -90, 0, 0, "goal_flag" },
+	[A3_GOAL_SECRET]   = { "goal_set", "goal_flag", { "wait" }, 1.5f, -90, 0, 0, "goal_" },
 	[A3_GOAL_DOWN]     = { "goal_set", "goal_flag", { "position" }, 1.5f, -90, 0, F_POSE, NULL },
-	[A3_GOAL_SECRET_DOWN] = { "goal_set", "goal_flag", { "position" }, 1.5f, -90, 0, F_POSE, "goal_flag" },
+	[A3_GOAL_SECRET_DOWN] = { "goal_set", "goal_flag", { "position" }, 1.5f, -90, 0, F_POSE, "goal_" },
 	[A3_GOAL_BASE]     = { "goal_set", "baseA", { 0 }, 1.5f, 0, 0, 0, NULL },
 	[A3_GOAL_FORT]     = { "goal_set", "toride_std", { 0 }, 1.5f, 0, 0, 0, NULL },
+	// (behind a secret exit all of it is red)
+	[A3_GOAL_BASE_SECRET] = { "goal_set", "baseA", { 0 }, 1.5f, 0, 0, 0, "toride" },
+	[A3_GOAL_FORT_SECRET] = { "goal_set", "toride_std", { 0 }, 1.5f, 0, 0, 0, "toride" },
 	[A3_BLUE_COIN]     = { "obj_coin", "obj_coin_blue", { 0 }, 1.5f, 0, 5.0f, 0, NULL },
 	[A3_PSWITCH]       = { "switch", "switch_P", { 0 }, 1.5f, 0, 0, 0, NULL },
 	[A3_PSWITCH_DOWN]  = { "switch", "switch_P", { "down_switch_P" }, 1.5f, 0, 0, F_ONCE, NULL },
@@ -485,7 +489,7 @@ static bool draw_prop(int id, float x, float y, float feet, bool rot, bool left,
 	R3DModel *m = prop_model(&d, &an);
 	if (!m)
 		return false;
-	if (id == A3_GOAL_FORT)
+	if (id == A3_GOAL_FORT || id == A3_GOAL_FORT_SECRET)
 		r3d_hide_named(m, "mat_toride_std_shadow_snow", g_course_world != 3);
 	const BrAnim *a = NULL;
 	for (int i = 0; i < 2 && !a && d.anim[i]; i++)

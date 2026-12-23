@@ -1,12 +1,12 @@
 #include "screen.h"
 
 #define OUT (GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8))
-#define TOO_SLOW 15.0f       // ms of a 16.7 ms frame
-#define SLOW_FRAMES 20
+#define TOO_SLOW 13.0f       // ms of a 16.7 ms frame; bringing it to the screen comes on top
+#define SLOW_FRAMES 8
 
 static C3D_RenderTarget *g_smooth, *g_plain, *g_right, *g_shown;
 static int g_slow, g_giveups;
-static bool g_off;
+static bool g_off, g_late;
 
 bool screen_init(void)
 {
@@ -28,7 +28,7 @@ C3D_RenderTarget *screen_right(void) { return g_right; }
 C3D_RenderTarget *screen_left(bool stereo)
 {
 	if (g_shown == g_smooth && g_smooth) {
-		g_slow = C3D_GetDrawingTime() > TOO_SLOW ? g_slow + 1 : 0;
+		g_slow = g_late || C3D_GetDrawingTime() > TOO_SLOW ? g_slow + 1 : g_slow > 0 ? g_slow - 1 : 0;
 		if (g_slow >= SLOW_FRAMES) {
 			g_off = true;
 			g_giveups++;
@@ -51,8 +51,10 @@ void screen_begin(C3D_RenderTarget *t)
 	C2D_SceneSize(240, 400, true);
 }
 
+void screen_late(bool late) { g_late = late; }
+
 void screen_retry(void)
 {
-	if (g_giveups < 3)
+	if (g_giveups < 2)
 		g_off = false;
 }

@@ -23,6 +23,14 @@ void audio_volume(int music, int sound);   // 0 to 10 each
 	X(MIDWAY,     "SE_SYS_MID_POINT") \
 	X(JUMP,       "SE_PLY_JUMP") \
 	X(JUMP_SMALL, "SE_PLY_JUMP_S") \
+	X(JUMP_2,     "SE_PLY_2NDJUMP") \
+	X(JUMP_2_SMALL, "SE_PLY_2NDJUMP_S") \
+	X(JUMP_3,     "SE_PLY_3RDJUMP") \
+	X(JUMP_3_SMALL, "SE_PLY_3RDJUMP_S") \
+	X(VOICE_2,    "SE_VOC_MA_JUMP_2ND") \
+	X(VOICE_3,    "SE_VOC_MA_JUMP_3RD") \
+	X(GOAL_CATCH, "SE_VOC_MA_GOAL_POLE_CATCH") \
+	X(GOAL_FLAG,  "SE_SYS_GOAL_FLAG") \
 	X(WALL_KICK,  "SE_PLY_KABE_KICK") \
 	X(SWIM,       "SE_PLY_SWIM") \
 	X(SPRING,     "SE_PLY_JUMPDAI") \
@@ -53,9 +61,17 @@ void audio_volume(int music, int sound);   // 0 to 10 each
 enum { SFX_LIST(X) SFX_COUNT };
 #undef X
 void audio_sfx(int id);
+// The story scenes' own sounds (tools/mksfx.py --film), by their number in the game.
+// They are only in memory while a scene plays.
+#define AUDIO_FILM_MAX 96
+void audio_film_load(const int *ids, int n);
+void audio_film_play(int id);
+void audio_film_free(void);
 void audio_sfx_stop(int id);   // cut one short that is still playing
 
 // jingles packed with the music (tools/mkmusic.py MUSIC_IDS)
+#define MUSIC_OPENING     96
+#define MUSIC_ENDING      97
 #define MUSIC_DOWN        90
 #define MUSIC_CLEAR       91
 #define MUSIC_TOWER_CLEAR 92
@@ -63,4 +79,5 @@ void audio_sfx_stop(int id);   // cut one short that is still playing
 #define MUSIC_TITLE       94
 #define MUSIC_MENU        95
 #define MUSIC_MAP        100          // + world 1-9
+void audio_update(void);      // once a picture: loads more of the music
 void audio_exit(void);

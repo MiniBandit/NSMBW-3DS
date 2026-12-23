@@ -173,12 +173,7 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 			coll_carry(m, &e->x, &e->y, E_HALF_W, H);
 
 		// walk, turn at walls
-		float nx = e->x + e->vx;
-		if (coll_box_wall(m, nx, e->y, E_HALF_W, H)) {
-			e->vx = -e->vx;
-			nx = e->x;
-		}
-		e->x = nx;
+		e->vx = coll_walk(m, &e->x, e->y, e->vx, E_HALF_W, H);
 
 		// fall / land (paratroopas hop)
 		e->vy += !e->hops ? E_GRAVITY : e->kind == EK_GOOMBA ? 0.1875f : 0.2109375f;

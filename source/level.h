@@ -34,7 +34,7 @@ typedef struct {
 	s16 xoff, yoff;
 	u16 zoom;
 	s16 haze_near, haze_far; // model z where the theme's haze starts, and where only it is left
-	u8 haze[4];              // its colour
+	u8 haze[3], theme;       // its colour; the zone's theme (what lights the actors)
 } __attribute__((packed)) LvBg;
 
 // A named rectangle in the course.

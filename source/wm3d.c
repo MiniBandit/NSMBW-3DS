@@ -12,6 +12,7 @@
 #include "u8arc.h"
 #include "gamefiles.h"
 #include "config.h"
+#include "lockscreen.h"
 
 #define MAP_DIR GAME_FILES "/WorldMap"
 
@@ -246,7 +247,7 @@ bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 
 	// Mario
 	g_mb = r3d_load("Mario", "model.brres", "SMB_model");
-	g_mh = r3d_load("Mario", "model.brres", "SMH_model");
+	g_mh = lock_locked() ? NULL : r3d_load("Mario", "model.brres", "SMH_model");   // the wrong console: no head
 	r3d_hide_named(g_mh, "mat_player_hair", true);     // the full hair is for when the cap is off
 	g_pa = r3d_anims_load("P_rcha", "model.brres");
 	load_buildings();

@@ -9,6 +9,7 @@
 #include "u8arc.h"
 #include "layout.h"
 #include "r3d_shbin.h"
+#include "skin_shbin.h"
 #include "demo.h"
 #include "gamefiles.h"
 
@@ -59,6 +60,7 @@ struct R3DModel {
 		u32 used;               // last frame number it was drawn in
 	} pose[MAX_POSES];
 	float lo[3], hi[3];
+	struct Skin *skin;          // moved by the GPU (r3d_film_*): no poses, no tmp
 };
 
 #define MAX_ANIMS 160
@@ -70,8 +72,12 @@ struct R3DAnims {
 
 static DVLB_s *g_dvlb;
 static shaderProgram_s g_prog;
+static DVLB_s *g_skin_dvlb;
+static shaderProgram_s g_skin_prog;
 static C3D_AttrInfo g_attr;
-static int g_uproj, g_utint, g_ulight, g_ushade;
+static int g_uproj, g_utint, g_ulight, g_ushade;   // of the program in use
+static struct { int proj, tint, light, shade; } g_u, g_skin_u;
+static int g_uuvm, g_ubones;                       // only in the skinning one
 static u32 g_frame = 1;
 static C3D_Mtx g_proj;
 static C3D_Mtx g_vp;            // perspective view-projection (r3d_begin_world)
@@ -98,10 +104,22 @@ bool r3d_init(void)
 		g_dvlb = NULL;
 		return false;
 	}
-	g_uproj = shaderInstanceGetUniformLocation(g_prog.vertexShader, "projection");
-	g_utint = shaderInstanceGetUniformLocation(g_prog.vertexShader, "tint");
-	g_ulight = shaderInstanceGetUniformLocation(g_prog.vertexShader, "light");
-	g_ushade = shaderInstanceGetUniformLocation(g_prog.vertexShader, "shade");
+	g_u.proj = shaderInstanceGetUniformLocation(g_prog.vertexShader, "projection");
+	g_u.tint = shaderInstanceGetUniformLocation(g_prog.vertexShader, "tint");
+	g_u.light = shaderInstanceGetUniformLocation(g_prog.vertexShader, "light");
+	g_u.shade = shaderInstanceGetUniformLocation(g_prog.vertexShader, "shade");
+	g_skin_dvlb = DVLB_ParseFile((u32 *)(void *)skin_shbin, skin_shbin_size);
+	if (g_skin_dvlb) {
+		shaderProgramInit(&g_skin_prog);
+		shaderProgramSetVsh(&g_skin_prog, &g_skin_dvlb->DVLE[0]);
+		shaderInstance_s *v = g_skin_prog.vertexShader;
+		g_skin_u.proj = shaderInstanceGetUniformLocation(v, "projection");
+		g_skin_u.tint = shaderInstanceGetUniformLocation(v, "tint");
+		g_skin_u.light = shaderInstanceGetUniformLocation(v, "light");
+		g_skin_u.shade = shaderInstanceGetUniformLocation(v, "shade");
+		g_uuvm = shaderInstanceGetUniformLocation(v, "uvm");
+		g_ubones = shaderInstanceGetUniformLocation(v, "bones");
+	}
 	AttrInfo_Init(&g_attr);
 	AttrInfo_AddLoader(&g_attr, 0, GPU_FLOAT, 3);
 	AttrInfo_AddLoader(&g_attr, 1, GPU_FLOAT, 2);
@@ -196,6 +214,11 @@ void r3d_exit(void)
 	shaderProgramFree(&g_prog);
 	DVLB_Free(g_dvlb);
 	g_dvlb = NULL;
+	if (g_skin_dvlb) {
+		shaderProgramFree(&g_skin_prog);
+		DVLB_Free(g_skin_dvlb);
+		g_skin_dvlb = NULL;
+	}
 	g_ok = false;
 }
 
@@ -213,6 +236,7 @@ static void begin_common(void)
 {
 	C2D_Flush();
 	C3D_BindProgram(&g_prog);
+	g_uproj = g_u.proj, g_utint = g_u.tint, g_ulight = g_u.light, g_ushade = g_u.shade;
 	C3D_SetAttrInfo(&g_attr);
 	C3D_CullFace(GPU_CULL_NONE);
 	C3D_TexEnv *env = C3D_GetTexEnv(0);
@@ -233,8 +257,8 @@ void r3d_begin(int w, int h)
 		return;
 	begin_common();
 	// the same pixel space the 2D scene uses; z in [-600, 600], nearer is smaller
-	float sh = stereo_shift();
-	Mtx_OrthoTilt(&g_proj, -sh, (float)w - sh, (float)h, 0.0f, -600.0f - g_behind, 600.0f - g_behind, true);
+	float sh = stereo_shift() / stereo_zoomed(), fw = (float)w / stereo_zoomed(), fh = (float)h / stereo_zoomed();
+	Mtx_OrthoTilt(&g_proj, -sh, fw - sh, fh, 0.0f, -600.0f - g_behind, 600.0f - g_behind, true);
 	g_depthfn = GPU_GEQUAL;
 }
 
@@ -279,8 +303,7 @@ static unsigned char *read_whole(const char *path, unsigned *size)
 	long n = ftell(f);
 	fseek(f, 0, SEEK_SET);
 	unsigned char *b = n > 0 ? malloc((size_t)n) : NULL;
-	setvbuf(f, NULL, _IONBF, 0);     // read straight into b, not through a small buffer
-	if (!b || fread(b, 1, (size_t)n, f) != (size_t)n) {
+	if (!b || vault_read(f, b, (size_t)n) != (size_t)n) {
 		free(b);
 		fclose(f);
 		return NULL;
@@ -325,10 +348,11 @@ static Brres *open_brres_file(const char *path, const char *brres)
 static Brres *read_brres_file(const char *path, const char *brres)
 {
 	unsigned size = 0;
-	unsigned char *data = read_whole(path, &size);
+	unsigned char *data;
+	PROF(1, "read", data = read_whole(path, &size));
 	if (!data)
 		return NULL;
-	data = layout_unlz(data, &size);
+	PROF(2, "unlz", data = layout_unlz(data, &size));
 	U8Arc a;
 	if (!u8_open_mem(&a, data, size)) {
 		free(data);
@@ -341,7 +365,7 @@ static Brres *read_brres_file(const char *path, const char *brres)
 		unsigned char *copy = malloc(bsize);
 		if (copy) {
 			memcpy(copy, b, bsize);
-			out = brres_open(copy, bsize);
+			PROF(3, "parse", out = brres_open(copy, bsize));
 		}
 	}
 	free(data);   // the arc buffer is not needed once the BRRES is copied out
@@ -374,16 +398,15 @@ static void recolour(uint32_t *px, int w, int h, const BrMaterial *mt)
 {
 	int n = w * h;
 	bool clear = false;
+	uint8_t ramp[3][256];
+	for (int k = 0; mt->ramp && k < 3; k++)
+		for (int t = 0; t < 256; t++)
+			ramp[k][t] = (uint8_t)(mt->ramp_rgb[0][k] + (mt->ramp_rgb[1][k] - mt->ramp_rgb[0][k]) * t / 255);
 	for (int i = 0; i < n; i++) {
 		uint32_t c = px[i];
-		if (mt->ramp) {
-			uint32_t o = c & 255;
-			for (int k = 0; k < 3; k++) {
-				int t = (int)(c >> (24 - 8 * k)) & 255, a = mt->ramp_rgb[0][k], b = mt->ramp_rgb[1][k];
-				o |= (uint32_t)(a + (b - a) * t / 255) << (24 - 8 * k);
-			}
-			c = o;
-		}
+		if (mt->ramp)
+			c = (uint32_t)ramp[0][c >> 24] << 24 | (uint32_t)ramp[1][(c >> 16) & 255] << 16 |
+			    (uint32_t)ramp[2][(c >> 8) & 255] << 8 | (c & 255);
 		if (!mt->tex_alpha)
 			c |= 255;
 		clear |= !(c & 255);
@@ -415,11 +438,21 @@ static void recolour(uint32_t *px, int w, int h, const BrMaterial *mt)
 		}
 }
 
+static bool g_smaller;             // loading a scene on an old 3DS
+
 // Half-size image in place; colours weighted by alpha so clear pixels don't bleed.
 static void halve(uint32_t *px, int w, int h)
 {
 	for (int y = 0; y < h / 2; y++)
 		for (int x = 0; x < w / 2; x++) {
+			const uint32_t *p = &px[y * 2 * w + x * 2], *q = p + w;
+			if (!(((p[0] ^ p[1]) | (p[0] ^ q[0]) | (p[0] ^ q[1])) & 255)) {     // one alpha: a plain mean
+				const uint32_t M = 0x00FF00FF;
+				uint32_t lo = (p[0] & M) + (p[1] & M) + (q[0] & M) + (q[1] & M);
+				uint32_t hi = (p[0] >> 8 & M) + (p[1] >> 8 & M) + (q[0] >> 8 & M) + (q[1] >> 8 & M);
+				px[y * (w / 2) + x] = p[0] & 255 ? (lo >> 2 & M) | (hi >> 2 & M) << 8 : p[0];
+				continue;
+			}
 			unsigned r = 0, g = 0, b = 0, a = 0;
 			for (int k = 0; k < 4; k++) {
 				uint32_t c = px[(y * 2 + (k >> 1)) * w + x * 2 + (k & 1)];
@@ -439,7 +472,8 @@ static bool upload_tex(GpuTex *t, const char *name, const Brres *br, const BrMat
 	int wrap_s = mt->wrap_s, wrap_t = mt->wrap_t;
 	int fmt, w, h;
 	const uint8_t *px;
-	uint32_t *lin = mt->mix ? brres_mix(br, mt, &w, &h) : NULL;
+	uint32_t *lin;
+	PROF(4, "mix", lin = mt->mix ? brres_mix(br, mt, &w, &h) : NULL);
 	if (!lin) {
 		if (!brres_texture(br, name, &fmt, &w, &h, &px) || w > 4096 || h > 4096)
 			return false;
@@ -448,15 +482,16 @@ static bool upload_tex(GpuTex *t, const char *name, const Brres *br, const BrMat
 			return false;
 		int pf, pn;
 		const uint8_t *pal;
-		bool dec = fmt == GX_C4 || fmt == GX_C8
+		bool dec;
+		PROF(5, "decode", dec = fmt == GX_C4 || fmt == GX_C8
 		         ? brres_palette(br, mt->pal[0] ? mt->pal : name, &pf, &pn, &pal) && gx_decode_pal(fmt, px, w, h, pf, pal, pn, lin)
-		         : gx_decode(fmt, px, w, h, lin);
+		         : gx_decode(fmt, px, w, h, lin));
 		if (!dec) {
 			free(lin);
 			return false;
 		}
 	}
-	recolour(lin, w, h, mt);
+	PROF(6, "recolour", recolour(lin, w, h, mt));
 	int tw = pow2(w), th = pow2(h);
 	uint32_t *src = lin;
 	// resample to the texture's power-of-two size so repeat/clamp behave
@@ -470,6 +505,12 @@ static bool upload_tex(GpuTex *t, const char *name, const Brres *br, const BrMat
 			for (int x = 0; x < tw; x++)
 				src[y * tw + x] = lin[(y * h / th) * w + (x * w / tw)];
 	}
+	// an old 3DS has no room for a whole scene's pictures: the big ones a size smaller
+	if (g_smaller && (tw >= 128 || th >= 128) && tw > 8 && th > 8) {
+		halve(src, tw, th);
+		tw >>= 1;
+		th >>= 1;
+	}
 	// with mipmaps: map and background textures are drawn far below their size
 	// and shimmer without
 	bool ok = C3D_TexInitMipmap(&t->tex, tw, th, GPU_RGBA8);
@@ -477,11 +518,11 @@ static bool upload_tex(GpuTex *t, const char *name, const Brres *br, const BrMat
 		int lw = tw, lh = th;
 		for (int l = 0; l <= t->tex.maxLevel; l++) {
 			if (l > 0) {
-				halve(src, lw, lh);
+				PROF(7, "halve", halve(src, lw, lh));
 				lw >>= 1;
 				lh >>= 1;
 			}
-			c3d_swizzle_rgba8(src, lw, lh, (u32 *)C3D_Tex2DGetImagePtr(&t->tex, l, NULL), lw, lh);
+			PROF(8, "swizzle", c3d_swizzle_rgba8(src, lw, lh, (u32 *)C3D_Tex2DGetImagePtr(&t->tex, l, NULL), lw, lh));
 		}
 		C3D_TexFlush(&t->tex);
 		C3D_TexSetFilter(&t->tex, GPU_LINEAR, GPU_LINEAR);
@@ -592,7 +633,10 @@ static bool alloc_pose(R3DModel *r, int i)
 
 static void upload_pose(R3DModel *r, BrVert *dst);
 
-static R3DModel *load_from(Brres *br, const char *model)
+static bool skin_make(R3DModel *r);
+static void skin_free(R3DModel *r);
+
+static R3DModel *load_as(Brres *br, const char *model, bool film)
 {
 	if (!br)
 		return NULL;
@@ -610,12 +654,15 @@ static R3DModel *load_from(Brres *br, const char *model)
 	}
 	r->br = br;
 	r->m = m;
-	r->tmp = malloc((size_t)m->nverts * sizeof(BrVert));
-	if (!r->tmp || !alloc_pose(r, 0)) {
+	if (!film)
+		r->tmp = malloc((size_t)m->nverts * sizeof(BrVert));
+	if (film ? !skin_make(r) : !r->tmp || !alloc_pose(r, 0)) {
 		r3d_free(r);
 		return NULL;
 	}
 	load_textures(r, NULL, 0, NULL);
+	if (film)
+		return r;
 	// bind-pose bounds
 	brmodel_pose(m, NULL, 0, r->tmp);
 	for (int k = 0; k < 3; k++) {
@@ -637,6 +684,8 @@ static R3DModel *load_from(Brres *br, const char *model)
 	r->pose[0].used = 0;
 	return r;
 }
+
+static R3DModel *load_from(Brres *br, const char *model) { return load_as(br, model, false); }
 
 R3DModel *r3d_load(const char *arc, const char *brres, const char *model)
 {
@@ -662,6 +711,7 @@ void r3d_free(R3DModel *r)
 	for (int i = 0; i < MAX_POSES; i++)
 		if (r->pose[i].v)
 			linearFree(r->pose[i].v);
+	skin_free(r);
 	free(r->tmp);
 	free(r->part_hidden);
 	free(r->hang);
@@ -674,6 +724,17 @@ void r3d_set_variant(R3DModel *r, char variant, const char *prefix)
 {
 	if (r)
 		load_textures(r, NULL, variant, prefix);
+}
+
+void r3d_black(R3DModel *r, const char *material)
+{
+	for (int i = 0; r && i < r->m->nmats; i++)
+		if (!strcmp(r->m->mats[i].name, material)) {
+			r->m->mats[i].ramp = true;
+			memset(r->m->mats[i].ramp_rgb, 0, sizeof r->m->mats[i].ramp_rgb);
+		}
+	if (r)
+		load_textures(r, NULL, '0', "player_");
 }
 
 void r3d_bounds(const R3DModel *r, float lo[2], float hi[2])
@@ -798,20 +859,49 @@ static GPU_BLENDFACTOR gx_factor(int f, bool src)
 	}
 }
 
+// What an area's light makes of the actors in it (tools/arealight.py).
+#define AREAS 32
+static float g_area_light[AREAS][5][3];
+static int g_area, g_nareas;
+
+void r3d_area_light(int theme)
+{
+	if (!g_nareas) {
+		g_nareas = 1;
+		for (int i = 0; i < 15; i++)
+			g_area_light[0][i / 3][i % 3] = 1.0f;
+		FILE *f = data_fopen("romfs:/lv/light.bin");
+		u16 n[2];
+		if (f && fread(n, sizeof n, 1, f) == 1 && n[0] <= AREAS && n[1] == 5 &&
+		    fread(g_area_light, sizeof g_area_light[0], n[0], f) == n[0])
+			g_nareas = n[0];
+		if (f)
+			fclose(f);
+	}
+	g_area = theme > 0 && theme < g_nareas ? theme : 0;
+}
+
 // Texture, blending and depth for a part; false if it is not drawn at all.
-static bool part_state(R3DModel *r, int i, const float tint[4], bool *adding)
+// pic: another picture than the material's own (index into tex), or -1.
+static bool part_state_pic(R3DModel *r, int i, const float tint[4], bool *adding, int pic)
 {
 	const BrModel *m = r->m;
 	const BrPart *pt = &m->parts[i];
 	const BrMaterial *mt = &m->mats[pt->mat];
 	if ((pt->mat < 64 && r->hidden[pt->mat]) || (r->part_hidden && r->part_hidden[i]))
 		return false;
-	int ti = pt->mat < 64 ? r->mat_tex[pt->mat] : -1;
+	int ti = pic >= 0 ? pic : pt->mat < 64 ? r->mat_tex[pt->mat] : -1;
 	C3D_Tex *tex = ti >= 0 ? &r->tex[ti]->tex : (g_white.ok ? &g_white.tex : NULL);
 	if (!tex)
 		return false;
 	if (g_scenery)      // only what the game lights with light maps
 		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ushade, mt->soft_light ? 0.76f : 1.0f, mt->soft_light ? 0.32f : 0.0f, 0, 0);
+	if (g_area) {
+		static const char kinds[] = "opebi";
+		const char *k = mt->light ? strchr(kinds, mt->light) : NULL;
+		const float *c = k ? g_area_light[g_area][k - kinds] : g_area_light[0][0];
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0] * c[0], tint[1] * c[1], tint[2] * c[2], tint[3]);
+	}
 	C3D_TexBind(0, tex);
 	// GX joins two compares; one of them is "always" (7) in practice
 	int cmp = mt->acomp0 != 7 ? mt->acomp0 : mt->acomp1, ref = mt->acomp0 != 7 ? mt->aref0 : mt->aref1;
@@ -833,6 +923,11 @@ static bool part_state(R3DModel *r, int i, const float tint[4], bool *adding)
 		C3D_TexEnvFunc(C3D_GetTexEnv(0), C3D_RGB, *adding ? GPU_ADD : GPU_MODULATE);
 	}
 	return true;
+}
+
+static bool part_state(R3DModel *r, int i, const float tint[4], bool *adding)
+{
+	return part_state_pic(r, i, tint, adding, -1);
 }
 
 static void parts_done(bool adding)
@@ -1219,4 +1314,289 @@ void r3d_backdrop(R3DModel *r, const R3DBackdrop *p)
 	haze_on(false, p, 0);
 	parts_done(adding);
 	C3D_DepthMap(true, -1.0f, 0.0f);
+}
+
+// ---------------------------------------------------------------- the story scenes
+
+// A model whose vertices stay as they are in the file while the vertex shader moves them.
+// The shader has room for so many matrices at a time; a part that needs more is drawn in
+// several runs of triangles.
+#define RUN_MATS 27
+
+typedef struct {
+	int part, first, count, n;
+	uint8_t mat[RUN_MATS];
+} Run;
+
+struct Skin {
+	BrVert *v;
+	C3D_BufInfo bi;
+	Run *run;
+	int nruns, room;
+	float (*mats)[12];          // of the pose worked out last
+	const BrAnim *a;
+	float frame;
+	bool posed;
+};
+
+// How many matrices the run would have to take in for triangle k; -1: it has no room.
+static int run_lacks(const Run *q, const int *mix, int k, int slot[3])
+{
+	int more = 0;
+	for (int c = 0; c < 3; c++) {
+		slot[c] = -1;
+		for (int i = 0; i < q->n && slot[c] < 0; i++)
+			if (q->mat[i] == mix[k + c])
+				slot[c] = i;
+		for (int e = 0; e < c && slot[c] < 0; e++)
+			if (mix[k + e] == mix[k + c])
+				slot[c] = slot[e];
+		if (slot[c] < 0)
+			slot[c] = q->n + more++;
+	}
+	return q->n + more <= RUN_MATS ? more : -1;
+}
+
+static bool skin_make(R3DModel *r)
+{
+	BrModel *m = r->m;
+	struct Skin *s = r->skin = calloc(1, sizeof *s);
+	int ntri = m->nverts / 3;
+	int *own = malloc((size_t)(ntri ? ntri : 1) * sizeof *own);
+	if (s) {
+		s->v = linearAlloc((size_t)m->nverts * sizeof(BrVert));
+		s->mats = malloc((size_t)(m->nskin ? m->nskin : 1) * sizeof *s->mats);
+	}
+	if (!s || !own || !s->v || !s->mats || m->nskin > 256) {
+		free(own);
+		return false;
+	}
+	int at = 0;
+	for (int p = 0; p < m->nparts; p++) {
+		const BrPart *pt = &m->parts[p];
+		int base = s->nruns, slot[3];
+		for (int k = pt->first; k + 2 < pt->first + pt->count; k += 3) {
+			int best = -1, least = RUN_MATS + 1;
+			for (int i = base; i < s->nruns && least; i++) {
+				int more = run_lacks(&s->run[i], m->mix, k, slot);
+				if (more >= 0 && more < least)
+					best = i, least = more;
+			}
+			if (best < 0) {
+				if (s->nruns == s->room) {
+					s->room = s->room * 2 + 8;
+					Run *bigger = realloc(s->run, (size_t)s->room * sizeof *bigger);
+					if (!bigger) {
+						free(own);
+						return false;
+					}
+					s->run = bigger;
+				}
+				best = s->nruns++;
+				s->run[best] = (Run){ .part = p };
+			}
+			Run *q = &s->run[best];
+			run_lacks(q, m->mix, k, slot);
+			for (int c = 0; c < 3; c++)
+				if (slot[c] >= q->n) {
+					q->mat[slot[c]] = (uint8_t)m->mix[k + c];
+					q->n = slot[c] + 1;
+				}
+			own[k / 3] = best;
+			q->count += 3;
+		}
+		for (int i = base; i < s->nruns; i++) {
+			s->run[i].first = at;
+			at += s->run[i].count;
+			s->run[i].count = 0;
+		}
+		for (int k = pt->first; k + 2 < pt->first + pt->count; k += 3) {
+			Run *q = &s->run[own[k / 3]];
+			run_lacks(q, m->mix, k, slot);
+			for (int c = 0; c < 3; c++) {
+				BrVert *d = &s->v[q->first + q->count++];
+				int i = k + c;
+				*d = (BrVert){ .x = m->src[i * 3], .y = m->src[i * 3 + 1], .z = m->src[i * 3 + 2],
+				               .u = m->uv[i * 2], .v = 1.0f - m->uv[i * 2 + 1] };
+				memcpy(d->n, &m->nrm[i * 3], 3);
+				d->n[3] = (int8_t)(slot[c] * 3);
+				memcpy(d->c, &m->clr[i * 4], 4);
+			}
+		}
+	}
+	free(own);
+	GSPGPU_FlushDataCache(s->v, (size_t)m->nverts * sizeof(BrVert));
+	BufInfo_Init(&s->bi);
+	BufInfo_Add(&s->bi, s->v, sizeof(BrVert), 4, 0x3210);
+	brmodel_drop_mesh(m);
+	return true;
+}
+
+static void skin_free(R3DModel *r)
+{
+	if (!r->skin)
+		return;
+	if (r->skin->v)
+		linearFree(r->skin->v);
+	free(r->skin->run);
+	free(r->skin->mats);
+	free(r->skin);
+	r->skin = NULL;
+}
+
+R3DModel *r3d_film_load(const char *arc_path, const char *brres, const char *model)
+{
+	if (!g_ok || !g_skin_dvlb)
+		return NULL;
+	g_smaller = envGetLinearHeapSize() < 50u << 20;
+	R3DModel *r = load_as(open_brres_file(arc_path, brres), model, true);
+	g_smaller = false;
+	return r;
+}
+
+static BrTexAnim *film_pictures(R3DModel *r, const char *name);
+
+BrTexAnim *r3d_film_pictures(R3DModel *r, const char *name)
+{
+	g_smaller = envGetLinearHeapSize() < 50u << 20;
+	BrTexAnim *a = film_pictures(r, name);
+	g_smaller = false;
+	return a;
+}
+
+static BrTexAnim *film_pictures(R3DModel *r, const char *name)
+{
+	BrTexAnim *a = r ? brtexanim_load(r->br, name) : NULL;
+	for (int i = 0; a && i < r->m->nmats; i++) {
+		const BrMaterial *mt = &r->m->mats[i];
+		if (!brtexanim_tex(a, mt->name, 0))
+			continue;
+		for (int k = 0; k < brtexanim_pictures(a) && r->ntex < MAX_TEX; k++) {
+			bool there = false;
+			for (int t = 0; t < r->ntex; t++)
+				there |= same_look(r->tex[t], brtexanim_picture(a, k), mt);
+			GpuTex *t = there ? NULL : get_texture(r->br, brtexanim_picture(a, k), mt);
+			if (t)
+				r->tex[r->ntex++] = t;
+		}
+	}
+	return a;
+}
+
+void r3d_begin_film(int w, int h, float cx, float cy, float height)
+{
+	if (!g_ok || !g_skin_dvlb)
+		return;
+	begin_common();
+	C3D_BindProgram(&g_skin_prog);
+	g_uproj = g_skin_u.proj, g_utint = g_skin_u.tint, g_ulight = g_skin_u.light, g_ushade = g_skin_u.shade;
+	float hw = height * 0.5f * (float)w / (float)h, hh = height * 0.5f;
+	Mtx_OrthoTilt(&g_vp, cx - hw, cx + hw, cy - hh, cy + hh, -2500.0f, 6000.0f, false);
+	g_depthfn = GPU_GEQUAL;
+}
+
+static float g_film_at[12], g_film_yaw;
+static bool g_film_placed;
+
+void r3d_film_at(const float m[12], float yaw_deg)
+{
+	g_film_placed = m != NULL;
+	g_film_yaw = m ? yaw_deg : 0;
+	if (m)
+		memcpy(g_film_at, m, sizeof g_film_at);
+}
+
+void r3d_film_draw(R3DModel *r, const BrAnim *a, float frame, const BrTexAnim *pics, bool lit, bool clear)
+{
+	if (!g_ok || !r || !r->skin)
+		return;
+	const BrModel *m = r->m;
+	struct Skin *s = r->skin;
+	const float white[4] = { 1, 1, 1, 1 };
+	if (!s->posed || s->a != a || s->frame != frame) {
+		brmodel_matrices(m, a, frame, s->mats);
+		s->a = a;
+		s->frame = frame;
+		s->posed = true;
+	}
+	set_light(lit, g_film_yaw, 0);
+	C3D_Mtx eye;
+	Mtx_Identity(&eye);
+	for (int i = 0; g_film_placed && i < 3; i++)
+		eye.r[i] = FVec4_New(g_film_at[i * 4], g_film_at[i * 4 + 1], g_film_at[i * 4 + 2], g_film_at[i * 4 + 3]);
+	eye.r[0].w += stereo_shift();         // in the scene's units
+	C3D_Mtx mvp;
+	Mtx_Multiply(&mvp, &g_vp, &eye);
+	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_uproj, &mvp);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, 1, 1, 1, 1);
+	C3D_SetBufInfo(&s->bi);
+	bool adding = false;
+	int mat = -1, pic = -1;
+	const Run *up = NULL;                 // whose matrices the shader has
+	for (int i = 0; i < s->nruns; i++) {
+		const Run *q = &s->run[i];
+		const BrPart *pt = &m->parts[q->part];
+		if (pt->xlu != clear)
+			continue;
+		if (pt->mat != mat) {
+			const BrMaterial *mt = &m->mats[pt->mat];
+			mat = pt->mat;
+			pic = -1;
+			const char *name = brtexanim_tex(pics, mt->name, frame);
+			for (int t = 0; name && t < r->ntex && pic < 0; t++)
+				if (same_look(r->tex[t], name, mt))
+					pic = t;
+			float u[6] = { 1, 0, 0, 0, 1, 0 };
+			brtexanim_place(pics, mt, frame, u);
+			// our v runs the other way
+			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuvm, u[0], -u[1], u[1] + u[2], 0);
+			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuvm + 1, -u[3], u[4], 1.0f - u[4] - u[5], 0);
+		}
+		if (!part_state_pic(r, q->part, white, &adding, pic))
+			continue;
+		if (!up || up->n < q->n || memcmp(up->mat, q->mat, (size_t)q->n)) {
+			C3D_FVec *b = C3D_FVUnifWritePtr(GPU_VERTEX_SHADER, g_ubones, q->n * 3);
+			for (int k = 0; k < q->n; k++) {
+				const float *e = s->mats[q->mat[k]];
+				for (int c = 0; c < 3; c++, e += 4)
+					*b++ = FVec4_New(e[0], e[1], e[2], e[3]);
+			}
+			up = q;
+		}
+		C3D_DrawArrays(GPU_TRIANGLES, q->first, q->count);
+	}
+	parts_done(adding);
+}
+
+void r3d_film_puffs(C3D_Tex *tex, const BrVert *v, const FilmPuffs *run, int n)
+{
+	if (!g_ok || n <= 0)
+		return;
+	C3D_BindProgram(&g_prog);
+	C3D_Mtx eye, mvp;
+	Mtx_Identity(&eye);
+	eye.r[0].w = stereo_shift();
+	Mtx_Multiply(&mvp, &g_vp, &eye);
+	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_u.proj, &mvp);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_u.tint, 1, 1, 1, 1);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_u.light, 0, 1, 0, 0);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_u.shade, 1, 0, 0, 0);
+	C3D_BufInfo bi;
+	BufInfo_Init(&bi);
+	BufInfo_Add(&bi, v, sizeof(BrVert), 4, 0x3210);
+	C3D_SetBufInfo(&bi);
+	C3D_TexBind(0, tex);
+	C3D_AlphaTest(false, GPU_ALWAYS, 0);
+	C3D_DepthTest(true, g_depthfn, GPU_WRITE_COLOR);
+	for (int i = 0; i < n; i++) {
+		C3D_TexEnv *env = C3D_GetTexEnv(0);
+		C3D_TexEnvInit(env);
+		C3D_TexEnvSrc(env, C3D_RGB, GPU_PRIMARY_COLOR, GPU_CONSTANT, GPU_TEXTURE0);
+		C3D_TexEnvFunc(env, C3D_RGB, GPU_INTERPOLATE);
+		C3D_TexEnvSrc(env, C3D_Alpha, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		C3D_TexEnvFunc(env, C3D_Alpha, GPU_MODULATE);
+		C3D_TexEnvColor(env, run[i].dark);
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, run[i].add ? GPU_ONE : GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ZERO);
+		C3D_DrawArrays(GPU_TRIANGLES, run[i].first, run[i].count);
+	}
 }

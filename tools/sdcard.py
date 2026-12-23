@@ -15,7 +15,7 @@ import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DIRS = ["Object", "Layout", "US", "WorldMap"]     # what source/*.c opens
+DIRS = ["Object", "Layout", "US", "WorldMap", "MovieDemo"]     # what source/*.c opens
 
 
 def same(a, b):

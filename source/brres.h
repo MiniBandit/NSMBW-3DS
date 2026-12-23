@@ -29,6 +29,7 @@ typedef struct {
 	size_t mix;               // not 0: several pictures are blended, brres_mix makes the result
 	unsigned mixed;           // which layers those are, a bit each
 	bool soft_light;          // shaded by light maps in the game
+	char light;               // whose: o(bjects) p(layers) e(nemies) b(osses) i(tems), 0: the scenery's
 	bool has_blend, blend;    // blend mode from the file; bsrc, bdst: GX factors
 	int bsrc, bdst;
 	bool zwrite;
@@ -99,6 +100,12 @@ bool branim_loops(const BrAnim *a);
 // skinned vertices into out.
 void brmodel_pose(const BrModel *m, const BrAnim *a, float frame, BrVert *out);
 
+// The pose as matrices (3x4, row-major), one per entry of skin_id: vertex i is src[i]
+// moved by number mix[i]. For posing on the GPU.
+void brmodel_matrices(const BrModel *m, const BrAnim *a, float frame, float (*out)[12]);
+// Give back the memory of the mesh (src, uv, clr, nrm, mix); posing is off after it.
+void brmodel_drop_mesh(BrModel *m);
+
 // Like brmodel_pose, with bone 0 placed at root34 (3x4, row-major) instead of
 // its own pose: how a head model sits on a body bone.
 void brmodel_pose_at(const BrModel *m, const BrAnim *a, float frame, const float *root34, BrVert *out);
@@ -117,6 +124,18 @@ void brlive_free(BrLive *l);
 // alone if there is none).
 void brmodel_pose_live(const BrModel *m, const BrAnim *a, float frame, BrLive *l, float w,
                        const char *attach, float root34[12], BrVert *out);
+
+// Animated pictures and picture positions of a model's materials.
+typedef struct BrTexAnim BrTexAnim;
+BrTexAnim *brtexanim_load(const Brres *b, const char *name);   // pictures and positions of that name; NULL: neither
+void brtexanim_free(BrTexAnim *a);
+int brtexanim_pictures(const BrTexAnim *a);                    // how many different ones, and their names
+const char *brtexanim_picture(const BrTexAnim *a, int i);
+// The picture a material shows at a frame; NULL if this doesn't change it.
+const char *brtexanim_tex(const BrTexAnim *a, const char *material, float frame);
+// How its picture lies: u' = m[0] u + m[1] v + m[2], v' = m[3] u + m[4] v + m[5], on top
+// of coordinates that have the material's own position in them. False if not animated.
+bool brtexanim_place(const BrTexAnim *a, const BrMaterial *mt, float frame, float m[6]);
 
 // A TEX0 by name; px points into the BRRES data (GX format, see gxtex.h).
 bool brres_texture(const Brres *b, const char *name, int *fmt, int *w, int *h, const uint8_t **px);

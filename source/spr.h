@@ -7,6 +7,7 @@
 #include <citro2d.h>
 #include "spr_meta.h"
 
+C2D_SpriteSheet sheet_open(const char *path);      // a sheet the build made (gamefiles.h)
 bool spr_init(void);
 void spr_exit(void);
 // Draw cell so its feet land at (x, y) screen pixels.

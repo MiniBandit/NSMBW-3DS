@@ -9,6 +9,17 @@ YOU NEED
     and an internet connection the first time.
   - A 3DS or 2DS with custom firmware and FBI, and 1 GB free on its SD card.
 
+YOUR 3DS'S CODE
+  The game you build runs on your own 3DS only (up to 3 of them), so the builder needs to
+  know which. One of these is enough:
+  - Put the 3DS's SD card in the computer before you start. The builder finds the code
+    by itself.
+  - Or install NSMBW-3DS-Update.cia from the Releases page and start it: it shows the
+    code, like 1234-5678-9ABC-DEFG. Type it when the builder asks.
+  The code is made from your SD card's folder name and says nothing else about you or
+  the console. On any other 3DS the game stops after the first course.
+  Formatting the SD card or resetting the 3DS changes the code: build again then.
+
 WINDOWS
   1. Unzip this folder somewhere simple, like C:\NSMBW-3DS.
   2. Double-click "Build NSMBW CIA.bat".
@@ -16,6 +27,7 @@ WINDOWS
   3. If Python or devkitPro is missing it offers to install them. Press Enter to agree.
      In devkitPro's installer make sure "3DS Development" is ticked.
   4. Drag your disc image into the window and press Enter.
+  5. Type your 3DS's code if it asks, then just press Enter when it asks for another.
 
 MAC
   1. Install devkitPro: https://devkitpro.org/wiki/Getting_Started
@@ -24,6 +36,7 @@ MAC
   2. Right-click "Build NSMBW CIA.command" and choose Open.
      If the Mac refuses: System Settings > Privacy & Security > Open Anyway.
   3. Drag your disc image into the window and press Return.
+  4. Type your 3DS's code if it asks, then just press Return when it asks for another.
 
 LINUX
   Install devkitPro with 3ds-dev, then:  bash "Build NSMBW CIA.command"
@@ -31,6 +44,10 @@ LINUX
 THEN
   The game is build/nsmbw3ds.cia. Copy it to your SD card and install it with FBI.
   It holds files from your disc: don't share it.
+
+COMING FROM 0.2.0 OR OLDER
+  0.3.0 needs a full build. Unzip it over the old folder and build again, then install the
+  new CIA over the game. Your saves stay.
 
 UPDATING LATER
   You don't need to build again. Get NSMBW-3DS-Update.cia from the newest release and
