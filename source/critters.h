@@ -21,6 +21,7 @@ typedef struct {
 	int grace;                // frames in which touching it does nothing
 	int down;                 // frames it stays knocked down
 	RailRider rail;
+	Fall fall;                // knocked out, falling off the screen
 } Critter;
 
 typedef struct {

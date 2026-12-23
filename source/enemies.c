@@ -10,8 +10,11 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include "enemies.h"
+#include "stereo.h"
 #include "spr.h"
 #include "act3d.h"
+#include "audio.h"
+#include "bits.h"
 
 #define E_HALF_W   9.0f
 #define E_HEIGHT  18.0f
@@ -31,6 +34,9 @@ static int nyb(const u8 *set, int n)
 	return (n & 1) ? (b >> 4) : (b & 15);
 }
 
+// A Goomba stands still while it turns round: 90 degrees, 512 of 65536 a frame.
+#define GOOMBA_TURN 32
+
 static float height_of(const Enemy *e)
 {
 	return (e->kind == EK_SHELL || e->kind == EK_BUZZY_SHELL) ? S_HEIGHT :
@@ -42,10 +48,53 @@ static bool is_shell(const Enemy *e)
 	return e->kind == EK_SHELL || e->kind == EK_BUZZY_SHELL;
 }
 
+Shout g_shout[MAX_SHOUTS];
+int g_nshout;
+
+void shout(int sfx, int fx, int score, float x, float y)
+{
+	if (g_nshout < MAX_SHOUTS)
+		g_shout[g_nshout++] = (Shout){ sfx, fx, score, x, y };
+}
+
+void shout_nth(int first, int n, int fx, float x, float y)
+{
+	static const int SCORE[8] = { 100, 200, 400, 800, 1000, 2000, 4000, 8000 };
+	shout(first + (n < 6 ? n : 6), fx, n < 8 ? SCORE[n] : -1, x, y);
+}
+
+void fall_start(Fall *f, float dir, bool facing_left)
+{
+	// turning over the way it is hit, and slowly round
+	float way = (dir < 0) == facing_left ? 1.0f : -1.0f;
+	*f = (Fall){ true, dir * 1.5f * 1.5f, -3.9f * 1.5f, 0, 0 };
+	f->pitch = way * 0.001f;
+}
+
+bool fall_step(Fall *f, float *x, float *y, float bottom)
+{
+	float way = f->pitch < 0 ? -1.0f : 1.0f;
+	f->vy = fminf(f->vy + 0.24375f * 1.5f, 6.0f);
+	f->pitch += way * 0.294524f;                       // 3072 and 256 of 65536 a frame
+	f->yaw += f->vx * way > 0 ? -1.40625f : 1.40625f;
+	*x += f->vx;
+	*y += f->vy;
+	return f->on = *y < bottom;
+}
+
+void enemy_knock(Enemy *e, float dir)
+{
+	e->alive = false;
+	e->squash = 0;
+	fall_start(&e->fall, dir, e->vx < 0);
+}
+
 void sprites_init(Sprites *s, const unsigned short *raw, int n, int stride)
 {
 	s->count = 0;
 	s->ngoal = 0;
+	s->stomps = s->knocks = 0;
+	g_nshout = 0;
 	for (int i = 0; i < n; i++) {
 		const unsigned short *r = raw + i * stride;
 		int type = r[0], x = r[1], y = r[2];
@@ -71,6 +120,7 @@ void sprites_init(Sprites *s, const unsigned short *raw, int n, int stride)
 		e->vx = -E_SPEED;
 		e->alive = true;
 		e->kind = EK_GOOMBA;
+		e->anim = (x * 7 + i * 53) % 180;      // not all in step
 		if (type == TYPE_KOOPA) {
 			e->kind = (nyb(set, 5) == 1 || nyb(set, 11)) ? EK_SHELL : EK_KOOPA;
 			if (e->kind == EK_SHELL)
@@ -97,7 +147,8 @@ void sprites_init(Sprites *s, const unsigned short *raw, int n, int stride)
 
 static void kick(Enemy *e, const Player *p)
 {
-	e->sleep = 0;
+	e->sleep = e->row = 0;
+	shout(SFX_SHELL_KICK, FX_HIT, 0, e->x, e->y - 8);
 	e->vx = p->x < e->x ? SHELL_SPEED : -SHELL_SPEED;
 	e->grace = 12;
 }
@@ -136,9 +187,15 @@ static float goomba_hop(Enemy *e)
 u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 {
 	u32 ev = 0;
+	if (p->on_ground)
+		s->stomps = 0;
+	if (p->star <= 0 && p->slide != SLIDE_GO)
+		s->knocks = 0;
 	for (int i = 0; i < s->count; i++) {
 		Enemy *e = &s->e[i];
 		if (!e->alive) {
+			if (e->fall.on)
+				fall_step(&e->fall, &e->x, &e->y, (float)(m->h * TILE_PX + 80));
 			if (e->squash > 0)
 				e->squash--;
 			continue;
@@ -163,6 +220,8 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 		if (e->grace > 0)
 			e->grace--;
 		if (e->down > 0) {   // dry bones in a heap: stays put, then gets up
+			if (e->down == 60)
+				shout(SFX_BONES_BACK, -1, 0, e->x, e->y);
 			if (--e->down == 0)
 				e->vx = p->x < e->x ? -E_SPEED : E_SPEED;
 			else
@@ -173,7 +232,14 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 			coll_carry(m, &e->x, &e->y, E_HALF_W, H);
 
 		// walk, turn at walls
-		e->vx = coll_walk(m, &e->x, e->y, e->vx, E_HALF_W, H);
+		if (e->turn > 0) {
+			e->turn--;
+		} else {
+			float vx = coll_walk(m, &e->x, e->y, e->vx, E_HALF_W, H);
+			if (vx * e->vx < 0 && e->kind == EK_GOOMBA)
+				e->turn = GOOMBA_TURN;
+			e->vx = vx;
+		}
 
 		// fall / land (paratroopas hop)
 		e->vy += !e->hops ? E_GRAVITY : e->kind == EK_GOOMBA ? 0.1875f : 0.2109375f;
@@ -199,9 +265,8 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 				if (j == i || !o->alive || !o->active)
 					continue;
 				if (fabsf(o->x - e->x) < E_HALF_W * 2 && fabsf(o->y - e->y) < 20) {
-					o->alive = false;
-					o->squash = 0;
-					ev |= PLAYER_EV_STOMP;
+					enemy_knock(o, e->vx < 0 ? -1.0f : 1.0f);
+					shout_nth(SFX_SHELL_1, e->row++, FX_HIT, o->x, o->y - 10);
 				}
 			}
 		}
@@ -214,10 +279,9 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 		bool overlap_y = p->y > e->y - H + 2.0f && p->y - p->height + 4.0f < e->y;
 		if (!(overlap_x && overlap_y))
 			continue;
-		if (p->star > 0) {   // invincible: anything touched is knocked out
-			e->alive = false;
-			e->squash = 0;
-			ev |= PLAYER_EV_STOMP;
+		if (p->star > 0 || (p->slide == SLIDE_GO && e->kind != EK_DRYBONES)) {   // invincible: anything touched is knocked out
+			enemy_knock(e, p->x < e->x ? 1.0f : -1.0f);
+			shout_nth(SFX_DOWN_1, s->knocks++, FX_HIT, e->x, e->y - 10);
 			continue;
 		}
 		bool stomp = p->vy > 0.5f && p->y < e->y - H * 0.4f;
@@ -230,7 +294,15 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 				if (p->invuln == 0)
 					ev |= PLAYER_EV_HURT;
 				ev &= ~PLAYER_EV_STOMP;
-			} else if (e->kind == EK_BUZZY) {
+				continue;
+			}
+			bool still = is_shell(e) && fabsf(e->vx) <= 1.0f;
+			if (!still) {
+				bool shelled = e->kind == EK_KOOPA || e->kind == EK_BUZZY || is_shell(e);
+				shout(p->pound ? SFX_POUNDED : e->kind == EK_DRYBONES ? SFX_BONES : shelled ? SFX_SHELL_STOMP : SFX_STOMP, -1, 0, e->x, e->y);
+				shout_nth(SFX_STOMP_1, s->stomps++, FX_HIT, p->x, p->y);
+			}
+			if (e->kind == EK_BUZZY) {
 				e->kind = EK_BUZZY_SHELL;
 				e->vx = 0;
 				e->sleep = SHELL_SLEEP;
@@ -271,6 +343,13 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 
 void sprites_preload(const Sprites *s)
 {
+	for (int i = 0; i < s->ngoal; i++) {
+		bool sec = s->goal[i].secret;
+		act3d_prop_preload(sec ? A3_GOAL_SECRET : A3_GOAL_FLAG);
+		act3d_prop_preload(sec ? A3_GOAL_SECRET_DOWN : A3_GOAL_DOWN);
+		act3d_prop_preload(sec ? A3_GOAL_BASE_SECRET : A3_GOAL_BASE);
+		act3d_prop_preload(sec ? A3_GOAL_FORT_SECRET : A3_GOAL_FORT);
+	}
 	for (int i = 0; i < s->count; i++)
 		switch (s->e[i].kind) {
 		case EK_KOOPA: act3d_enemy_preload(EN_KOOPA); act3d_prop_preload(A3_SHELL); break;
@@ -288,12 +367,17 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 {
 	for (int i = 0; i < s->count; i++) {
 		const Enemy *e = &s->e[i];
-		if (!e->alive && e->squash <= 0)
+		act3d_tumble(0, 0, 0);
+		if (!e->alive && e->squash <= 0 && !e->fall.on)
 			continue;
 		float x = e->x - cam_x, y = e->y - cam_y;
-		if (x < -40 || x > 440 || y < -8 || y > 300)
+		if (x < -40 || x > view_w() + 40 || y < -8 || y > view_h() + 60)
 			continue;
-		if (!e->alive) {
+		if (e->fall.on)
+			act3d_tumble(e->fall.pitch, height_of(e) * 0.5f, e->fall.yaw);
+		else if (e->turn > 0)            // from the way it came
+			act3d_tumble(0, 0, (e->vx < 0 ? 90.0f : -90.0f) * (float)e->turn / GOOMBA_TURN);
+		if (!e->alive && !e->fall.on) {
 			if (!(e->kind == EK_GOOMBA && act3d_goomba(x, y, e->vx < 0, e->anim, true)))
 				spr_draw(SPR_E_SQUASH, x, y, false);
 		} else if (e->kind == EK_DRYBONES) {
@@ -326,6 +410,7 @@ void sprites_draw(const Sprites *s, float cam_x, float cam_y)
 				spr_draw(SPR_SHELL + f, x, y, false);
 		}
 	}
+	act3d_tumble(0, 0, 0);
 }
 
 int sprites_pow(Sprites *s, float cam_x)
@@ -335,8 +420,8 @@ int sprites_pow(Sprites *s, float cam_x)
 		Enemy *e = &s->e[i];
 		if (!e->alive || !e->active || e->x < cam_x - 24 || e->x > cam_x + 424)
 			continue;
-		e->alive = false;
-		e->squash = 0;
+		enemy_knock(e, e->vx < 0 ? 1.0f : -1.0f);
+		shout(SFX_DOWN, FX_HIT, 0, e->x, e->y - 10);
 		n++;
 	}
 	return n;
@@ -355,9 +440,10 @@ bool sprites_hit(Sprites *s, float x, float y, float r)
 			if (e->kind == EK_DRYBONES) {   // fire only knocks dry bones down
 				e->down = 240;
 				e->vx = 0;
+				shout(SFX_BONES, -1, 0, e->x, e->y);
 			} else {
-				e->alive = false;
-				e->squash = 0;
+				enemy_knock(e, x < e->x ? 1.0f : -1.0f);
+				shout(SFX_DOWN, FX_HIT, 0, e->x, e->y - 10);
 			}
 			return true;
 		}
@@ -374,7 +460,7 @@ void sprites_spawn_goomba(Sprites *s, float x, float y, float vx)
 	if (alive > 40)
 		return;
 	for (int i = 0; i < s->count && !e; i++)
-		if (!s->e[i].alive && s->e[i].squash <= 0)
+		if (!s->e[i].alive && s->e[i].squash <= 0 && !s->e[i].fall.on)
 			e = &s->e[i];
 	if (!e && s->count < MAX_ENEMIES)
 		e = &s->e[s->count++];

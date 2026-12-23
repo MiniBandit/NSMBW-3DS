@@ -140,6 +140,17 @@ void act3d_player_step(const Player *p, bool threw)
 
 const char *act3d_player_pose(void) { return PLAYER_ANIMS[g_mario.id].name; }
 
+// Two steps to a round of his walk and run.
+int act3d_step(const Player *p)
+{
+	static int last;
+	bool runs = g_mario.id >= PA_RUN && g_mario.id <= PA_DASH2 && p->on_ground && p->vx != 0;
+	int half = runs && g_mario_frames[g_mario.id] > 0 ? 1 + (g_mario.frame * 2 >= g_mario_frames[g_mario.id]) : 0;
+	int now = half != last ? half : 0;
+	last = half;
+	return now;
+}
+
 bool act3d_player(const Player *p, float x, float y)
 {
 	if (!act3d_ok())
@@ -168,6 +179,9 @@ bool act3d_player(const Player *p, float x, float y)
 	return true;
 }
 
+static float g_turn;                 // act3d_tumble()
+#define FACING 45.0f                 // how far enemies are turned to the side (0x8042c1a4)
+
 bool act3d_goomba(float x, float y, bool facing_left, int anim, bool squashed)
 {
 	if (!act3d_ok() || !g_goomba || !g_ga)
@@ -175,8 +189,8 @@ bool act3d_goomba(float x, float y, bool facing_left, int anim, bool squashed)
 	const BrAnim *a = r3d_anim(g_ga, "walk");
 	if (!a)
 		return false;
-	float frame = fmodf((float)(anim % 32) / 32.0f, 1.0f) * frames_of(a);
-	R3DPlace pl = { .x = x, .y = y, .scale = 1.5f, .yaw = facing_left ? -70.0f : 70.0f,
+	float frame = fmodf((float)anim, frames_of(a));
+	R3DPlace pl = { .x = x, .y = y, .scale = 1.5f, .yaw = (facing_left ? -FACING : FACING) + g_turn,
 	                .tint = { 1, 1, 1, 1 }, .yscale = squashed ? 0.33f : 1.0f, .lit = true };
 	r3d_begin(400, 240);
 	r3d_draw(g_goomba, a, squashed ? 0 : frame, &pl);
@@ -272,7 +286,7 @@ static R3DModel *get_model(const char *arc, const char *brres, const char *model
                            char variant, const char *prefix)
 {
 	char key[124];
-	snprintf(key, sizeof key, "%s/%s/%s%c", arc, brres, model, variant ? variant : '0');
+	snprintf(key, sizeof key, "%s/%s/%s%c%s", arc, brres, model, variant ? variant : '0', prefix && *prefix == ',' ? prefix : "");
 	for (int i = 0; i < g_nmodels; i++)
 		if (!strcmp(g_models[i].key, key))
 			return g_models[i].m;
@@ -321,7 +335,7 @@ bool act3d_copies(const char *arc, const char *model, const char *anim, const fl
 		*hash = 0;
 		variant = hash[1];
 	}
-	R3DModel *m = get_model(arc, brres, name, variant, "");
+	R3DModel *m = get_model(arc, brres, name, variant, hash && hash[2] == ',' ? hash + 2 : "");
 	if (!m)
 		return false;
 	const BrAnim *a = anim ? r3d_anim(get_anims(arc, brres), anim) : NULL;
@@ -336,6 +350,55 @@ bool act3d_copies(const char *arc, const char *model, const char *anim, const fl
 }
 
 void act3d_stretch(float k) { g_stretch = k; }
+
+void act3d_aim(const char *arc, const char *model, const char *bone, float deg)
+{
+	char brres[40];
+	snprintf(brres, sizeof brres, "%.30s.brres", arc);
+	r3d_aim(get_model(arc, brres, model, 0, ""), bone, deg);
+}
+
+bool act3d_balloon(float x, float y, float scale, int number)
+{
+	// its skin, the number on it, and what shines on it
+	static const char *const SKIN[3] = { ",skin", ",number", ",shine" };
+	if (!act3d_ok())
+		return false;
+	for (int i = 0; i < 3; i++) {
+		char tex[24];
+		snprintf(tex, sizeof tex, i == 0 ? "MG_balloonA.0" : i == 1 ? "MG_balloonB.%d" : "MG_balloon_env", number - 1);
+		R3DModel *m = get_model("MG_balloon", "MG_balloon.brres", "MG_balloon", (char)(i == 1 ? '0' + number : '0'), SKIN[i]);
+		r3d_ball(m, tex);
+		R3DPlace pl = { .x = x, .y = y, .scale = 1.5f * scale, .tint = { 1, 1, 1, 1 } };
+		r3d_begin(400, 240);
+		r3d_draw(m, NULL, 0, &pl);
+		r3d_end();
+	}
+	return true;
+}
+
+bool act3d_toad(float x, float y, int tick)
+{
+	static const char *const ARC = "MG_kinopio", *const FILE_ = "MG_kinopio.brres";
+	R3DModel *body = act3d_ok() ? get_model(ARC, FILE_, "KDB_model", 0, "") : NULL;
+	R3DModel *head = body ? get_model(ARC, FILE_, "KDH_model", 0, "") : NULL;
+	const BrAnim *a = body ? r3d_anim(g_pa, "wait") : NULL;
+	if (!a)
+		return false;
+	// The pose is Mario's, whose legs are longer: a Toad's ankles are 2.5 units up when he stands.
+	float f = fmodf((float)tick, frames_of(a)), ankle = r3d_bone_height(body, a, f, "ankle_l1");
+	R3DPlace pl = { .x = x, .y = y, .scale = 1.5f, .dy = (ankle - 2.5f) * 1.5f, .yaw = 0, .tint = { 1, 1, 1, 1 }, .lit = true };
+	r3d_begin(400, 240);
+	r3d_draw_attached(body, head, "face_1", a, f, &pl);
+	r3d_end();
+	return true;
+}
+
+void act3d_tumble(float pitch, float mid, float yaw)
+{
+	r3d_tumble(pitch, mid);
+	g_turn = yaw;
+}
 
 bool act3d_actor(const char *arc, const char *model, const char *anim, float x, float y, float scale,
                  float yaw, float roll, float frame, bool once)
@@ -605,8 +668,8 @@ bool act3d_enemy(int en, float x, float y, bool left, int tick)
 		load_enemy(en);
 	if (!l->m)
 		return false;
-	float frame = l->anim ? fmodf((float)(tick % 32) / 32.0f, 1.0f) * frames_of(l->anim) : 0.0f;
-	R3DPlace pl = { .x = x, .y = y, .scale = l->scale, .yaw = left ? -70.0f : 70.0f,
+	float frame = l->anim ? fmodf((float)tick, frames_of(l->anim)) : 0.0f;
+	R3DPlace pl = { .x = x, .y = y, .scale = l->scale, .yaw = (left ? -FACING : FACING) + g_turn,
 	                .tint = { 1, 1, 1, 1 }, .lit = true };
 	r3d_begin(400, 240);
 	r3d_draw(l->m, l->anim, frame, &pl);

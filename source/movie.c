@@ -240,7 +240,7 @@ bool movie_open(MovieId id)
 	int ids[AUDIO_FILM_MAX];
 	audio_film_load(ids, sounds_soon(ids));
 	demo_mem("film sounds");
-	filmfx_open();
+	filmfx_open("demo");
 	demo_log("movie %d: %d of %d models, linear free %lu K", id, models, FILM[id].ncast, (unsigned long)(linearSpaceFree() >> 10));
 	return true;
 }

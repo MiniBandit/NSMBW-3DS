@@ -5,7 +5,11 @@
 #include <sys/stat.h>
 #include <citro2d.h>
 #include "extras.h"
+#include "stereo.h"
 #include "act3d.h"
+#include "enemies.h"
+#include "audio.h"
+#include "bits.h"
 
 #define CFG_PATH  "sdmc:/3ds/nsmbw-3ds/sprites.cfg"
 #define LOG_PATH  "sdmc:/3ds/nsmbw-3ds/unhandled.txt"
@@ -71,9 +75,9 @@ void extras_init(Extras *x, const Level *lv)
 		e->left = true;
 		e->boss = e->kind == EX_BOWSERJR || e->kind == EX_BOWSER || sp->type == KAMEK_BOSS;
 		switch (e->kind) {
-		case EX_KAMEK:    e->hp = e->boss ? 3 : 1; e->timer = 90; break;
-		case EX_BOWSERJR: e->hp = 3; e->timer = 120; break;
-		case EX_BOWSER:   e->hp = 5; e->timer = 150; break;
+		case EX_KAMEK:    audio_need(SFX_BOSS_JUMP, SFX_BOSS_MAGIC); audio_need(SFX_KAMEK_APP, SFX_KAMEK_HURT); e->hp = e->boss ? 3 : 1; e->timer = 90; break;
+		case EX_BOWSERJR: audio_need(SFX_BOSS_JUMP, SFX_BOSS_MAGIC); audio_need(SFX_JR_JUMP, SFX_JR_LOSE); e->hp = 3; e->timer = 120; break;
+		case EX_BOWSER:   audio_need(SFX_BOSS_JUMP, SFX_BOSS_MAGIC); audio_need(SFX_BOWSER_JUMP, SFX_BOWSER_LOSE); e->hp = 5; e->timer = 150; break;
 		default:          e->r = 32.0f; break;
 		}
 	}
@@ -84,13 +88,22 @@ void extras_init(Extras *x, const Level *lv)
 static float half_w(const Extra *e) { return e->kind == EX_BOWSER ? 28.0f : e->kind == EX_BOWSERJR ? 14.0f : 11.0f; }
 static float height(const Extra *e) { return e->kind == EX_BOWSER ? 56.0f : e->kind == EX_BOWSERJR ? 32.0f : 28.0f; }
 
-static void shoot(Extras *x, float sx, float sy, float vx, float vy, bool fire)
+static void shoot(Extras *x, float sx, float sy, float vx, float vy, bool fire, int shot_sfx)
 {
 	for (int i = 0; i < MAX_EXTRA_SHOTS; i++)
 		if (x->shot[i].life <= 0) {
 			x->shot[i] = (ExShot){ sx, sy, vx, vy, 300, fire };
+			if (shot_sfx != SFX_KAMEK_MAGIC && shot_sfx != SFX_BOWSER_FIRE)   // these last as long as the shot
+				shout(shot_sfx, -1, 0, sx, sy);
 			return;
 		}
+}
+
+static void hurt_sound(const Extra *e)
+{
+	bool out = e->hp <= 0;
+	shout(e->kind == EX_KAMEK ? SFX_KAMEK_HURT : e->kind == EX_BOWSER ? (out ? SFX_BOWSER_LOSE : SFX_BOWSER_HURT) :
+	      out ? SFX_JR_LOSE : SFX_JR_HURT, -1, 0, e->x, e->y);
 }
 
 static void walk_physics(Extra *e, CollMap *cm, float speed)
@@ -106,6 +119,8 @@ static void walk_physics(Extra *e, CollMap *cm, float speed)
 	if (g < 0 && ny >= e->oy && coll_ground(cm, e->x, e->oy - 8.0f, (float)(cm->h * 24)) < 0)
 		g = e->oy;
 	if (g >= 0 && e->vy >= 0 && ny >= g) {
+		if (e->kind == EX_BOWSER && e->vy > 3)
+			shout(SFX_BOWSER_LAND, FX_POUND, 0, e->x, g);
 		e->y = g;
 		e->vy = 0;
 		e->ground = true;
@@ -160,6 +175,8 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 					e->y = e->oy - 24.0f + (float)SPOT[k][1] * 24.0f;
 					e->timer = 200;
 				}
+				if (e->timer == 180 || e->timer == 19)
+					shout(e->timer == 180 ? SFX_KAMEK_APP : SFX_KAMEK_GONE, -1, 0, e->x, e->y);
 				e->hidden = e->timer > 180 || e->timer < 20;
 				if (e->timer != 110)
 					break;
@@ -173,7 +190,7 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 			{
 				float dx = p->x - e->x, dy = (p->y - 12.0f) - (e->y - 14.0f);
 				float d = fmaxf(1.0f, sqrtf(dx * dx + dy * dy));
-				shoot(x, e->x, e->y - 14.0f, dx / d * 1.8f, dy / d * 1.8f, false);
+				shoot(x, e->x, e->y - 14.0f, dx / d * 1.8f, dy / d * 1.8f, false, SFX_KAMEK_MAGIC);
 			}
 			break;
 		case EX_BOWSERJR:
@@ -184,9 +201,11 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 				e->timer = e->kind == EX_BOWSER ? 170 : 130;
 				if ((e->anim / 60) & 1)
 					shoot(x, e->x + (e->left ? -half_w(e) : half_w(e)), e->y - height(e) * 0.6f,
-					      e->left ? -2.2f : 2.2f, 0, true);
-				else if (e->ground)
+					      e->left ? -2.2f : 2.2f, 0, true, e->kind == EX_BOWSER ? SFX_BOWSER_FIRE : SFX_JR_FIRE);
+				else if (e->ground) {
+					shout(e->kind == EX_BOWSER ? SFX_BOWSER_JUMP : SFX_JR_JUMP, -1, 0, e->x, e->y);
 					e->vy = e->kind == EX_BOWSER ? -6.5f : -8.0f;
+				}
 			}
 			break;
 		}
@@ -214,9 +233,11 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 		if (stomp && e->hurt_t == 0) {
 			player_bounce(p);
 			p->on_ground = false;
-			ev->stomp = true;
 			e->hurt_t = 60;
-			if (--e->hp <= 0) {
+			--e->hp;
+			hurt_sound(e);
+			shout(e->hp <= 0 ? SFX_BOSS_LAST : SFX_BOSS_HIT, FX_HIT, 0, p->x, p->y);
+			if (e->hp <= 0) {
 				e->dying = 1;
 				ev->score += e->kind == EX_KAMEK ? 1000 : 5000;
 			}
@@ -225,6 +246,9 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 		}
 	}
 	// shots
+	bool magic = false, fire = false, bowser = false;
+	for (int i = 0; i < x->count; i++)
+		bowser |= x->e[i].kind == EX_BOWSER && x->e[i].alive;
 	for (int i = 0; i < MAX_EXTRA_SHOTS; i++) {
 		ExShot *s = &x->shot[i];
 		if (s->life <= 0)
@@ -232,14 +256,18 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 		s->life--;
 		s->x += s->vx;
 		s->y += s->vy;
-		if (s->x < cam_x - 60 || s->x > cam_x + 460)
+		if (s->x < cam_x - 60 || s->x > cam_x + view_w() + 60)
 			s->life = 0;
 		if (!p->dead && p->invuln == 0 && p->star == 0 &&
 		    fabsf(p->x - s->x) < PLAYER_HALF_W + 6 && s->y > p->y - p->height && s->y < p->y + 4) {
 			ev->hurt = true;
 			s->life = 0;
 		}
+		magic |= s->life > 0 && !s->fire;
+		fire |= s->life > 0 && s->fire;
 	}
+	audio_sfx_while(SFX_KAMEK_MAGIC, magic);
+	audio_sfx_while(SFX_BOWSER_FIRE, fire && bowser);
 }
 
 bool extras_hit(Extras *x, float cx, float cy, float r)
@@ -253,6 +281,7 @@ bool extras_hit(Extras *x, float cx, float cy, float r)
 				e->hurt_t = 30;
 				if (--e->hp <= 0)
 					e->dying = 1;
+				hurt_sound(e);
 			}
 			return true;
 		}
@@ -279,6 +308,9 @@ static void draw_shape(const Extra *e, float x, float y)
 
 void extras_draw(const Extras *x, float cam_x, float cam_y)
 {
+	bool bowser = false;
+	for (int i = 0; i < x->count; i++)
+		bowser |= x->e[i].kind == EX_BOWSER;
 	for (int i = 0; i < x->count; i++) {
 		const Extra *e = &x->e[i];
 		if (!e->alive || !e->active || (e->hidden && !e->dying))
@@ -309,6 +341,8 @@ void extras_draw(const Extras *x, float cam_x, float cam_y)
 	for (int i = 0; i < MAX_EXTRA_SHOTS; i++) {
 		const ExShot *s = &x->shot[i];
 		if (s->life <= 0)
+			continue;
+		if (bits_fire(s->fire ? bowser ? FIRE_BOWSER : FIRE_JR : FIRE_KAMEK, s->x, s->y))
 			continue;
 		if (s->fire) {
 			C2D_DrawCircleSolid(s->x - cam_x, s->y - cam_y, 0, 7, C2D_Color32(0xFF, 0x80, 0x10, 255));

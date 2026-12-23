@@ -18,6 +18,9 @@ int wm3d_world(void);
 // One frame. dx/dy is the D-pad or circle pad direction (-1, 0, 1; dy -1 = up).
 // `progress[i]` per course: bit 0 cleared. Mario walks to the next stop in that
 // direction when it is open.
+// Mario's jump for joy on the way into the course he stands on; wm3d_entering is true until it is over.
+void wm3d_enter(void);
+bool wm3d_entering(void);
 void wm3d_update(int dx, int dy, const u8 *progress);
 bool wm3d_idle(void);
 // Stand Mario on the stop that runs course `idx` (false if the map has none).

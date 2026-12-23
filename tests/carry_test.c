@@ -13,6 +13,8 @@ bool act3d_enemy(int k, float x, float y, bool l, int a) { (void)k; (void)x; (vo
 bool act3d_prop(int k, float x, float y, bool l, int a) { (void)k; (void)x; (void)y; (void)l; (void)a; return true; }
 void act3d_enemy_preload(int k) { (void)k; }
 void act3d_prop_preload(int k) { (void)k; }
+void act3d_tumble(float p, float m, float y) { (void)p; (void)m; (void)y; }
+float stereo_zoomed(void) { return 1; }
 void spr_draw(int id, float x, float y, bool f) { (void)id; (void)x; (void)y; (void)f; }
 
 #define W 200

@@ -91,6 +91,8 @@ MUSIC_IDS = {
     22: "peach_castle_lr.n.32",
     23: "staffcredit_lr.ry.32",
     # jingles the game plays itself (not zone music)
+    88: "STRM_BGM_MINIGAME_FANFARE_GOOD",
+    89: "STRM_BGM_MINIGAME_FANFARE_BAD",
     90: "down_lr.n.32",              # lost a life
     91: "couse_clear_lr.n.32",       # course clear
     92: "BGM_TORIDE_CLEAR.32",       # tower boss beaten

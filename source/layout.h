@@ -29,6 +29,9 @@ bool layout_set_alpha(Layout *l, const char *pane, float alpha);     // persiste
 // Move a pane (persistent): offsets from the file's own position.
 bool layout_nudge(Layout *l, const char *pane, float dx, float dy);
 
+// Put it there (persistent), relative to what it hangs from.
+bool layout_place(Layout *l, const char *pane, float x, float y);
+
 // One of the layout's textures by file name, for drawing it by hand. `sub` holds the
 // image's place in the texture and must outlive `out`.
 bool layout_image(Layout *l, const char *tex, C2D_Image *out, Tex3DS_SubTexture *sub);

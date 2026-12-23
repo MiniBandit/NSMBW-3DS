@@ -3,6 +3,9 @@
 #include <math.h>
 #include <string.h>
 #include "critters.h"
+#include "audio.h"
+#include "bits.h"
+#include "stereo.h"
 #include "act3d.h"
 
 #define U 1.5f                       // the game's units to our pixels
@@ -72,7 +75,7 @@ static Critter *add(Critters *s, int kind, float x, float y)
 	if (s->n < MAX_CRITTERS)
 		c = &s->c[s->n++];
 	for (int i = 0; i < s->n && !c; i++)
-		if (!s->c[i].alive)
+		if (!s->c[i].alive && !s->c[i].fall.on)
 			c = &s->c[i];
 	if (!c)
 		return NULL;
@@ -287,6 +290,19 @@ static void lying_step(Critter *c, CollMap *m)
 		c->vx = fabsf(c->vx) <= dec ? 0 : c->vx - (c->vx > 0 ? dec : -dec);
 }
 
+// Knocked out: plants burst, the others fly off.
+static void knock(Critter *c, float dir)
+{
+	int how = K[c->kind].how;
+	c->alive = false;
+	if (how == K_STILL || how == K_PIRANHA_WALK) {
+		shout(SFX_PLANT_DOWN, FX_BURST, 0, c->x, c->y - K[c->kind].cy * U);
+		return;
+	}
+	c->tick = 0;
+	fall_start(&c->fall, dir, c->left);
+}
+
 // Takes everything near it along; a Bob-omb it reaches starts to burn.
 static void blow_up(Critters *s, Critter *c, Sprites *spr)
 {
@@ -294,8 +310,8 @@ static void blow_up(Critters *s, Critter *c, Sprites *spr)
 	for (int i = 0; i < spr->count; i++) {
 		Enemy *e = &spr->e[i];
 		if (e->alive && !e->held && fabsf(e->x - c->x) < r && fabsf(e->y - c->y) < r) {
-			e->alive = false;
-			e->squash = 0;
+			enemy_knock(e, e->x < c->x ? -1.0f : 1.0f);
+			shout(SFX_DOWN, FX_HIT, 100, e->x, e->y - 10);
 		}
 	}
 	for (int i = 0; i < s->n; i++) {
@@ -303,7 +319,7 @@ static void blow_up(Critters *s, Critter *c, Sprites *spr)
 		if (o == c || !o->alive || (K[o->kind].flags & HAZARD) || fabsf(o->x - c->x) >= r || fabsf(o->y - c->y) >= r)
 			continue;
 		if (K[o->kind].how != K_BOMB)
-			o->alive = false;
+			knock(o, o->x < c->x ? -1.0f : 1.0f);
 		else if (o->state == 0)
 			o->state = 1, o->t = 200;
 	}
@@ -321,6 +337,7 @@ static void step(Critters *s, Critter *c, CollMap *m, Player *p, Sprites *spr)
 			if (++c->t >= 240) {
 				c->state = 2;
 				c->t = 0;
+				shout(SFX_BOMB, FX_BURST, 0, c->x, c->y - 8 * U);
 				blow_up(s, c, spr);
 			}
 		} else if (++c->t > 8) {
@@ -334,6 +351,8 @@ static void step(Critters *s, Critter *c, CollMap *m, Player *p, Sprites *spr)
 				c->vx = -c->vx;
 		} else {
 			lying_step(c, m);
+			if (c->t == 240)
+				shout(SFX_MECHA_UP, -1, 0, c->x, c->y);
 			if (++c->t >= 300) {
 				c->state = 0;
 				c->vx = side_of(c, p) * speed;
@@ -359,6 +378,7 @@ static void step(Critters *s, Critter *c, CollMap *m, Player *p, Sprites *spr)
 			if (!p->dead && p->y > c->y && fabsf(p->x - c->x) < 80 * U) {
 				c->state = 1;
 				c->vx = 0;
+				shout(SFX_SWOOP, -1, 0, c->x, c->y);
 			}
 		} else if (c->state == 1) {      // drops to just above him
 			c->vy = fminf(c->vy + GRAVITY, FALL_MAX);
@@ -520,8 +540,9 @@ static void stomped(Critters *s, Critter *c, Sprites *spr)
 		}
 		break;
 	}
-	default:
-		c->alive = false;
+	default:                       // drops off the screen
+		knock(c, 1);
+		c->fall.vx = c->fall.vy = 0;
 	}
 }
 
@@ -532,8 +553,11 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 	int n = s->n;
 	for (int i = 0; i < n; i++) {
 		Critter *c = &s->c[i];
-		if (!c->alive)
+		if (!c->alive) {
+			if (c->fall.on)
+				fall_step(&c->fall, &c->x, &c->y, (float)(m->h * TILE_PX + 120));
 			continue;
+		}
 		int how = K[c->kind].how, flags = K[c->kind].flags;
 		if (!c->active) {
 			if (how != K_PILLAR && (c->x > cam_x + 400 + 96 || c->x < cam_x - 96))
@@ -553,11 +577,11 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 		box_of(c, &x0, &y0, &x1, &y1);
 		// a sliding shell takes it along
 		for (int k = 0; k < spr->count && !(flags & HAZARD); k++) {
-			const Enemy *e = &spr->e[k];
+			Enemy *e = &spr->e[k];
 			if (e->alive && (e->kind == EK_SHELL || e->kind == EK_BUZZY_SHELL) && fabsf(e->vx) > 1 &&
 			    e->x + 9 > x0 && e->x - 9 < x1 && e->y > y0 && e->y - 16 < y1) {
-				c->alive = false;
-				ev |= PLAYER_EV_STOMP;
+				knock(c, e->vx < 0 ? -1.0f : 1.0f);
+				shout_nth(SFX_SHELL_1, e->row++, FX_HIT, c->x, (y0 + y1) / 2);
 				break;
 			}
 		}
@@ -571,26 +595,32 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 		}
 		if (p->x + PLAYER_HALF_W - 2 < x0 || p->x - PLAYER_HALF_W + 2 > x1 || p->y - 2 < y0 || p->y - p->height + 4 > y1)
 			continue;
-		if (p->star > 0 && !(flags & HAZARD)) {
-			c->alive = false;
-			ev |= PLAYER_EV_STOMP;
+		if ((p->star > 0 || (p->slide == SLIDE_GO && !(flags & (SPIKY | FIREPROOF)))) && !(flags & HAZARD)) {
+			knock(c, -side_of(c, p));
+			shout_nth(SFX_DOWN_1, spr->knocks++, FX_HIT, c->x, (y0 + y1) / 2);
 			continue;
 		}
 		if ((how == K_BOMB || how == K_MECHA) && c->state == 1) {   // lying there: he kicks it
 			c->vx = -side_of(c, p) * 2.5f * U;
 			c->vy = -2 * U;
 			c->grace = 20;
-			ev |= PLAYER_EV_STOMP;
+			shout(SFX_SHELL_KICK, FX_HIT, 0, c->x, c->y - 8);
 		} else if (!(flags & SPIKY) && p->vy > 0.5f && p->y < y0 + (y1 - y0) * 0.6f) {
 			if (p->pound != POUND_FALL)
 				player_bounce(p);
 			p->on_ground = false;
 			ev |= PLAYER_EV_STOMP;
+			shout(p->pound ? SFX_POUNDED : how == K_BONES ? SFX_BONES : how == K_MECHA ? SFX_MECHA : how == K_SPLIT ? (K[c->kind].type == 199 ? SFX_SPLIT_L : SFX_SPLIT_M) : SFX_STOMP, -1, 0, c->x, c->y);
+			shout_nth(SFX_STOMP_1, spr->stomps++, FX_HIT, p->x, p->y);
 			stomped(s, c, spr);
 		} else if (p->invuln == 0 && p->star == 0) {
 			ev |= PLAYER_EV_HURT;
 		}
 	}
+	bool fuse = false;
+	for (int i = 0; i < s->n; i++)
+		fuse |= s->c[i].alive && K[s->c[i].kind].how == K_BOMB && s->c[i].state == 1 && fabsf(s->c[i].x - cam_x - 200) < 260;
+	audio_sfx_while(SFX_FUSE, fuse);
 	return ev;
 }
 
@@ -604,12 +634,16 @@ bool critters_hit(Critters *s, float x, float y, float r)
 		box_of(c, &x0, &y0, &x1, &y1);
 		if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1)
 			continue;
-		if (K[c->kind].how == K_BONES)
+		if (K[c->kind].how == K_BONES) {
 			stomped(s, c, NULL);
+			shout(SFX_BONES, -1, 0, c->x, c->y);
+		}
 		else if (K[c->kind].how == K_BOMB)
 			c->state = c->state ? c->state : 1;      // lights it
-		else if (!(K[c->kind].flags & (FIREPROOF | HAZARD)))
-			c->alive = false;
+		else if (!(K[c->kind].flags & (FIREPROOF | HAZARD))) {
+			knock(c, x < c->x ? 1.0f : -1.0f);
+			shout(SFX_DOWN, FX_HIT, 0, x, y);
+		}
 		return true;
 	}
 	return false;
@@ -622,7 +656,8 @@ int critters_pow(Critters *s, float cam_x)
 		Critter *c = &s->c[i];
 		if (!c->alive || !c->active || (K[c->kind].flags & HAZARD) || c->x < cam_x - 24 || c->x > cam_x + 424)
 			continue;
-		c->alive = false;
+		knock(c, c->left ? 1.0f : -1.0f);
+		shout(SFX_DOWN, FX_HIT, 0, c->x, c->y - 10);
 		n++;
 	}
 	return n;
@@ -655,13 +690,13 @@ void critters_draw(const Critters *s, float cam_x, float cam_y)
 	for (int i = 0; i < s->n; i++) {
 		const Critter *c = &s->c[i];
 		int how = K[c->kind].how, type = K[c->kind].type;
-		if (!c->alive || (how == K_ICICLE && c->state == 3))
+		if ((!c->alive && !c->fall.on) || (how == K_ICICLE && c->state == 3))
 			continue;
 		float x0, y0, x1, y1;
 		box_of(c, &x0, &y0, &x1, &y1);
-		if (x1 < cam_x - 60 || x0 > cam_x + 460 || y1 < cam_y - 60 || y0 > cam_y + 300)
+		if (x1 < cam_x - 60 || x0 > cam_x + view_w() + 60 || y1 < cam_y - 60 || y0 > cam_y + view_h() + 60)
 			continue;
-		float x = c->x - cam_x, y = c->y - cam_y, yaw = c->left ? -70 : 70, roll = c->roll;
+		float x = c->x - cam_x, y = c->y - cam_y, yaw = c->left ? -45 : 45, roll = c->roll;
 		float scale = K[c->kind].scale * c->size, tick = (float)c->tick * K[c->kind].rate;
 		const char *anim = K[c->kind].anim;
 		bool once = false;
@@ -729,6 +764,9 @@ void critters_draw(const Critters *s, float cam_x, float cam_y)
 				y -= 16 * U;         // stands on the ceiling
 			break;
 		}
-		act3d_actor(K[c->kind].arc, model_of(c), anim, x, y, scale, yaw, roll, tick, once);
+		if (c->fall.on)
+			act3d_tumble(c->fall.pitch, K[c->kind].cy * U * c->size, 0);
+		act3d_actor(K[c->kind].arc, model_of(c), anim, x, y, scale, yaw + c->fall.yaw, roll, tick, once);
+		act3d_tumble(0, 0, 0);
 	}
 }

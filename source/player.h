@@ -86,6 +86,8 @@ typedef struct {
 	int pound_t;         // frames in this part of it
 	int down_t;          // in the air: frames since Down was pressed, 0 not since take-off
 	bool crouch;
+	int slide;           // SLIDE_*: down a slope on his behind; knocks enemies out
+	int slide_t;         // frames in this part of it, and until he slows down on the flat
 	bool spin;           // in the air because of a spin jump
 	int twirl;           // the small spin in mid-air: frames left
 	int twirl_wait;      // until the next
@@ -97,9 +99,14 @@ typedef struct {
 	int goal_t;
 	bool looks;          // looks up at something in the distance (rooftop.h)
 	int star;            // frames of star invincibility left
+	int punch;           // hitting the net he hangs on: frames so far, 0 not
+	float swing;         // degrees he is turned with a panel of the net (house.h)
 } Player;
 
 enum { POUND_NONE = 0, POUND_UP, POUND_HANG, POUND_FALL, POUND_DOWN, POUND_RISE };
+enum { SLIDE_NONE = 0, SLIDE_GO, SLIDE_STAND, SLIDE_STOOP };
+#define PUNCH_T   30         // the pose's length
+#define PUNCH_HIT 8          // the fist is out
 enum { CLIMB_NONE = 0, CLIMB_NET, CLIMB_VINE };
 
 void player_init(Player *p, float x, float y);
@@ -107,6 +114,7 @@ void player_init(Player *p, float x, float y);
 void player_bounce(Player *p);
 void player_set_big(Player *p, bool big);
 // Runs one 60 Hz step. Returns a bitmask of PLAYER_EV_* events.
+int player_ground(const Player *p, const CollMap *m);   // GROUND_*, 0 ordinary
 u32 player_update(Player *p, CollMap *m, u32 held, u32 down);
 
 // Where the thing in his hands is: between them, in the game's carrying pose.

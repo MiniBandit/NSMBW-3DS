@@ -337,6 +337,11 @@ bool coll_carry(const CollMap *m, float *x, float *y, float half_w, float height
 			bool in = !rim && slot_floor(&was, *x, &top) && fabsf(*y - top) <= 3.0f;
 			if (!rim && !in)
 				continue;
+			if (!in) {                         // the ground beside it holds him, not the hill
+				float g = coll_ground(&(CollMap){ m->cells, m->heights, m->w, m->h, NULL, 0 }, *x, *y - 1.0f, *y + 1.0f);
+				if (g >= 0 && (!mover_top(&was, *x, &top) || g <= top + 0.5f))
+					continue;
+			}
 			nx = *x + v->omega * (v->cy - *y);
 			if (in ? slot_floor(v, nx, &top) : mover_top(v, nx, &top))
 				ny = top;
@@ -355,6 +360,11 @@ bool coll_carry(const CollMap *m, float *x, float *y, float half_w, float height
 				continue;
 			nx = *x + v->dx;
 			ny = v->top;
+		}
+		if (ny > *y) {                          // where it meets the ground, not down into that
+			float g = coll_ground(&(CollMap){ m->cells, m->heights, m->w, m->h, NULL, 0 }, nx, *y, ny);
+			if (g >= 0)
+				ny = g;
 		}
 		*y = ny;
 		if (!map_box_wall(m, nx, ny, half_w, height))   // not into a wall
@@ -503,17 +513,88 @@ static float chase(float v, float target, float step)
 
 // The ground's slope under his feet, as the game sorts it: how much of his speed
 // is left walking up it or down it (0x802ee978).
-static float slope_factor(const CollMap *m, const Player *p, int dir)
+// 0 flat to 4 steep; *down: which way it goes down.
+static int slope_kind(const CollMap *m, const Player *p, int *down)
 {
-	static const float down[5] = { 1.0f, 1.25f, 1.25f, 1.44f, 1.62f };
-	static const float up[5]   = { 1.0f, 0.688f, 0.688f, 0.5f, 0.3f };
-	float l = coll_ground(m, p->x - 4.0f, p->y - 2.0f, p->y + 8.0f);
-	float r = coll_ground(m, p->x + 4.0f, p->y - 2.0f, p->y + 8.0f);
+	*down = 0;
+	float l = coll_ground(m, p->x - 4.0f, p->y - 2.0f, p->y + 10.0f);
+	float r = coll_ground(m, p->x + 4.0f, p->y - 2.0f, p->y + 10.0f);
 	if (l < 0 || r < 0)
-		return 1.0f;
+		return 0;
 	float t = fabsf(r - l) / 8.0f;             // tan 7, 20.3, 35.8, 54.2 degrees
 	int k = t < 0.123f ? 0 : t < 0.370f ? 1 : t < 0.721f ? 2 : t < 1.387f ? 3 : 4;
-	return (r - l) * (float)dir > 0 ? down[k] : up[k];
+	*down = !k ? 0 : r > l ? 1 : -1;
+	return k;
+}
+
+static float slope_factor(int kind, bool downhill)
+{
+	static const float down[5] = { 1.0f, 1.25f, 1.25f, 1.44f, 1.62f };
+	static const float up[5]   = { 1.0f, 0.6875f, 0.6875f, 0.5f, 0.3f };
+	return downhill ? down[kind] : up[kind];
+}
+
+// How fast his speed changes on a slope (0x8004bac0): with a direction held or
+// sliding, and letting go.
+static float slope_accel(int kind, bool downhill)
+{
+	static const float a[5][2] = { { 0.1f, 0.03f }, { 0.04f, 0.03f }, { 0.05f, 0.045f }, { 0.07f, 0.12f }, { 0.17f, 0.17f } };
+	return a[kind][!downhill];
+}
+
+static float slope_rest(int kind, bool downhill)
+{
+	static const float a[5][2] = { { 0.035f, 0.035f }, { 0.0315f, 0.046f }, { 0.028f, 0.06f }, { 0.021f, 0.123f }, { 0.014f, 0.175f } };
+	return a[kind][!downhill];
+}
+
+// Is what he stands on part of the course's own ground, a slope?
+static bool on_slope(const CollMap *m, const Player *p)
+{
+	int tx = fdiv24(p->x);
+	return coll_type(m, tx, fdiv24(p->y + 1.0f)) == C_SLOPE || coll_type(m, tx, fdiv24(p->y - 1.0f)) == C_SLOPE;
+}
+
+// Sliding down slopes on his behind (0x800481c0, 0x80048630). Down on any slope starts
+// it. It goes on while the slope does, holds its speed for a moment and in the air, and
+// runs out on the flat. Walking off on the flat, pushing uphill or Up ends it.
+#define SLIDE_SPEED 4.0f
+#define SLIDE_KEEP  3            // frames on the flat before it slows down
+#define SLIDE_STAND_T 20         // getting up (the pose's length)
+static float slide(Player *p, u32 held, u32 down, float v, int dir, int slope, int downhill, bool ice)
+{
+	bool low = held & (KEY_DOWN | KEY_CPAD_DOWN);
+	if (p->slide != SLIDE_GO) {                // it is over: he gets up, or stays down
+		if (++p->slide_t >= SLIDE_STAND_T || dir || !p->on_ground || p->slide == SLIDE_STOOP)
+			p->slide = SLIDE_NONE;
+		return p->slide ? chase(v, 0, 0.09f) : v;
+	}
+	if (!p->on_ground) {
+		if (down & (KEY_LEFT | KEY_CPAD_LEFT | KEY_RIGHT | KEY_CPAD_RIGHT | KEY_UP | KEY_CPAD_UP))
+			p->slide = SLIDE_NONE;
+		return v;
+	}
+	int press = (down & (KEY_RIGHT | KEY_CPAD_RIGHT) ? 1 : 0) - (down & (KEY_LEFT | KEY_CPAD_LEFT) ? 1 : 0);
+	if ((held & (KEY_UP | KEY_CPAD_UP)) || (!low && (slope ? press == -downhill : dir != 0))) {
+		p->slide = SLIDE_NONE;
+		return v;
+	}
+	if (slope) {
+		p->slide_t = SLIDE_KEEP;
+		float a = slope_accel(slope, v * (float)downhill >= 0);
+		if (dir)
+			a *= dir == downhill ? 1.1f : 0.9f;
+		p->facing_left = downhill < 0;
+		return chase(v, SLIDE_SPEED * (float)downhill, a);
+	}
+	if (p->slide_t > 0)
+		p->slide_t--;
+	else if (fabsf(v) < 1.1f) {
+		p->slide = low ? SLIDE_STOOP : SLIDE_STAND;
+		if (low)
+			v = 0;
+	}
+	return chase(v, 0, ice ? 0.09f * 0.375f : 0.09f);
 }
 
 // How fast his speed changes on the ground (0x8004bc80), v in the game's units.
@@ -579,6 +660,7 @@ static void take_off(Player *p, float speed)
 	p->pound = POUND_NONE;
 	p->twirl = p->down_t = 0;
 	p->vy = -speed * U;
+	p->slide = SLIDE_NONE;
 	p->on_ground = false;
 	p->jumped = true;
 	p->skid = false;
@@ -702,6 +784,8 @@ static u32 pound(Player *p, u32 held)
 	return 0;
 }
 
+int player_ground(const Player *p, const CollMap *m) { return ground_kind(m, p); }
+
 u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 {
 	u32 ev = 0;
@@ -724,6 +808,7 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	float v = p->vx / U;               // the game's units from here on
 	float belt = 0;                    // carried along by what he stands on
 	int kind = p->on_ground ? ground_kind(m, p) : 0;
+	int downhill = 0, slope = p->on_ground ? slope_kind(m, p, &downhill) : 0;
 
 	if (p->chain_timer > 0)
 		p->chain_timer--;
@@ -775,10 +860,21 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	if (p->on_ground) {
 		p->spin = false;
 		p->twirl = 0;
-		set_crouch(p, m, !p->in_water && ((held & DOWN) || (p->pound == POUND_DOWN)));
-	} else if (p->crouch && !(p->jumped && (held & DOWN))) {
+		bool low = !p->in_water && ((held & DOWN) || p->pound == POUND_DOWN);
+		if (low && slope && !p->pound && !p->carry && !p->slide && on_slope(m, p)) {
+			p->slide = SLIDE_GO;
+			p->facing_left = downhill < 0;
+			p->skid = false;
+		}
+		set_crouch(p, m, low || p->slide == SLIDE_GO);
+	} else if (p->crouch && !p->slide && !(p->jumped && (held & DOWN))) {
 		set_crouch(p, m, false);               // a crouching jump stays low
 	}
+	if (p->in_water || p->climb || p->wall_dir || p->pound || p->carry)
+		p->slide = SLIDE_NONE;
+	if (p->climb != CLIMB_NET)
+		p->punch = 0;
+	int steer = dir;
 	if (p->crouch && p->on_ground)
 		dir = 0;
 	if (p->twirl > 0)
@@ -849,10 +945,18 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 	p->jump_held = btn && p->jumped && p->vy < 0;
 
 	// --- along the ground, through the air, through water ---
-	if (p->pound) {
+	if (p->slide) {
+		v = slide(p, held, down, v, steer, slope && on_slope(m, p) ? slope : 0, downhill, kind == GROUND_ICE);
+	} else if (p->pound) {
 		v = p->pound == POUND_FALL ? chase(v, (float)dir * POUND_STEER, 0.1f) : 0;
 	} else if (p->climb) {
-		climb(p, m, held, dir, dash);
+		if (p->punch || (p->climb == CLIMB_NET && (down & (KEY_B | KEY_Y)))) {
+			p->vx = p->vy = 0;                 // hits what is on the net, hanging still
+			if (++p->punch > PUNCH_T)
+				p->punch = 0;
+		} else {
+			climb(p, m, held, dir, dash);
+		}
 		v = p->vx / U;
 	} else if (p->wall_dir != 0) {
 		v = (float)p->wall_dir;            // holding on
@@ -879,10 +983,16 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 			p->skid = false;
 		float target = (float)dir * (dash ? t->run : t->walk);
 		if (dir)
-			target *= slope_factor(m, p, dir);
+			target *= slope_factor(slope, dir == downhill);
 		bool ice = kind == GROUND_ICE;
 		float skid = !ice ? t->skid : t->ice_skid[fabsf(v) >= t->mid];
-		v = chase(v, target, p->skid ? skid : ground_accel(t, v, target, dir, dash, ice));
+		float a = p->skid ? skid : ground_accel(t, v, target, dir, dash, ice);
+		if (slope && !p->skid) {
+			bool along = v >= 0 ? downhill > 0 : downhill < 0;
+			a = !dir ? slope_rest(slope, along) : v * (float)dir < 0 ? t->ground[3] :
+			    slope_accel(slope, along) * (dir == downhill ? 1.1f : 0.9f);
+		}
+		v = chase(v, target, a);
 		belt = kind == GROUND_BELT_RIGHT ? 0.5f : kind == GROUND_BELT_LEFT ? -0.5f : 0;
 		if (dir)
 			p->facing_left = dir < 0;
@@ -959,6 +1069,10 @@ u32 player_update(Player *p, CollMap *m, u32 held, u32 down)
 			if (s >= 0 && (best < 0 || s < best))
 				best = s;
 		}
+		// on a slope he stands with his middle, not on the higher foot
+		float mid = coll_ground(m, p->x, p->y, to + (p->on_ground ? 8.0f : 0.0f));
+		if (mid >= 0 && best >= 0 && coll_type(m, fdiv24(p->x), fdiv24(mid + 0.5f)) == C_SLOPE)
+			best = mid;
 		if (best >= 0 && p->pound == POUND_FALL) {     // what he lands on may give way
 			for (int i = 1; i < 4; i++) {
 				int tx = fdiv24(p->x + probes[i % 3]), ty = fdiv24(best + 2.0f), t = coll_type(m, tx, ty);

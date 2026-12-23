@@ -11,6 +11,8 @@ int msg_count(void);
 // numbers) removed. Returns "" if out of range. The result is valid until the
 // 8th later call.
 const char *msg_get(int index);
+// The same with `icon` in place of the first code in it: a button's name, or a number.
+const char *msg_with(int index, const char *icon);
 // Open sdmc:/nsmbw/files/US/EngUS/Message/Message.arc (3DS only).
 bool msg_load_disc(void);
 void msg_free(void);

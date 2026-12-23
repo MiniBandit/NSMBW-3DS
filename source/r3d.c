@@ -43,6 +43,11 @@ struct R3DModel {
 	int ntex;
 	int mat_tex[64];            // per material: index into tex, -1 none
 	bool hidden[64];            // per material: not drawn (r3d_hide_material)
+	bool ball;                  // r3d_ball has been here
+	bool layers;                // r3d_layers: the pictures over the first ones are drawn too,
+	int over_tex[64][2];        // these (index into tex), -1 none
+	BrTexAnim *move[2];         // and the pictures move by these
+	float move_t;
 	bool *part_hidden;          // per part, or NULL (r3d_hide_parts)
 	int live, live_head;        // r3d_draw_live: the poses of this frame,
 	u32 live_frame;             // and which frame that is
@@ -77,6 +82,7 @@ static shaderProgram_s g_skin_prog;
 static C3D_AttrInfo g_attr;
 static int g_uproj, g_utint, g_ulight, g_ushade;   // of the program in use
 static struct { int proj, tint, light, shade; } g_u, g_skin_u;
+static int g_uuv;                                  // only in the other one
 static int g_uuvm, g_ubones;                       // only in the skinning one
 static u32 g_frame = 1;
 static C3D_Mtx g_proj;
@@ -108,6 +114,7 @@ bool r3d_init(void)
 	g_u.tint = shaderInstanceGetUniformLocation(g_prog.vertexShader, "tint");
 	g_u.light = shaderInstanceGetUniformLocation(g_prog.vertexShader, "light");
 	g_u.shade = shaderInstanceGetUniformLocation(g_prog.vertexShader, "shade");
+	g_uuv = shaderInstanceGetUniformLocation(g_prog.vertexShader, "uvm");
 	g_skin_dvlb = DVLB_ParseFile((u32 *)(void *)skin_shbin, skin_shbin_size);
 	if (g_skin_dvlb) {
 		shaderProgramInit(&g_skin_prog);
@@ -232,11 +239,28 @@ void r3d_state_2d(void)
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
 }
 
+// The pictures lie as the vertices say.
+static void uv_plain(void)
+{
+	for (int i = 0; i < 6; i += 2) {
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuv + i, 1, 0, 0, 0);
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuv + i + 1, 0, 1, 0, 0);
+	}
+}
+
+// m: as brtexanim_place gives it. Our v runs the other way.
+static void uv_set(int unit, const float m[6])
+{
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuv + unit * 2, m[0], -m[1], m[1] + m[2], 0);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuv + unit * 2 + 1, -m[3], m[4], 1.0f - m[4] - m[5], 0);
+}
+
 static void begin_common(void)
 {
 	C2D_Flush();
 	C3D_BindProgram(&g_prog);
 	g_uproj = g_u.proj, g_utint = g_u.tint, g_ulight = g_u.light, g_ushade = g_u.shade;
+	uv_plain();
 	C3D_SetAttrInfo(&g_attr);
 	C3D_CullFace(GPU_CULL_NONE);
 	C3D_TexEnv *env = C3D_GetTexEnv(0);
@@ -415,27 +439,38 @@ static void recolour(uint32_t *px, int w, int h, const BrMaterial *mt)
 	if (!clear)
 		return;
 	unsigned long long s[3] = { 0 }, a = 0;
-	for (int i = 0; i < n; i++) {
-		a += px[i] & 255;
+	for (int y = 0; y < h; y++) {
+		const uint32_t *p = px + y * w;
+		uint32_t row[3] = { 0 }, ra = 0;         // a row is short enough for 32 bits
+		for (int x = 0; x < w; x++) {
+			uint32_t c = p[x], v = c & 255;
+			if (!v)
+				continue;
+			ra += v;
+			row[0] += (c >> 24) * v;
+			row[1] += ((c >> 16) & 255) * v;
+			row[2] += ((c >> 8) & 255) * v;
+		}
+		a += ra;
 		for (int k = 0; k < 3; k++)
-			s[k] += (unsigned long long)((px[i] >> (24 - 8 * k)) & 255) * (px[i] & 255);
+			s[k] += row[k];
 	}
 	uint32_t mean = a ? (uint32_t)(s[0] / a) << 24 | (uint32_t)(s[1] / a) << 16 | (uint32_t)(s[2] / a) << 8 : 0xFFFFFF00u;
-	for (int y = 0; y < h; y++)
+	for (int y = 0; y < h; y++) {
+		uint32_t *p = px + y * w;
 		for (int x = 0; x < w; x++) {
-			if (px[y * w + x] & 255)
+			if (p[x] & 255)
 				continue;
-			static const int dx[4] = { -1, 1, 0, 0 }, dy[4] = { 0, 0, -1, 1 };
-			uint32_t c = mean;
-			for (int k = 0; k < 4; k++) {
-				int nx = x + dx[k], ny = y + dy[k];
-				if (nx >= 0 && nx < w && ny >= 0 && ny < h && (px[ny * w + nx] & 255)) {
-					c = px[ny * w + nx] & ~255u;
-					break;
-				}
-			}
-			px[y * w + x] = c;
+			uint32_t c = x > 0 ? p[x - 1] : 0;
+			if (!(c & 255) && x + 1 < w)
+				c = p[x + 1];
+			if (!(c & 255) && y > 0)
+				c = p[x - w];
+			if (!(c & 255) && y + 1 < h)
+				c = p[x + w];
+			p[x] = c & 255 ? c & ~255u : mean;
 		}
+	}
 }
 
 static bool g_smaller;             // loading a scene on an old 3DS
@@ -604,7 +639,12 @@ static void load_textures(R3DModel *r, const char *variant_name_fn, char variant
 		if (!name[0])
 			continue;
 		size_t n = strlen(name);
-		if (variant && prefix && !strncmp(name, prefix, strlen(prefix)) && n >= 2 && name[n - 2] == '.')
+		const char *eq = prefix && *prefix == ',' ? strchr(prefix, '=') : NULL;     // ",panel=1": those get their own
+		if (n < 2 || name[n - 2] != '.' || !variant || !prefix)
+			;
+		else if (eq)
+			name[n - 1] = !strncmp(name, prefix + 1, (size_t)(eq - prefix - 1)) ? eq[1] : variant;
+		else if (!strncmp(name, prefix, strlen(prefix)))
 			name[n - 1] = variant;
 		int found = -1;
 		for (int k = 0; k < r->ntex; k++)
@@ -619,6 +659,44 @@ static void load_textures(R3DModel *r, const char *variant_name_fn, char variant
 		}
 		r->mat_tex[i] = found;
 	}
+}
+
+void r3d_layers(R3DModel *r)
+{
+	if (!r)
+		return;
+	r->layers = true;
+	char nm[48];
+	for (int k = 0; k < 2; k++) {
+		snprintf(nm, sizeof nm, "%s%s", r->m->name, k ? "sound" : "");
+		r->move[k] = brtexanim_load(r->br, nm);
+	}
+	for (int i = 0; i < r->m->nmats && i < 64; i++)
+		for (int k = 0; k < 2; k++) {
+			r->over_tex[i][k] = -1;
+			const BrOver *o = &r->m->mats[i].over[k];
+			if (k >= r->m->mats[i].nover)
+				continue;
+			BrMaterial mt = r->m->mats[i];         // looks like the material, but for the picture
+			memcpy(mt.pal, o->pal, sizeof mt.pal);
+			mt.wrap_s = o->wrap_s;
+			mt.wrap_t = o->wrap_t;
+			mt.ramp = true;
+			memcpy(mt.ramp_rgb, o->rgb, sizeof mt.ramp_rgb);
+			mt.tex_alpha = false;
+			mt.mix = 0;
+			for (int t = 0; t < r->ntex && r->over_tex[i][k] < 0; t++)
+				if (same_look(r->tex[t], o->tex, &mt))
+					r->over_tex[i][k] = t;
+			if (r->over_tex[i][k] < 0 && r->ntex < MAX_TEX && (r->tex[r->ntex] = get_texture(r->br, o->tex, &mt)))
+				r->over_tex[i][k] = r->ntex++;
+		}
+}
+
+void r3d_layers_at(R3DModel *r, float frame)
+{
+	if (r)
+		r->move_t = frame;
 }
 
 static bool alloc_pose(R3DModel *r, int i)
@@ -712,6 +790,8 @@ void r3d_free(R3DModel *r)
 		if (r->pose[i].v)
 			linearFree(r->pose[i].v);
 	skin_free(r);
+	brtexanim_free(r->move[0]);
+	brtexanim_free(r->move[1]);
 	free(r->tmp);
 	free(r->part_hidden);
 	free(r->hang);
@@ -724,6 +804,58 @@ void r3d_set_variant(R3DModel *r, char variant, const char *prefix)
 {
 	if (r)
 		load_textures(r, NULL, variant, prefix);
+}
+
+void r3d_aim(R3DModel *r, const char *bone, float deg)
+{
+	for (int i = 0; r && i < r->m->nbones; i++)
+		if (!strcmp(r->m->bones[i].name, bone) && r->m->bones[i].r[2] != deg) {
+			r->m->bones[i].r[2] = deg;
+			r->m->bones[i].aimed = true;
+			for (int k = 0; k < MAX_POSES; k++)       // the poses kept are not it any more
+				r->pose[k].keyed = false;
+		}
+}
+
+void r3d_ball(R3DModel *r, const char *tex)
+{
+	if (!r || r->ball || !r->tmp || !r->m->uv)
+		return;
+	r->ball = true;
+	BrModel *m = r->m;
+	float lo[2], hi[2];
+	brmodel_pose(m, NULL, 0, r->tmp);
+	r3d_bounds(r, lo, hi);
+	float w = fmaxf(hi[0] - lo[0], 1e-3f), h = fmaxf(hi[1] - lo[1], 1e-3f);
+	for (int i = 0; i < m->nverts; i++) {
+		m->uv[i * 2] = (r->tmp[i].x - lo[0]) / w;
+		m->uv[i * 2 + 1] = (hi[1] - r->tmp[i].y) / h;
+	}
+	for (int i = 0; i < m->nmats; i++) {
+		BrMaterial *mt = &m->mats[i];
+		snprintf(mt->tex, sizeof mt->tex, "%s", tex);
+		mt->mix = 0;
+		mt->ramp = mt->has_alpha_cmp = mt->use_rgb = mt->add_rgb = false;
+		mt->tex_alpha = mt->has_blend = mt->blend = true;
+		mt->bsrc = 4;                      // GX: source alpha, one minus that
+		mt->bdst = 5;
+		mt->zwrite = false;
+		mt->wrap_s = mt->wrap_t = 0;
+		mt->nover = 0;
+		mt->see = 255;
+		memcpy(mt->tsrt, (const float[5]){ 1, 1, 0, 0, 0 }, sizeof mt->tsrt);
+	}
+	for (int i = 0; i < m->nparts; i++)
+		m->parts[i].xlu = true;
+	load_textures(r, NULL, 0, NULL);
+	for (int k = 0; k < MAX_POSES; k++)
+		r->pose[k].keyed = false;
+}
+
+float r3d_bone_height(const R3DModel *r, const BrAnim *a, float frame, const char *bone)
+{
+	float w[12];
+	return r && brmodel_bone_world(r->m, a, frame, bone, w) ? w[7] : 0;
 }
 
 void r3d_black(R3DModel *r, const char *material)
@@ -794,6 +926,9 @@ const BrAnim *r3d_anim(R3DAnims *a, const char *name)
 
 // ---------------------------------------------------------------- drawing
 
+static float g_pitch, g_pitch_mid;
+void r3d_tumble(float pitch, float mid) { g_pitch = pitch; g_pitch_mid = mid; }
+
 static void build_model_matrix(C3D_Mtx *mv, const R3DModel *r, const R3DPlace *p)
 {
 	// model (x right, y up, z toward the viewer) -> screen pixels (y down,
@@ -809,6 +944,15 @@ static void build_model_matrix(C3D_Mtx *mv, const R3DModel *r, const R3DPlace *p
 	mv->r[1].x = sr * k * c;  mv->r[1].y = cr * fy * k;   mv->r[1].z = sr * k * s;
 	mv->r[1].w = p->y + sr * p->dx + cr * p->dy;
 	mv->r[2].x = k * s;       mv->r[2].y = 0;             mv->r[2].z = -k * c;     mv->r[2].w = 0;
+	if (g_pitch != 0) {
+		float pc = cosf(g_pitch), ps = sinf(g_pitch), h = g_pitch_mid / k;
+		for (int i = 0; i < 3; i++) {
+			float y = mv->r[i].y, z = mv->r[i].z, ny = y * pc + z * ps;
+			mv->r[i].w += (y - ny) * h;
+			mv->r[i].y = ny;
+			mv->r[i].z = z * pc - y * ps;
+		}
+	}
 	if (p->backdrop) {
 		// scenery is far deeper than the pass's z range: fit it in, or it is cut off
 		float mid = (r->lo[2] + r->hi[2]) * 0.5f, half = (r->hi[2] - r->lo[2]) * 0.5f;
@@ -834,7 +978,8 @@ static void set_light(bool lit, float yaw_deg, float roll)
 	float cr = cosf(roll), sr = sinf(roll);
 	float x = L[0] * cr - L[1] * sr, y = L[0] * sr + L[1] * cr, z = L[2];
 	float c = cosf(yaw_deg * 0.017453292f), s = sinf(yaw_deg * 0.017453292f);
-	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ulight, c * x - s * z, y, s * x + c * z, 0);
+	float lz = s * x + c * z, pc = cosf(g_pitch), ps = sinf(g_pitch);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ulight, c * x - s * z, y * pc + lz * ps, lz * pc - y * ps, 0);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ushade, 0.62f, 0.48f, 0, 0);
 }
 
@@ -939,6 +1084,35 @@ static void parts_done(bool adding)
 	               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
 
+// The further pictures of a material and how they all lie now; mat -1: none any more.
+static void layers_on(R3DModel *r, int mat)
+{
+	const BrMaterial *mt = mat >= 0 && mat < 64 ? &r->m->mats[mat] : NULL;
+	float u[6] = { 1, 0, 0, 0, 1, 0 };
+	const BrTexAnim *mv = NULL;
+	float f[2] = { 0, 0 };
+	for (int k = 0; k < 2; k++) {
+		int n = brtexanim_frames(r->move[k]);
+		f[k] = n > 0 ? fmodf(r->move_t, (float)n) : 0;
+		if (mt && !mv && brtexanim_place(r->move[k], mt, f[k], u))
+			mv = r->move[k];
+	}
+	uv_set(0, u);
+	for (int k = 0; k < 2; k++) {
+		C3D_TexEnv *env = C3D_GetTexEnv(1 + k);
+		C3D_TexEnvInit(env);
+		int t = mt && k < mt->nover ? r->over_tex[mat][k] : -1;
+		if (t >= 0 || g_white.ok)              // never none: citro3d looks into it
+			C3D_TexBind(1 + k, t >= 0 ? &r->tex[t]->tex : &g_white.tex);
+		if (t < 0)
+			continue;
+		brtexanim_over(mv, mt, k, mv == r->move[1] ? f[1] : f[0], u);
+		uv_set(1 + k, u);
+		C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, k ? GPU_TEXTURE2 : GPU_TEXTURE1, 0);
+		C3D_TexEnvFunc(env, C3D_RGB, mt->over[k].mul ? GPU_MODULATE : GPU_ADD);
+	}
+}
+
 static void draw_parts_mvp(R3DModel *r, const C3D_Mtx *mvp, const float tint[4], int buf)
 {
 	const BrModel *m = r->m;
@@ -946,9 +1120,15 @@ static void draw_parts_mvp(R3DModel *r, const C3D_Mtx *mvp, const float tint[4],
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0], tint[1], tint[2], tint[3]);
 	C3D_SetBufInfo(&r->pose[buf].bi);
 	bool adding = false;
+	int mat = -1;
 	for (int i = 0; i < m->nparts; i++)
-		if (part_state(r, i, tint, &adding))
+		if (part_state(r, i, tint, &adding)) {
+			if (r->layers && m->parts[i].mat != mat)
+				layers_on(r, mat = m->parts[i].mat);
 			C3D_DrawArrays(GPU_TRIANGLES, m->parts[i].first, m->parts[i].count);
+		}
+	if (r->layers)
+		layers_on(r, -1);
 	parts_done(adding);
 }
 
@@ -1149,6 +1329,28 @@ void r3d_draw_world(R3DModel *r, const BrAnim *a, float frame, const float pos[3
 	world_mvp(&mvp, pos, yaw_deg, scale);
 	set_light(true, yaw_deg, 0);
 	draw_parts_mvp(r, &mvp, tint, pose_for(r, a, frame, NULL));
+}
+
+void r3d_draw_lamp(R3DModel *r, const char *material, const float rgb[3], const float pos[3], float scale)
+{
+	if (!g_ok || !r)
+		return;
+	C3D_Mtx mvp;
+	world_mvp(&mvp, pos, 0, scale);
+	set_light(false, 0, 0);
+	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_uproj, &mvp);
+	C3D_SetBufInfo(&r->pose[pose_for(r, NULL, 0, NULL)].bi);
+	bool adding = false;
+	for (int i = 0; i < r->m->nparts; i++) {
+		BrMaterial *mt = &r->m->mats[r->m->parts[i].mat];
+		bool lamp = !strcmp(mt->name, material);
+		mt->add_rgb |= lamp;
+		const float tint[4] = { lamp ? rgb[0] : 1, lamp ? rgb[1] : 1, lamp ? rgb[2] : 1, 1 };
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0], tint[1], tint[2], tint[3]);
+		if (part_state(r, i, tint, &adding))
+			C3D_DrawArrays(GPU_TRIANGLES, r->m->parts[i].first, r->m->parts[i].count);
+	}
+	parts_done(adding);
 }
 
 void r3d_draw_world_attached(R3DModel *body, R3DModel *head, const char *attach, const BrAnim *a,
@@ -1577,6 +1779,7 @@ void r3d_film_puffs(C3D_Tex *tex, const BrVert *v, const FilmPuffs *run, int n)
 	Mtx_Identity(&eye);
 	eye.r[0].w = stereo_shift();
 	Mtx_Multiply(&mvp, &g_vp, &eye);
+	uv_plain();
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_u.proj, &mvp);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_u.tint, 1, 1, 1, 1);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_u.light, 0, 1, 0, 0);
@@ -1599,4 +1802,5 @@ void r3d_film_puffs(C3D_Tex *tex, const BrVert *v, const FilmPuffs *run, int n)
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, run[i].add ? GPU_ONE : GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ZERO);
 		C3D_DrawArrays(GPU_TRIANGLES, run[i].first, run[i].count);
 	}
+	parts_done(false);        // citro2d does not set the blending again by itself
 }

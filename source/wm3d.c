@@ -26,6 +26,8 @@ static R3DModel *g_map;
 static R3DModel *g_extra[MAX_EXTRA];
 static int g_nextra;
 static R3DModel *g_mb, *g_mh;
+static R3DModel *g_disc;                   // what marks a course
+static float g_enter = -1;                 // frames into going into a course, -1: not
 
 // castles, towers, Toad houses...: one model each, stood on the map's "cob" bones
 #define MAX_KINDS 12
@@ -48,9 +50,7 @@ static float g_len[WG_MAX_CHAIN];          // length of each step of the way
 static float g_total;
 static bool g_arrived;
 static float g_yaw;
-static float g_anim_t;
-static float g_cam[3];                     // the point the camera looks at
-static bool g_cam_init;
+static float g_anim_t, g_scene_t;
 
 static void set_err(const char *m) { snprintf(g_err, sizeof g_err, "%s", m); }
 const char *wm3d_error(void) { return g_err; }
@@ -95,6 +95,9 @@ void wm3d_close(void)
 	for (int i = 0; i < g_nextra; i++)
 		r3d_free(g_extra[i]);
 	g_nextra = 0;
+	r3d_free(g_disc);
+	g_disc = NULL;
+	g_enter = -1;
 	r3d_free(g_mb);
 	r3d_free(g_mh);
 	g_mb = g_mh = NULL;
@@ -106,14 +109,13 @@ void wm3d_close(void)
 	r3d_anims_free(g_pa);
 	g_pa = NULL;
 	g_walking = false;
-	g_cam_init = false;
 }
 
 // The course panels share a material with small marker shapes that sit on the
 // bends of the routes; only the panels (on courses and buildings) are for show.
 static bool is_marker(const char *bone)
 {
-	return bone[0] != 'W' && strncmp(bone, "cob", 3);
+	return g_disc || (bone[0] != 'W' && strncmp(bone, "cob", 3));
 }
 
 // Every map has this shadow near its start, of something that is not on the map.
@@ -186,6 +188,7 @@ bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 		set_err("CS_Wn.arc missing under WorldMap");
 		return false;
 	}
+	r3d_layers(g_map);
 	// (CS_Wn_Palm is left out: the game places it from its code, not from the map)
 	static const char *const extras[] = { "CS_W%d_Ibara", "CS_W%daCloud", "CS_W%d_Cloud",
 	                                      "CS_W%d_MoveCloud01", "CS_W%d_MoveCloud02" };
@@ -196,6 +199,9 @@ bool wm3d_open(int world, const char (*courses)[8], int ncourses)
 			g_extra[g_nextra++] = m;
 	}
 
+	char disc[96];
+	snprintf(disc, sizeof disc, "%s/cobCourse.arc", MAP_DIR);
+	g_disc = r3d_load_path(disc, "model.brres", "cobCourse");
 	r3d_hide_parts(g_map, "mtCourseOBJ", is_marker);
 	r3d_hide_parts(g_map, "mtKage", is_unused);
 
@@ -266,7 +272,6 @@ bool wm3d_goto_course(int idx)
 			g_cur = i;
 			g_prev = -1;
 			g_walking = false;
-			g_cam_init = false;
 			return true;
 		}
 	return false;
@@ -308,8 +313,8 @@ static void state(const u8 *progress, bool *open, bool *avail)
 	}
 }
 
+#define MARIO 1.9f           // his size on the map, as in the game
 #define WALK_SPEED 8.0f      // map units per 1/60 s
-static float g_dt = 1.0f;
 
 void wm3d_update(int dx, int dy, const u8 *progress)
 {
@@ -322,8 +327,12 @@ void wm3d_update(int dx, int dy, const u8 *progress)
 	last = now;
 	if (dt > 6.0f)
 		dt = 1.0f;               // just back from somewhere else
-	g_dt = dt;
 	g_anim_t += dt;
+	g_scene_t += dt;
+	if (g_enter >= 0) {
+		g_enter += dt;
+		return;
+	}
 	bool open[WG_MAX_EDGES], avail[WG_MAX_POINTS];
 	state(progress, open, avail);
 
@@ -372,10 +381,22 @@ void wm3d_update(int dx, int dy, const u8 *progress)
 		start_way(&ways[best]);
 }
 
-// position and heading on the current way
-static void mario_pos(float out[3], float *yaw, bool *jumping)
+static float frames_of(const BrAnim *a) { return a ? (float)(branim_frames(a) > 0 ? branim_frames(a) : 1) : 1.0f; }
+
+void wm3d_enter(void)
 {
-	*jumping = false;
+	g_enter = 0;
+}
+
+bool wm3d_entering(void)
+{
+	return g_ready && g_enter >= 0 && g_enter < frames_of(r3d_anim(g_pa, "course_in"));
+}
+
+// position and heading on the current way
+static void mario_pos(float out[3], float *yaw, float *hop)
+{
+	*hop = 0;
 	const float *p0 = g_g.p[g_cur].pos;
 	if (!g_walking) {
 		memcpy(out, p0, sizeof(float) * 3);
@@ -392,15 +413,13 @@ static void mario_pos(float out[3], float *yaw, bool *jumping)
 	for (int i = 0; i < 3; i++)
 		out[i] = a[i] + (b[i] - a[i]) * t;
 	if (g_way.jump[k]) {
-		out[1] += sinf(t * 3.14159f) * 40.0f;
-		*jumping = true;
+		*hop = sinf(t * 3.14159f) * 40.0f;
+		out[1] += *hop;
 	}
 	float vx = b[0] - a[0], vz = b[2] - a[2];
 	if (fabsf(vx) + fabsf(vz) > 1e-3f)
 		*yaw = atan2f(vx, vz) * 57.29578f;
 }
-
-static float frames_of(const BrAnim *a) { return a ? (float)(branim_frames(a) > 0 ? branim_frames(a) : 1) : 1.0f; }
 
 // Roads are drawn by materials named mtR<from><to><letter> ("mtRW101W102a"); a road
 // whose edge is not open yet is not drawn, as in the game.
@@ -427,40 +446,60 @@ static void hide_closed_roads(const u8 *progress)
 	}
 }
 
+// The game's colours for a course's disc: a slow red glow while it can be played and has
+// not been (cobCourseOpen, 100 frames), blue once it has, none when no road leads there.
+static void draw_discs(const u8 *progress)
+{
+	bool open[WG_MAX_EDGES], avail[WG_MAX_POINTS];
+	state(progress, open, avail);
+	float t = fmodf(g_scene_t, 100.0f) / 50.0f;
+	t = t > 1 ? 2 - t : t;
+	const float red[3] = { (0x26 + (0xB0 - 0x26) * t) / 255.0f, 0x2D * t / 255.0f, 0x21 * t / 255.0f };
+	static const float blue[3] = { 0x23 / 255.0f, 0x23 / 255.0f, 1 }, none[3] = { 0, 0, 0 };
+	for (int i = 0; g_disc && i < g_g.np; i++) {
+		int c = g_course_of[i];
+		if (c >= 0 && g_g.p[i].has_pos)
+			r3d_draw_lamp(g_disc, "mtCourse", progress && progress[c] & WG_CLEARED ? blue : avail[i] ? red : none,
+			              g_g.p[i].pos, 1.0f);
+	}
+}
+
 void wm3d_draw(const u8 *progress)
 {
 	if (!g_ready)
 		return;
 	hide_closed_roads(progress);
 	float mp[3];
-	bool jumping;
-	mario_pos(mp, &g_yaw, &jumping);
+	float hop;
+	mario_pos(mp, &g_yaw, &hop);
 
-	// the camera eases towards Mario
-	if (!g_cam_init) {
-		memcpy(g_cam, mp, sizeof g_cam);
-		g_cam_init = true;
-	}
-	for (int i = 0; i < 3; i++)
-		g_cam[i] += stereo_second() ? 0.0f : (mp[i] - g_cam[i]) * (1.0f - powf(0.85f, g_dt));
-	const float at[3] = { g_cam[0], g_cam[1], g_cam[2] };
-	const float eye[3] = { g_cam[0], g_cam[1] + 520.0f, g_cam[2] + 640.0f };
+	// the camera looks at Mario wherever he is, but does not hop with him
+	const float at[3] = { mp[0], mp[1] - hop, mp[2] };
+	// the game's own camera: this far away, looking down by 28 degrees, through a long lens
+	const float FAR = 2400.0f, DOWN = 28.0f * 3.14159265f / 180.0f;
+	const float eye[3] = { at[0], at[1] + FAR * sinf(DOWN), at[2] + FAR * cosf(DOWN) };
 
 	static const float white[4] = { 1, 1, 1, 1 };
-	r3d_begin_world(400, 240, eye, at, 32.0f, 200.0f, 5000.0f);   // tight range: less flicker between close surfaces
+	r3d_begin_world(400, 240, eye, at, 16.0f, 1000.0f, 40000.0f);
+	r3d_layers_at(g_map, g_scene_t);
 	r3d_draw_static(g_map, white);
 	for (int i = 0; i < g_nextra; i++)
 		r3d_draw_static(g_extra[i], white);
+	draw_discs(progress);
 	draw_buildings(white);
 
 	if (g_mb && g_pa) {
 		const float sp[3] = { mp[0], mp[1] + 2.0f, mp[2] };
-		r3d_draw_blob(sp, 34.0f, 0.45f);
-		const char *an = jumping ? "jump" : g_walking ? "walk" : "wait";
+		r3d_draw_blob(sp, 34.0f * MARIO / 3.0f, 0.45f);
+		const char *an = hop > 0 ? "jump" : g_walking ? "walk" : "wait";
 		const BrAnim *a = r3d_anim(g_pa, an);
 		float fr = a ? fmodf(g_anim_t * 0.5f, frames_of(a)) : 0;
+		if (g_enter >= 0 && r3d_anim(g_pa, "course_in")) {
+			a = r3d_anim(g_pa, "course_in");
+			fr = fminf(g_enter, frames_of(a) - 1);
+		}
 		float yaw = g_walking ? g_yaw : 0.0f;
-		r3d_draw_world_attached(g_mb, g_mh, "face_1", a, fr, mp, yaw, 3.0f, white);
+		r3d_draw_world_attached(g_mb, g_mh, "face_1", a, fr, mp, yaw, MARIO, white);
 	}
 	r3d_end();
 }

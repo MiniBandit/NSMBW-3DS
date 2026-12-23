@@ -8,6 +8,7 @@
 #include <string.h>
 #include <3ds.h>
 #include "audio.h"
+#include "demo.h"
 #include "gamefiles.h"
 
 typedef struct {
@@ -171,13 +172,25 @@ static s16 *load_pcm(const char *path, u32 *len, float *rate)
 	return pcm;
 }
 
-static void load_sfx(void)
+static void load_range(int first, int last)
 {
-	for (int i = 0; i < SFX_COUNT; i++) {
+	for (int i = first; i <= last; i++) {
 		char path[64];
 		snprintf(path, sizeof path, "romfs:/sfx/%s.pcm", sfx_files[i]);
-		g_sfx[i] = load_pcm(path, &g_sfx_len[i], &g_sfx_rate[i]);
+		if (!g_sfx[i])
+			g_sfx[i] = load_pcm(path, &g_sfx_len[i], &g_sfx_rate[i]);
 	}
+}
+
+void audio_need(int first, int last)
+{
+	if (g_ok)
+		load_range(first, last);
+}
+
+static void load_sfx(void)
+{
+	load_range(0, SFX_BOSSES - 1);
 	for (int c = 0; c < SFX_CHANNELS; c++) {
 		int ch = SFX_CH0 + c;
 		ndspChnReset(ch);
@@ -214,6 +227,11 @@ static int play_pcm(s16 *pcm, u32 len, float rate)
 
 void audio_sfx(int id)
 {
+	if (((id >= SFX_STOMP_1 && id <= SFX_BONES) || id == SFX_PIPE_PLANT_DOWN || id == SFX_BOSS_HIT || id == SFX_BOSS_LAST ||
+	     id == SFX_MECHA) && id < SFX_COUNT && !g_sfx[id])
+		id = SFX_STOMP;               // game data built before there were these
+	if (id >= 0 && id < SFX_COUNT)
+		demo_log("sound %s%s", sfx_files[id], !g_ok ? ": no sound chip" : g_sfx[id] ? "" : ": not there");
 	if (g_ok && id >= 0 && id < SFX_COUNT && g_sfx[id])
 		play_pcm(g_sfx[id], g_sfx_len[id], g_sfx_rate[id]);
 }
@@ -351,6 +369,18 @@ void audio_film_free(void)
 	audio_film_stop();
 	while (g_nfilm)
 		film_drop(g_nfilm - 1);
+}
+
+void audio_sfx_while(int id, bool on)
+{
+	static bool was[SFX_COUNT];
+	if (id < 0 || id >= SFX_COUNT || on == was[id])
+		return;
+	was[id] = on;
+	if (on)
+		audio_sfx(id);
+	else
+		audio_sfx_stop(id);
 }
 
 void audio_sfx_stop(int id)

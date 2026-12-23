@@ -48,7 +48,9 @@ bool msg_parse(const unsigned char *d, unsigned size)
 
 int msg_count(void) { return (int)g_n; }
 
-const char *msg_get(int index)
+const char *msg_get(int index) { return msg_with(index, ""); }
+
+const char *msg_with(int index, const char *icon)
 {
 	static char buf[8][256];
 	static int next;
@@ -66,6 +68,8 @@ const char *msg_get(int index)
 		if (c == 0x1A) {                 // inline code: length byte counts the whole code
 			unsigned ln = o < g_datsz ? g_dat[o] : 2;
 			o += ln > 2 ? ln - 2 : 0;
+			for (; *icon && n < 255; icon++)
+				out[n++] = *icon;
 			continue;
 		}
 		out[n++] = c < 256 ? (char)c : '?';

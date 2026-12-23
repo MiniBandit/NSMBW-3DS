@@ -35,7 +35,7 @@ static int index_of(const char *name)
 // Reads one slot into prog (indexed like the course list).
 // The stats are stored as "courses" whose names start with '@', a byte each, which
 // earlier builds skip.
-static const char *const STAT[4] = { "@life", "@coin", "@cont", "@scor" };
+static const char *const STAT[6] = { "@life", "@coin", "@cont", "@scor", "@powr", "@item" };
 
 static bool read_slot(int file, u8 *prog, SaveStats *st)
 {
@@ -49,6 +49,7 @@ static bool read_slot(int file, u8 *prog, SaveStats *st)
 		return false;
 	char name[8];
 	u8 v;
+	int item = 0;                  // they follow one another
 	while (fread(name, 1, 6, f) == 6 && fread(&v, 1, 1, f) == 1) {
 		name[5] = 0;
 		if (name[0] == '@') {
@@ -56,6 +57,8 @@ static bool read_slot(int file, u8 *prog, SaveStats *st)
 			else if (!strcmp(name, STAT[1])) st->coins = v;
 			else if (!strcmp(name, STAT[2])) st->continues = v;
 			else if (!strcmp(name, STAT[3])) st->score = st->score << 8 | v;
+			else if (!strcmp(name, STAT[4])) st->power = v > 2 ? 0 : v;
+			else if (!strcmp(name, STAT[5]) && item < 7) st->items[item++] = v;
 			continue;
 		}
 		int i = index_of(name);
@@ -94,7 +97,9 @@ void save_store(void)
 	}
 	const int sc = g_stats.score;
 	const struct { int k; u8 v; } st[] = { { 0, (u8)g_stats.lives }, { 1, (u8)g_stats.coins }, { 2, (u8)g_stats.continues },
-	                                       { 3, (u8)(sc >> 24) }, { 3, (u8)(sc >> 16) }, { 3, (u8)(sc >> 8) }, { 3, (u8)sc } };
+	                                       { 3, (u8)(sc >> 24) }, { 3, (u8)(sc >> 16) }, { 3, (u8)(sc >> 8) }, { 3, (u8)sc }, { 4, (u8)g_stats.power },
+	                                       { 5, (u8)g_stats.items[0] }, { 5, (u8)g_stats.items[1] }, { 5, (u8)g_stats.items[2] }, { 5, (u8)g_stats.items[3] },
+	                                       { 5, (u8)g_stats.items[4] }, { 5, (u8)g_stats.items[5] }, { 5, (u8)g_stats.items[6] } };
 	for (unsigned i = 0; i < sizeof st / sizeof *st; i++) {
 		fwrite(STAT[st[i].k], 1, 6, f);
 		fwrite(&st[i].v, 1, 1, f);

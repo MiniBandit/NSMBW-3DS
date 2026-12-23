@@ -514,6 +514,16 @@ bool layout_nudge(Layout *l, const char *name, float dx, float dy)
 	return true;
 }
 
+bool layout_place(Layout *l, const char *name, float x, float y)
+{
+	int i = lyt_find_pane(l->lyt, name);
+	if (i < 0)
+		return false;
+	l->lyt->base_pane[i].tx = l->lyt->pane[i].tx = x;
+	l->lyt->base_pane[i].ty = l->lyt->pane[i].ty = y;
+	return true;
+}
+
 // ------------------------------------------------------------ animations
 
 typedef struct { Layout *l; const char *part; int found; } AnimSearch;

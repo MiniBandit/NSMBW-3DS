@@ -13,6 +13,17 @@ typedef struct Brres Brres;
 // c: the material's or vertex's own colour (RGBA), white where it is not used
 typedef struct { float x, y, z, u, v; int8_t n[4]; uint8_t c[4]; } BrVert;
 
+// Another picture of a material, laid over the first (water, lava): the result is
+// multiplied with it or it is added, recoloured from rgb[0] to rgb[1].
+typedef struct {
+	char tex[40], pal[40];
+	int layer, wrap_s, wrap_t, uvset;
+	bool mul;
+	uint8_t rgb[2][3];
+	float tsrt[5];
+	float fit[6];             // first picture's coordinates (the vertices') -> this one's, before tsrt
+} BrOver;
+
 typedef struct {
 	char name[40];
 	char tex[40];             // the picture: the first layer that is not a light map or mask, "" if none
@@ -35,6 +46,9 @@ typedef struct {
 	bool zwrite;
 	bool fog;                 // takes the scene's haze (fog 1)
 	int uvset;                // UV set the picture uses
+	int layer;                // which layer it is
+	BrOver over[2]; int nover;
+	uint8_t see;              // how solid the shader makes it (ice): 255 all of it
 	bool vtx_rgb, vtx_a;      // c comes from the vertices, not color
 	bool add_rgb;             // c is added to the picture instead of multiplied
 	bool use_rgb, use_a, darken;   // how c is filled: colour, alpha, blob shadow
@@ -50,6 +64,7 @@ typedef struct {
 	int parent;               // index into bones, -1 for a root
 	float s[3], r[3], t[3];   // bind-pose scale, rotation (degrees), translation
 	float inv[12];            // inverse bind matrix (3x4, row-major)
+	bool aimed;               // r[2] holds whatever the animation says (r3d_aim)
 } BrBone;
 
 typedef struct {
@@ -135,6 +150,9 @@ const char *brtexanim_picture(const BrTexAnim *a, int i);
 const char *brtexanim_tex(const BrTexAnim *a, const char *material, float frame);
 // How its picture lies: u' = m[0] u + m[1] v + m[2], v' = m[3] u + m[4] v + m[5], on top
 // of coordinates that have the material's own position in them. False if not animated.
+int brtexanim_frames(const BrTexAnim *a);
+// The same for mt->over[k], from the vertices' coordinates; a may be NULL (at rest).
+void brtexanim_over(const BrTexAnim *a, const BrMaterial *mt, int k, float frame, float m[6]);
 bool brtexanim_place(const BrTexAnim *a, const BrMaterial *mt, float frame, float m[6]);
 
 // A TEX0 by name; px points into the BRRES data (GX format, see gxtex.h).

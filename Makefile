@@ -19,7 +19,7 @@ TARGET := nsmbw3ds
 BUILD  := build
 GEN    := $(BUILD)/gen
 
-SOURCES := source/main.c source/player.c source/playeranim.c source/enemies.c source/critters.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/gimmick.c source/rail.c source/backdrop.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/config.c source/unpack.c source/homeart.c source/menus.c source/screens.c source/hud.c source/msgtext.c source/wm3d.c source/wmgraph.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/stereo.c source/screen.c source/act3d.c source/heap.c source/vault.c source/lockscreen.c source/movie.c source/filmcue.c source/filmfx.c source/staff.c source/rooftop.c source/demo.c
+SOURCES := source/main.c source/player.c source/playeranim.c source/enemies.c source/critters.c source/audio.c source/items.c source/spr.c source/level.c source/objects.c source/gimmick.c source/rail.c source/backdrop.c source/u8arc.c source/gxtex.c source/layout.c source/lytcore.c source/save.c source/config.c source/unpack.c source/homeart.c source/menus.c source/screens.c source/hud.c source/msgtext.c source/wm3d.c source/wmgraph.c source/uicore.c source/ui2.c source/excfg.c source/extras.c source/brres.c source/r3d.c source/stereo.c source/screen.c source/act3d.c source/heap.c source/vault.c source/lockscreen.c source/movie.c source/filmcue.c source/filmfx.c source/bits.c source/house.c source/housedraw.c source/staff.c source/rooftop.c source/demo.c
 OBJECTS := $(patsubst source/%.c,$(BUILD)/%.o,$(SOURCES))
 
 CC      := $(DEVKITARM)/bin/arm-none-eabi-gcc
@@ -37,6 +37,10 @@ CFLAGS  += -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS  += $(INCLUDES)
 
 LDFLAGS := -specs=3dsx.specs -Wl,--wrap=__system_allocateHeaps -L$(DEVKITPRO)/libctru/lib
+# demo builds can make memory run out (source/demo.h, fail)
+ifdef DEMO
+LDFLAGS += -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=linearAlloc
+endif
 LDLIBS  := -lcitro2d -lcitro3d -lctru -lm
 
 ELF := $(BUILD)/$(TARGET).elf
@@ -168,7 +172,9 @@ FXSTAMP := $(BUILD)/fx.stamp
 $(FXSTAMP): tools/mkfx.py tools/mkstaff.py tools/brres.py | $(BUILD)
 	mkdir -p $(ROMFS)/film
 	$(PY) tools/mkfx.py extracted/files/Effect $(ROMFS)/film/demo.fx $(GEN)/demo_fx.png
-	$(TEX3DS) -f la8 -z auto -o $(ROMFS)/film/demo_fx.t3x $(GEN)/demo_fx.png
+	$(TEX3DS) -f rgba8 -z auto -o $(ROMFS)/film/demo_fx.t3x $(GEN)/demo_fx.png
+	$(PY) tools/mkfx.py extracted/files/Effect $(ROMFS)/film/course.fx $(GEN)/course_fx.png course
+	$(TEX3DS) -f etc1a4 -q high -z auto -o $(ROMFS)/film/course_fx.t3x $(GEN)/course_fx.png
 	$(PY) tools/mkstaff.py extracted/files/US/EngUS/staffroll/staffroll.bin extracted/files/Object $(ROMFS)/film/staff.bin $(GEN)/staff.png
 	$(TEX3DS) -f rgba5551 -z auto -o $(ROMFS)/film/staff.t3x $(GEN)/staff.png
 	touch $@

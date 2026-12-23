@@ -38,12 +38,16 @@ const PlayerAnimDef PLAYER_ANIMS[PA_COUNT] = {
 	[PA_NET]        = { "net_wait",      false, 1.0f,  0 },
 	[PA_NET_UP]     = { "net_walk1",     false, 1.5f,  0 },
 	[PA_NET_SIDE]   = { "net_walk2",     false, 1.5f,  0 },
+	[PA_NET_HIT]    = { "net_attack",    true,  1.0f,  0 },
 	[PA_VINE]       = { "pea_plant_wait", false, 1.0f, 0 },
 	[PA_VINE_UP]    = { "pea_plant",     false, 1.5f,  0 },
 	[PA_POUND_UP]   = { "hipsr",         true,  1.0f,  0 },
 	[PA_POUND]      = { "hipat",         true,  1.0f,  0 },
 	[PA_POUND_LAND] = { "hiped",         true,  1.0f,  0 },
 	[PA_POUND_RISE] = { "sliped",        true,  1.0f,  3 },
+	[PA_SLIDE]      = { "slip",          false, 1.0f,  3 },
+	[PA_SLIDE_END]  = { "sliped",        true,  1.0f,  3 },
+	[PA_SLIDE_STOOP] = { "slip_to_stoop", true, 1.0f,  0 },
 	[PA_STOOP_START] = { "stoop_start",  true,  1.0f,  0 },
 	[PA_STOOP]      = { "stoop",         false, 1.0f,  3 },
 	[PA_SPIN]       = { "PL_spin_jump",  true,  1.0f,  0 },
@@ -147,19 +151,27 @@ void player_anim_step(PlayerAnim *m, const Player *p, const float frames[PA_COUN
 		// his back to us, hand over hand; downwards it runs in reverse
 		bool vine = p->climb == CLIMB_VINE, fast = fabsf(p->vy) > (vine ? 1.2f : 0.55f) * U || v > 0.55f;
 		want = m->yaw < 0 ? -180.0f : 180.0f;
-		if (p->vy != 0)
+		if (p->swing != 0)
+			want = m->yaw = 180.0f + p->swing;
+		if (p->punch)
+			set(m, PA_NET_HIT);
+		else if (p->vy != 0)
 			set(m, vine ? PA_VINE_UP : PA_NET_UP);
 		else
 			set(m, vine ? (v > 0 ? PA_VINE_UP : PA_VINE) : v > 0 ? PA_NET_SIDE : PA_NET);
-		if (p->vy != 0 || v > 0)
+		if (!p->punch && (p->vy != 0 || v > 0))
 			m->rate = (fast ? 1.875f : 1.5f) * (p->vy > 0 ? -1.0f : 1.0f);
 	} else if (p->wall_dir) {
 		set(m, PA_WALL);
 	} else if (p->pound) {
 		set(m, PA_POUND_UP + p->pound - (p->pound > POUND_HANG ? POUND_HANG : POUND_UP));
+	} else if (p->slide) {
+		set(m, p->slide == SLIDE_GO ? PA_SLIDE : p->slide == SLIDE_STAND ? PA_SLIDE_END : PA_SLIDE_STOOP);
+	} else if (p->crouch && m->id == PA_SLIDE_STOOP && !ended(m, frames)) {
+		;
 	} else if (p->crouch) {
 		if (m->id != PA_STOOP)
-			set(m, m->id == PA_POUND_LAND || (m->id == PA_STOOP_START && ended(m, frames)) ? PA_STOOP : PA_STOOP_START);
+			set(m, m->id == PA_POUND_LAND || m->id == PA_SLIDE_STOOP || (m->id == PA_STOOP_START && ended(m, frames)) ? PA_STOOP : PA_STOOP_START);
 	} else if (p->spin || p->twirl > 0 || p->bolt_t > 0) {
 		// round and round: 8192 or 5120 of 65536 a frame
 		set(m, p->spin ? PA_SPIN : PA_TWIRL);

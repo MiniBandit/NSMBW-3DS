@@ -51,9 +51,13 @@ void ask_text_draw(const char *text, bool yes_no, int sel, int t, int sel_t);
 void ask_draw(int msg, bool yes_no, int sel, int t, int sel_t);
 void continue_draw(int used, int lives_after, int t);
 #define CONTINUE_FRAMES 170
+// The items won in the Toad houses (as OWN_* in house.h); hit: the frame one was used, 0 not
+void stock_draw(const int *items, int sel, int t, int sel_t, int hit, bool works);
 void coins_draw(int world, const char (*courses)[8], int n, const u8 *progress, int t);
 
 // --- points
 void points_clear(void);
 void points_add(float x, float y, int points);    // 0: "1UP"
+void points_step(void);
+void points_move(float dx, float dy);    // all that are up
 void points_draw(float cam_x, float cam_y);

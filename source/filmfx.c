@@ -9,8 +9,6 @@
 #include "r3d.h"
 #include "vault.h"
 
-#define FILE_FX "romfs:/film/demo.fx"
-#define FILE_TEX "romfs:/film/demo_fx.t3x"
 #define ACROSS 8                  // pictures in a row of the sheet
 #define PUFFS 700                 // at once, all effects together
 #define RUNS 300
@@ -55,10 +53,10 @@ static u8 *whole(const char *path, size_t *size)
 	return b;
 }
 
-static bool read_file(void)
+static bool read_file(const char *path)
 {
 	size_t n;
-	F.data = whole(FILE_FX, &n);
+	F.data = whole(path, &n);
 	if (!F.data || n < 16 || memcmp(F.data, "NFX1", 4))
 		return false;
 	const u16 *h = (const u16 *)(void *)(F.data + 4);
@@ -77,11 +75,14 @@ static bool read_file(void)
 	return at + (size_t)F.start[pictures - 1] * sizeof(Puff) <= n;
 }
 
-bool filmfx_open(void)
+bool filmfx_open(const char *name)
 {
 	filmfx_close();
 	size_t n;
-	u8 *t = read_file() ? whole(FILE_TEX, &n) : NULL;
+	char path[2][48];
+	snprintf(path[0], sizeof path[0], "romfs:/film/%s.fx", name);
+	snprintf(path[1], sizeof path[1], "romfs:/film/%s_fx.t3x", name);
+	u8 *t = read_file(path[0]) ? whole(path[1], &n) : NULL;
 	if (t)
 		F.sheet = C2D_SpriteSheetLoadFromMem(t, n);
 	free(t);
@@ -92,7 +93,7 @@ bool filmfx_open(void)
 			F.v[i] = linearAlloc(PUFFS * 6 * sizeof(BrVert));
 	}
 	if (!F.v[0] || !F.v[1]) {
-		demo_log("scene effects: could not be read");
+		demo_log("%s effects: could not be read", name);
 		filmfx_close();
 		return false;
 	}
@@ -115,6 +116,8 @@ void filmfx_begin(void)
 	F.side ^= 1;
 	F.n = F.runs = 0;
 }
+
+int filmfx_count(void) { return F.tex ? F.effects : 0; }
 
 void filmfx_add(int effect, float age, float x, float y, float z, float scale)
 {
@@ -141,7 +144,8 @@ void filmfx_add(int effect, float age, float x, float y, float z, float scale)
 		float c = cosf(p->rot * 1e-4f), s = sinf(p->rot * 1e-4f), w = p->w * scale, h = p->h * scale;
 		// half a dot in from the edge, so that the neighbour on the sheet stays out
 		float u0 = (p->cell % ACROSS + 0.008f) / ACROSS, u1 = (p->cell % ACROSS + 0.992f) / ACROSS;
-		float v0 = 1.0f - (p->cell / ACROSS + 0.008f) / ACROSS, v1 = 1.0f - (p->cell / ACROSS + 0.992f) / ACROSS;
+		float down = (float)(ACROSS * F.tex->height / F.tex->width);
+		float v0 = 1.0f - (p->cell / ACROSS + 0.008f) / down, v1 = 1.0f - (p->cell / ACROSS + 0.992f) / down;
 		static const s8 q[6][2] = { { -1, -1 }, { -1, 1 }, { 1, 1 }, { -1, -1 }, { 1, 1 }, { 1, -1 } };
 		BrVert *v = &F.v[F.side][6 * F.n++];
 		for (int j = 0; j < 6; j++) {

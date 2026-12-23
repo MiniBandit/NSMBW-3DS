@@ -23,6 +23,8 @@ ROADMAP.md, which is newer.
 | Story scenes (`movie.c`, `filmcue.c`, `filmfx.c`, `r3d.c`) | Opening, ending and after the credits run in Azahar in both console modes, posed on the GPU. The effects are worked out at build time (`tools/mkfx.py`); that a particle's size is half its width is an assumption |
 | Credits (`staff.c`) | Run in Azahar: names, bricks, coins, high score, the last card |
 | Castle roof scene (`rooftop.c`) | Worlds 1 and 4 (the ship leaves without Bowser Jr. there and in 6) run in Azahar; steps, places and times are the game program's |
+| Toad houses (`house.c`, `housedraw.c`) | The rules are host-tested; the three games were played to their end in Azahar. The length of a punch is a guess |
+| Short effects of a course (`bits.c`, `mkfx.py`) | Run in Azahar. An endless effect (a shot, a fire bar) is stored as a loop of 44 or 16 frames |
 | Console lock (`vault.c`, `lockscreen.c`, `tools/vault.py`) | Host-tested, and tried on a real 3DS |
 | Sound sequencer (`tools/rseq.py`, `tools/mksfx.py`) | Host-tested on hand-written sequences. The command set follows the NW4R format from memory and is unverified against the game; the jump and stomp sound names are guesses (`mksfx.py --find`, `--name jump=SE_...`); envelope times are approximations |
 | Missing enemies and objects (Kamek, Bowser Jr., Bowser, chain platforms, gears, rarer sprites) | Partly done: `source/extras.c` has the behaviour for Kamek, Bowser Jr., Bowser and spinning gears (placeholder shapes unless a model is configured), but the sprite ids are not in this repository, so they are mapped in `sdmc:/3ds/nsmbw-3ds/sprites.cfg` (see below). Chain platforms are not done. Compile-checked and linked only; the config parser is host-tested |

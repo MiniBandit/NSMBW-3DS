@@ -60,6 +60,14 @@ static void prepare(const char *name, Layout *l)
 		layout_set_text(l, "T_guideViewR_00", b);
 		snprintf(b, sizeof b, "START  %s", msg_get(197));
 		layout_set_text(l, "T_guideViewL_01", b);
+	} else if (!strcmp(name, "stockItemShadow")) {      // only the numbers of it
+		static const char *const h[] = { "P_buttonBaseS_00", "P_buttonBaseS_01", "P_buttonBaseS_02", "P_buttonBaseS_03",
+		                                 "P_buttonBaseS_04", "P_buttonBaseS_05", "P_buttonBaseS_06", NULL };
+		hide(l, h);
+	} else if (!strcmp(name, "stockItem")) {
+		layout_set_text(l, "T_titleStock_00", msg_get(129));
+		layout_nudge(l, "N_title", -SCREEN_SPREAD, 0);
+		layout_nudge(l, "N_back_00", SCREEN_SPREAD, 0);
 	} else if (!strcmp(name, "corseSelectMenu")) {
 		layout_set_text(l, "T_back", msg_get(107));
 		layout_nudge(l, "N_back", SCREEN_SPREAD, 0);
@@ -239,8 +247,8 @@ void course_parts(const char *c, int *world, char num[4], bool *picture)
 	if (n <= 19)
 		snprintf(num, 4, "%d", n);
 	else      // places in the game's icon font
-		snprintf(num, 4, "%c", n <= 21 ? '0' : n <= 23 ? '/' : n <= 25 ? '.' : n == 27 ? '8' : n == 28 ? '9' :
-		         n <= 29 ? '3' : n <= 35 ? '>' : n == 36 ? '1' : '2');
+		snprintf(num, 4, "%c", n <= 21 ? '0' : n <= 23 ? '/' : n <= 25 ? '.' : n == 26 ? '9' : n == 27 ? '3' : n == 28 ? '8' :
+		         n == 29 ? (*world == 4 || *world == 7 ? '8' : '3') : n <= 35 ? '>' : n == 36 ? '1' : n == 41 ? '7' : '2');
 }
 
 void pregame_draw(const char *course, int lives, int t)
@@ -289,7 +297,7 @@ void mapui_draw(const MapUi *m)
 	layout_set_visible(l, "T_cSelect_pic", m->course && pic);
 	layout_set_text(l, pic ? "T_cSelect_pic" : "T_cSelect_00", num);
 	int n = m->course ? atoi(m->course + 3) : 0;
-	layout_set_visible(l, "N_cC_02", n > 0 && (n <= 25 || n >= 37));
+	layout_set_visible(l, "N_cC_02", n > 0 && (n <= 25 || (n >= 37 && n < 40)));
 	static const char *const on[3] = { "P_cC_1_00", "P_cC_2_00", "P_cC_3_00" };
 	for (int i = 0; i < 3; i++)
 		layout_set_visible(l, on[i], (m->stars >> i) & 1);
@@ -403,6 +411,45 @@ void continue_draw(int used, int lives_after, int t)
 	screen_draw(l);
 }
 
+// ------------------------------------------------------------ the items
+
+void stock_draw(const int *items, int sel, int t, int sel_t, int hit, bool works)
+{
+	static const char *const group[7] = { "B00_itemButton", "B01_itemButton", "B02_itemButton", "B06_itemButton",
+	                                      "B04_itemButton", "B05_itemButton", "B03_itemButton" };
+	static const char *const icon[7] = { "P_iconKinoko_00", "P_iconFlower_00", "P_iconPro_00", "P_iconIce_00",
+	                                     "P_iconPen_00", "P_mameKinoko_00", "P_iconStar_00" };
+	static const char *const rest[7][2] = { { "T_itemRest_07", "T_itemRest_00" }, { "T_itemRest_08", "T_itemRest_01" },
+	                                        { "T_itemRest_09", "T_itemRest_02" }, { "T_itemRest_10", "T_itemRest_06" },
+	                                        { "T_itemRest_11", "T_itemRest_04" }, { "T_itemRest_12", "T_itemRest_05" },
+	                                        { "T_itemRest_13", "T_itemRest_03" } };
+	Layout *l = screen_layout("stockItem"), *n = screen_layout("stockItemShadow");
+	if (!l || !n)
+		return;
+	char b[64];
+	for (int i = 0; i < 7; i++) {
+		snprintf(b, sizeof b, "%d", items[i]);
+		layout_set_text(n, rest[i][0], "x");
+		layout_set_text(n, rest[i][1], b);
+		layout_set_alpha(l, icon[i], items[i] ? 1.0f : 0.35f);
+	}
+	layout_set_text(l, "T_titleUse_01", works ? msg_with(143, "A") : "Not in this version yet");
+	int in = pose_len(l, "inWindow");
+	Pose p = { 0 };
+	pose_once(&p, l, "inWindow", NULL, t);
+	if (t >= in) {
+		buttons(&p, l, group, 7, sel, t - (sel_t > in ? sel_t : in), "itemOnButton", "itemOffButton", "itemIdleButton");
+		if (hit)
+			pose_once(&p, l, "itemHitButton", group[sel], t - hit);
+	}
+	pose_apply(&p, l);
+	screen_draw(l);
+	if (t >= in) {
+		layout_pose(n, 0, NULL, NULL);
+		screen_draw(n);
+	}
+}
+
 // ------------------------------------------------------------ star coins
 
 void coins_draw(int world, const char (*courses)[8], int n, const u8 *progress, int t)
@@ -429,7 +476,7 @@ void coins_draw(int world, const char (*courses)[8], int n, const u8 *progress, 
 	int k = 0;
 	for (int i = 0; i < n && k < 10; i++) {
 		int w, num = atoi(courses[i] + 3);
-		if (atoi(courses[i]) != world || (num > 25 && num < 37))
+		if (atoi(courses[i]) != world || (num > 25 && num < 37) || num > 39)
 			continue;
 		bool pic;
 		course_parts(courses[i], &w, b, &pic);
@@ -453,6 +500,21 @@ static struct { float x, y; int v, t; } g_pt[MAX_POINTS];
 
 void points_clear(void) { memset(g_pt, 0, sizeof g_pt); }
 
+void points_step(void)
+{
+	for (int i = 0; i < MAX_POINTS; i++)
+		if (g_pt[i].t > 0)
+			g_pt[i].t--;
+}
+
+void points_move(float dx, float dy)
+{
+	for (int i = 0; i < MAX_POINTS; i++) {
+		g_pt[i].x += dx;
+		g_pt[i].y += dy;
+	}
+}
+
 void points_add(float x, float y, int v)
 {
 	int k = 0;
@@ -473,7 +535,7 @@ void points_draw(float cam_x, float cam_y)
 	for (int i = 0; i < MAX_POINTS; i++) {
 		if (g_pt[i].t <= 0)
 			continue;
-		int age = 50 - g_pt[i].t--;
+		int age = 50 - g_pt[i].t;
 		int v = g_pt[i].v;
 		const char *pane = v == 0 ? "T_1UP_00" : v < 1000 ? "T_100_00" : "T_1000_00";
 		layout_set_visible(l, "T_1UP_00", v == 0);

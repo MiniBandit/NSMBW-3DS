@@ -86,6 +86,7 @@ typedef struct {
 	const LvBg (*zone_bg)[2]; // per zone: bgA (near), bgB (far); NULL in old packages
 	const LvLoc *loc; int nloc;
 	u16 event_cell[5];          // tiles for blocks an event brings (0xFFFF none)
+	u16 chunk_cell[3];          // and the pieces of a brick
 	LvPath path[16]; int npath;
 	int theme;                  // which rolling hills: 0 grass, 1 volcano, 2 underground
 

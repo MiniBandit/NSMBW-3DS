@@ -38,11 +38,19 @@ bool act3d_named(const char *arc, const char *brres, const char *model, const ch
 
 // n copies of a model (file <arc>.brres) as it is on the disc, seen from the front,
 // their origins at the screen points at[], each turned by roll (radians, clockwise).
-// anim may be NULL; it stops on its last frame. "model#2" picks colour 2 of a model.
+// anim may be NULL; it stops on its last frame. "model#2" picks colour 2 of a model,
+// "model#2,panel=1" the same but colour 1 for its pictures starting with "panel".
 // Turns the next act3d_copies() round its upright axis (degrees).
 void act3d_copies_yaw(float deg);
 // One moving thing: at its model's origin, turned by yaw (degrees) and roll (radians,
 // clockwise); the animation goes round unless `once`.
+// The next enemies: turned this much forwards about their middle, and degrees round.
+void act3d_tumble(float pitch, float mid, float yaw);
+int act3d_step(const Player *p);     // a foot comes down now: 1 or 2, else 0
+// The model's bone from now on turned by so many degrees (counter-clockwise, seen from the front).
+void act3d_aim(const char *arc, const char *model, const char *bone, float deg);
+bool act3d_balloon(float x, float y, float scale, int number);
+bool act3d_toad(float x, float y, int tick);      // a Toad, waiting
 void act3d_stretch(float k);       // the next act3d_actor's or act3d_copies' extra height, 1 as it is
 bool act3d_actor(const char *arc, const char *model, const char *anim, float x, float y, float scale,
                  float yaw, float roll, float frame, bool once);

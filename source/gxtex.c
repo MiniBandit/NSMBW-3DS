@@ -46,10 +46,14 @@ static uint32_t c5a3(unsigned v)
 	return rgba(r * 17, g * 17, b * 17, a << 5 | a << 2 | a >> 1);
 }
 
-static void put(uint32_t *dst, int w, int h, int x, int y, uint32_t c)
+// One block of the picture, bw x bh dots, to its place; what lies past the edges is dropped.
+static inline void place(uint32_t *dst, int w, int h, int bx, int by, int bw, int bh, const uint32_t *t)
 {
-	if (x < w && y < h)
-		dst[y * w + x] = c;
+	int n = w - bx < bw ? w - bx : bw, rows = h - by < bh ? h - by : bh;
+	uint32_t *d = dst + by * w + bx;
+	for (int y = 0; y < rows; y++, d += w, t += bw)
+		for (int x = 0; x < n; x++)
+			d[x] = t[x];
 }
 
 bool gx_decode(int fmt, const uint8_t *s, int w, int h, uint32_t *dst)
@@ -62,42 +66,41 @@ bool gx_decode(int fmt, const uint8_t *s, int w, int h, uint32_t *dst)
 	for (int by = 0; by < h; by += bh)
 	for (int bx = 0; bx < w; bx += bw) {
 		const uint8_t *b = s;
+		uint32_t t[64];
 		s += bb;
 		switch (fmt) {
 		case GX_I4:
 			for (int i = 0; i < 64; i++) {
 				unsigned v = (b[i >> 1] >> ((i & 1) ? 0 : 4)) & 15;
 				v *= 17;
-				put(dst, w, h, bx + (i & 7), by + (i >> 3), rgba(v, v, v, v));
+				t[i] = rgba(v, v, v, v);
 			}
 			break;
 		case GX_I8:
 			for (int i = 0; i < 32; i++)
-				put(dst, w, h, bx + (i & 7), by + (i >> 3), rgba(b[i], b[i], b[i], b[i]));
+				t[i] = rgba(b[i], b[i], b[i], b[i]);
 			break;
 		case GX_IA4:
 			for (int i = 0; i < 32; i++) {
 				unsigned a = (b[i] >> 4) * 17, v = (b[i] & 15) * 17;
-				put(dst, w, h, bx + (i & 7), by + (i >> 3), rgba(v, v, v, a));
+				t[i] = rgba(v, v, v, a);
 			}
 			break;
 		case GX_IA8:
 			for (int i = 0; i < 16; i++)
-				put(dst, w, h, bx + (i & 3), by + (i >> 2),
-				    rgba(b[i * 2 + 1], b[i * 2 + 1], b[i * 2 + 1], b[i * 2]));
+				t[i] = rgba(b[i * 2 + 1], b[i * 2 + 1], b[i * 2 + 1], b[i * 2]);
 			break;
 		case GX_RGB565:
 			for (int i = 0; i < 16; i++)
-				put(dst, w, h, bx + (i & 3), by + (i >> 2), c565(be16(b + i * 2)));
+				t[i] = c565(be16(b + i * 2));
 			break;
 		case GX_RGB5A3:
 			for (int i = 0; i < 16; i++)
-				put(dst, w, h, bx + (i & 3), by + (i >> 2), c5a3(be16(b + i * 2)));
+				t[i] = c5a3(be16(b + i * 2));
 			break;
 		case GX_RGBA8:   // 32 bytes of AR pairs, then 32 bytes of GB pairs
 			for (int i = 0; i < 16; i++)
-				put(dst, w, h, bx + (i & 3), by + (i >> 2),
-				    rgba(b[i * 2 + 1], b[32 + i * 2], b[32 + i * 2 + 1], b[i * 2]));
+				t[i] = rgba(b[i * 2 + 1], b[32 + i * 2], b[32 + i * 2 + 1], b[i * 2]);
 			break;
 		case GX_CMPR:    // 2x2 DXT1 sub-blocks, big-endian colours
 			for (int sb = 0; sb < 4; sb++) {
@@ -115,13 +118,18 @@ bool gx_decode(int fmt, const uint8_t *s, int w, int h, uint32_t *dst)
 					p[2] = rgba((r0 + r1) / 2, (g0 + g1) / 2, (b0 + b1) / 2, 255);
 					p[3] = 0;
 				}
-				int ox = bx + (sb & 1) * 4, oy = by + (sb >> 1) * 4;
-				for (int y = 0; y < 4; y++)
-					for (int x = 0; x < 4; x++)
-						put(dst, w, h, ox + x, oy + y, p[(d[4 + y] >> (6 - x * 2)) & 3]);
+				uint32_t *o = t + (sb & 1) * 4 + (sb >> 1) * 32;
+				for (int y = 0; y < 4; y++, o += 8) {
+					unsigned k = d[4 + y];
+					o[0] = p[k >> 6];
+					o[1] = p[k >> 4 & 3];
+					o[2] = p[k >> 2 & 3];
+					o[3] = p[k & 3];
+				}
 			}
 			break;
 		}
+		place(dst, w, h, bx, by, bw, bh, t);
 	}
 	return true;
 }
@@ -156,17 +164,24 @@ static inline unsigned morton(unsigned x, unsigned y)
 
 void c3d_swizzle_rgba8(const uint32_t *src, int w, int h, uint32_t *dst, int tw, int th)
 {
-	memset(dst, 0, (size_t)tw * th * 4);
-	for (int y = 0; y < h && y < th; y++) {
-		// Row 0 of the texture memory is the top of the image: citro2d sub-texture
-		// v = 1 - y / th is image row y (checked against the game's title logo in Azahar).
-		int fy = y;
-		for (int x = 0; x < w && x < tw; x++) {
-			unsigned i = ((fy >> 3) * (tw >> 3) + (x >> 3)) * 64 + morton(x & 7, fy & 7);
-			uint32_t c = src[y * w + x];
-			// GPU_RGBA8 stores A,B,G,R in memory = 0xRRGGBBAA little-endian
-			dst[i] = c;
+	int src_w = w;
+	// Row 0 of the texture memory is the top of the image: citro2d sub-texture
+	// v = 1 - y / th is image row y (checked against the game's title logo in Azahar).
+	// GPU_RGBA8 stores A,B,G,R in memory = 0xRRGGBBAA little-endian
+	if (w < tw || h < th)
+		memset(dst, 0, (size_t)tw * th * 4);
+	w = w < tw ? w : tw;
+	h = h < th ? h : th;
+	for (int y = 0; y < h; y++) {
+		const uint32_t *s = src + y * src_w;
+		uint32_t *d = dst + (y >> 3) * (tw >> 3) * 64 + (morton(0, y & 7));
+		int x = 0;
+		for (; x + 8 <= w; x += 8, s += 8, d += 64) {
+			d[0] = s[0], d[1] = s[1], d[4] = s[2], d[5] = s[3];
+			d[16] = s[4], d[17] = s[5], d[20] = s[6], d[21] = s[7];
 		}
+		for (int k = 0; x < w; x++, k++)
+			d[morton((unsigned)k, 0)] = s[k];
 	}
 }
 
@@ -192,12 +207,15 @@ bool gx_decode_pal(int fmt, const uint8_t *s, int w, int h, int palfmt, const ui
 	}
 	int bh = fmt == GX_C4 ? 8 : 4;             // blocks are 32 bytes: 8x8 or 8x4
 	for (int by = 0; by < h; by += bh)
-		for (int bx = 0; bx < w; bx += 8, s += 32)
-			for (int i = 0; i < 8 * bh; i++) {
-				int x = bx + i % 8, y = by + i / 8;
-				unsigned k = fmt == GX_C8 ? s[i] : i & 1 ? s[i / 2] & 15u : s[i / 2] >> 4;
-				if (x < w && y < h)
-					dst[y * w + x] = c[k];
-			}
+		for (int bx = 0; bx < w; bx += 8, s += 32) {
+			uint32_t t[64];
+			if (fmt == GX_C8)
+				for (int i = 0; i < 32; i++)
+					t[i] = c[s[i]];
+			else
+				for (int i = 0; i < 32; i++)
+					t[2 * i] = c[s[i] >> 4], t[2 * i + 1] = c[s[i] & 15];
+			place(dst, w, h, bx, by, 8, bh, t);
+		}
 	return true;
 }

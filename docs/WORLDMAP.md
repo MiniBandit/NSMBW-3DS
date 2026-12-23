@@ -45,7 +45,7 @@ Unlocking (`wg_state`): clearing a point opens the routes it lists (every road o
 a road that no list names and that touches a fork opens once one end is reached; a start with
 no list opens its own roads. Tested on all nine worlds by clearing everything reachable: every
 stop is reached except World 3's second section (`W3b`, entered by a link point from `W3a`;
-not wired up yet) and the decorative road to Peach's castle.
+not wired up yet).
 
 ## Not found on the disc / assumed
 
@@ -54,6 +54,8 @@ not wired up yet) and the decorative road to Peach's castle.
   airship -> `-38`, Toad house `WnK#` -> `-(26+#)`. This matches the tilesets of the stage files
   (`Pa1_toride`, `Pa1_shiro`, `Pa1_obake`, `Pa1_hikousen`, `Pa1_KinokoHouse`) and which numbers
   exist per world, but it is an inference.
+- Which game a Toad house holds: `-26` cannons, `-27` matching panels, `-28` the chest, `-29` (where
+  there is one) panels, or the chest in worlds 4 and 7, as the sprites in the files say (428 panel, 202 cannon, 412 balloon, 203 chest).
 - Stage files `x-33..36`, `x-40..42` (enemy encounters, cannon, finale) are reached by map
   events, not by a stop; not wired up.
 - The save keeps one cleared flag per course, so the secret exit is treated as cleared whenever

@@ -335,6 +335,7 @@ def blocks(d):
 # Tiles of Pa0_jyotyu for sprite 191's kinds 0-4 (table at 0x809f91b8 in the game,
 # looked up through 0x802ef9b8); None: nothing.
 EVENT_TILES = (0x037, 0x030, None, 0x034, 0x033)
+CHUNKS = (0x040, 0x041, 0x042)      # what a brick breaks into
 
 
 def build_area(arc, blob, course, area, outdir, pngdir):
@@ -431,7 +432,7 @@ def build_area(arc, blob, course, area, outdir, pngdir):
     # block sprites (? block, brick) are drawn with the Pa0 block tiles, and
     # a hit ? block turns into the used block: always pack these three
     if pa0 is not None and names[0].startswith("Pa0_jyotyu"):
-        used = sorted(set(used) | {0x030, 0x031, 0x032} |
+        used = sorted(set(used) | {0x030, 0x031, 0x032, *CHUNKS} |
                       (set(t for t in EVENT_TILES if t) if has_event else set()))
 
     tiles = []
@@ -586,8 +587,8 @@ def build_area(arc, blob, course, area, outdir, pngdir):
     body += struct.pack("<H", HILL_THEMES.get("".join(names[1:2]), 0))
     # event tiles, then the course's paths (blocks 12 and 13): the camera and some
     # platforms follow them. Speeds stay in game units per frame, scaled like the rest.
-    body += struct.pack("<H", len(EVENT_TILES))
-    for t in EVENT_TILES:
+    body += struct.pack("<H", len(EVENT_TILES + CHUNKS))
+    for t in EVENT_TILES + CHUNKS:
         body += struct.pack("<H", cell_of.get(t, 0xFFFF) if t else 0xFFFF)
     o, s = blk[12]
     no = blk[13][0]

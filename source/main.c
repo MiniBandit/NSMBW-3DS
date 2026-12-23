@@ -18,6 +18,9 @@
 #include "enemies.h"
 #include "critters.h"
 #include "audio.h"
+#include "bits.h"
+#include "house.h"
+#include "housedraw.h"
 #include "items.h"
 #include "spr.h"
 #include "objects.h"
@@ -103,6 +106,7 @@ static void draw_player(const Player *p, float camX, float camY)
 }
 
 static void record_clear(bool secret);
+static void house_done(void);
 static char g_msg[64];      // shown on the bottom screen (load errors etc.)
 static u32 g_anim_frame;   // advances once per frame, drives tile animations
 
@@ -115,9 +119,10 @@ static int g_vw = SCREEN_W, g_vh = SCREEN_H;    // what is seen of the course; m
 
 // Draw the visible part of one tile layer. With a player, the block it last
 // bumped is drawn raised for a few frames.
-static void draw_layer(const Level *lv, const u16 *map, int coin, int icx, int icy, const Player *pl)
+static void draw_layer(const Level *lv, const u16 *map, int coin, int icx, int icy, bool blocks)
 {
 	int tx0 = icx / LV_TILE - 1, ty0 = icy / LV_TILE;      // a tile more at each side for the 3D shift
+	float full = stereo_zoomed() < 1.0f ? 1.0f + 0.8f / LV_TILE : 1.0f;   // seen from further off, no gaps between them
 	for (int ty = ty0; ty <= ty0 + g_vh / LV_TILE + 1; ty++) {
 		if (ty < 0 || ty >= lv->h)
 			continue;
@@ -132,13 +137,21 @@ static void draw_layer(const Level *lv, const u16 *map, int coin, int icx, int i
 				continue;
 			float px = (float)(tx * LV_TILE - icx);
 			float py = (float)(ty * LV_TILE - icy);
-			if (pl && pl->bump_timer > 0 && tx == pl->bumped_tx && ty == pl->bumped_ty) {
-				int t = pl->bump_timer;
-				py -= (float)(t > 4 ? 8 - t : t) * 2.0f;
-			}
+			float up, size;
+			if (blocks && bits_bumped(tx, ty, &up, &size))
+				continue;               // over its neighbours, below
 			C2D_Image img = { lv->img.tex, &lv->subs[cell] };
-			C2D_DrawImageAt(img, px, py, 0.0f, NULL, 1.0f, 1.0f);
+			C2D_DrawImageAt(img, px, py, 0.0f, NULL, full, full);
 		}
+	}
+	int tx, ty;
+	for (int i = 0; blocks && bits_bump_at(i, &tx, &ty); i++) {
+		u16 cell = tx >= 0 && tx < lv->w && ty >= 0 && ty < lv->h ? map[ty * lv->w + tx] : LV_EMPTY;
+		float up, size;
+		if (cell == LV_EMPTY || (cell = level_anim_cell(lv, cell, g_anim_frame)) >= lv->ntiles || !bits_bumped(tx, ty, &up, &size))
+			continue;
+		C2D_Image img = { lv->img.tex, &lv->subs[cell] };
+		C2D_DrawImageAt(img, (float)(tx * LV_TILE - icx) + 12 - 12 * size, (float)(ty * LV_TILE - icy) + 12 - 12 * size - up, 0.0f, NULL, size, size);
 	}
 }
 
@@ -209,7 +222,16 @@ static void go_to(Go go, int arg, Wipe out, Wipe in)
 // Lives, coins and score belong to the file.
 static void keep_stats(void)
 {
-	*save_stats() = (SaveStats){ G.lives, G.coins, G.score + (G.clear_timer > 0 ? G.time_bonus : 0), save_stats()->continues };
+	SaveStats *st = save_stats();
+	st->lives = G.lives;
+	st->coins = G.coins;
+	st->score = G.score + (G.clear_timer > 0 ? G.time_bonus : 0);
+}
+
+// What he is stays with him from one course to the next.
+static void keep_power(void)
+{
+	save_stats()->power = G.pl.dead ? 0 : G.pl.fire ? 2 : G.pl.big ? 1 : 0;
 }
 
 static void take_stats(void)
@@ -242,7 +264,8 @@ static float console_tilt(void)
 
 static void place_at_entrance(const LvEntrance *e, bool keep_big)
 {
-	bool big = G.pl.big;
+	bool big = G.pl.big, fire = keep_big && G.pl.fire;
+	int star = keep_big ? G.pl.star : 0;
 	float x = e ? e->x + 24.0f : 48.0f;
 	float y = e ? e->y : 0.0f;
 	if (e) {
@@ -290,6 +313,8 @@ static void place_at_entrance(const LvEntrance *e, bool keep_big)
 	act3d_player_reset();
 	if (keep_big && big)
 		player_set_big(&G.pl, true);
+	G.pl.fire = fire;
+	G.pl.star = star;
 	// out of the pipe by itself: start inside it
 	G.come_t = 0;
 	G.leap = e && (e->type == ENT_LEAP || e->type == ENT_LEAP2 || e->type == ENT_LEAP_LEFT);
@@ -325,8 +350,8 @@ static void place_at_entrance(const LvEntrance *e, bool keep_big)
 
 static void snap_camera(void)
 {
-	G.camX = G.pl.x - SCREEN_W * 0.45f;
-	G.camY = G.pl.y - SCREEN_H * 0.7f;
+	G.camX = G.pl.x - (float)g_vw * 0.45f;
+	G.camY = G.pl.y - (float)g_vh * 0.7f;
 }
 
 // Load an area of the current course. ent_id < 0: course start.
@@ -389,9 +414,29 @@ static void drop_area(void)
 	end_roof();
 }
 
+// Peach's castle, at the start of World 1
+static bool in_castle(void) { return !strcmp(G.course, "01-41"); }
+
+// The Toad houses: no clock, and nothing to die of
+static House g_house;
+static bool in_house(void) { int n = atoi(G.course + 3); return n >= 26 && n <= 29; }
+
+// All of the room is seen while a game is on.
+static void house_view(void)
+{
+	if ((g_house.kind != HOUSE_PANELS && g_house.kind != HOUSE_CANNONS) || !G.lv.nzone)
+		return;
+	g_vh = g_house.kind == HOUSE_PANELS ? 480 : 600;
+#ifdef DEMO
+	demo_log("room %d x %d", G.lv.zone[0].w, G.lv.zone[0].h);
+#endif
+	g_vw = g_vh * SCREEN_W / SCREEN_H;
+}
+
 static void leave_course(void)
 {
 	drop_area();
+	bits_close();
 	audio_free_music();
 }
 
@@ -401,6 +446,8 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	char name[16];
 	const char *err = NULL;
 	snprintf(name, sizeof name, "%s-%d", G.course, area);
+	g_vw = SCREEN_W, g_vh = SCREEN_H;
+	bits_clear();
 	drop_area();          // everything of the last area first: the tile sheet needs one big piece of memory
 	PROF(9, "level", G.loaded = level_load(&G.lv, name, &err));
 	if (!G.loaded) {
@@ -417,6 +464,9 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	memset(g_fb, 0, sizeof g_fb);
 	objects_init(&G.objs, &G.lv, G.stars, G.cp_set && G.cp_area == area);
 	extras_init(&G.ext, &G.lv);
+	house_open(&g_house, &G.lv, (int)(svcGetSystemTick() % 6));
+	house_preload(&g_house);
+	house_view();
 	extras_log_unhandled(&G.lv, name, unhandled_known);
 	const LvEntrance *e = NULL;
 	if (ent_id >= 0)
@@ -485,6 +535,7 @@ static bool start_course(const char *course, bool fresh)
 		return false;
 	}
 	wm3d_close();           // the map and a course do not both fit comfortably; it reopens by itself
+	bits_open();
 	snprintf(G.course, sizeof G.course, "%.5s", course);
 	act3d_set_world(atoi(course));
 	if (fresh) {
@@ -505,6 +556,15 @@ static bool start_course(const char *course, bool fresh)
 		snap_camera();
 	} else if (!enter_area(1, -1, false)) {
 		return false;
+	}
+	if (strcmp(course, TITLE_COURSE) && !staff_on()) {
+		SaveStats *st = save_stats();
+		player_set_big(&G.pl, st->power > 0);
+		G.pl.fire = st->power == 2;
+		if (st->star) {
+			G.pl.star = 600;
+			st->star = false;
+		}
 	}
 	G.time_left = G.lv.time_limit;
 	const LvZone *z = level_zone_at(&G.lv, G.pl.x, G.pl.y);
@@ -606,6 +666,7 @@ static void update_fireballs(Player *pl, u32 down)
 		    objects_hit(&G.objs, f->x, f->y - 5.0f, 6.0f) ||
 		    extras_hit(&G.ext, f->x, f->y - 5.0f, 6.0f)) {
 			f->alive = false;
+			bits_fx(FX_FIREBALL_HIT, f->x, f->y - 5.0f);
 			points_add(f->x, f->y - 16.0f, 200);
 			G.score += 200;
 		}
@@ -619,6 +680,8 @@ static void draw_fireballs(float camX, float camY)
 		if (!f->alive)
 			continue;
 		float x = f->x - camX, y = f->y - 5.0f - camY;
+		if (bits_fire(FIRE_MARIO, f->x, f->y - 5.0f))
+			continue;
 		float t = (f->life & 7) * 0.785f;
 		C2D_DrawCircleSolid(x, y, 0, 6.0f, C2D_Color32(0xE8, 0x40, 0x10, 0xFF));
 		C2D_DrawCircleSolid(x + cosf(t) * 1.5f, y + sinf(t) * 1.5f, 0, 3.5f, C2D_Color32(0xFF, 0xD0, 0x40, 0xFF));
@@ -626,6 +689,50 @@ static void draw_fireballs(float camX, float camY)
 }
 
 // ------------------------------------------------------------ one frame
+
+// What he does himself, apart from the jumps: his feet, his voice, the water.
+static void player_sounds(const Player *pl, bool swam, u32 ev)
+{
+	static bool ground = true, carry;
+	static int throw_t;
+	int step = act3d_step(pl), kind = pl->on_ground ? player_ground(pl, &G.cm) : 0;
+	if (step)
+		audio_sfx(kind == GROUND_SNOW ? SFX_STEP_SNOW : kind == GROUND_QUICKSAND ? SFX_STEP_SAND : step == 1 ? SFX_STEP : SFX_STEP_L);
+	if (pl->on_ground && !ground && !pl->in_water && !(ev & PLAYER_EV_LAND))
+		audio_sfx(SFX_TOUCHDOWN);
+	audio_sfx_while(SFX_BRAKE, pl->skid && pl->on_ground);
+	if (pl->in_water != swam) {
+		audio_sfx(pl->in_water ? SFX_SPLASH : SFX_SPLASH_OUT);
+		bits_fx(FX_SPLASH, pl->x, G.objs.water_y >= 0 ? G.objs.water_y : pl->y);
+	}
+	if (pl->carry && !carry)
+		audio_sfx(SFX_VOICE_LIFT);
+	if (pl->throw_t > 0 && throw_t <= 0)
+		audio_sfx(SFX_VOICE_THROW);
+	ground = pl->on_ground;
+	carry = pl->carry;
+	throw_t = pl->throw_t;
+}
+
+// What the enemies did: their sounds, effects and points.
+static void enemy_shouts(void)
+{
+	for (int i = 0; i < g_nshout; i++) {
+		const Shout *s = &g_shout[i];
+		bool life = s->score < 0;
+		if (s->sfx >= 0 && s->x > G.camX - 60 && s->x < G.camX + (float)g_vw + 60)
+			audio_sfx(life ? SFX_ONEUP : s->sfx);
+		if (s->fx >= 0)
+			bits_fx((BitFx)s->fx, s->x, s->y);
+		if (life && G.lives < 99)
+			G.lives++;
+		if (s->score > 0)
+			G.score += s->score;
+		if (s->score)
+			points_add(s->x, s->y - 8.0f, life ? 0 : s->score);
+	}
+	g_nshout = 0;
+}
 
 // While he is coming in, everything else goes on moving, but nothing can touch him.
 static void world_alone(void)
@@ -641,6 +748,58 @@ static void world_alone(void)
 	sprites_update(&G.spr, &G.cm, &ghost, G.camX);
 	G.crit.water_y = G.objs.water_y;
 	critters_update(&G.crit, &G.spr, &G.cm, &ghost, G.camX);
+}
+
+// The view at the pole is the Wii's: as wide as a television's, the pole 32 units right of
+// its middle, so that the whole fort is in it. On this screen that takes stepping back.
+#define GOAL_VIEW_W 640
+#define GOAL_VIEW_STEPS 60
+
+static void goal_camera(float gx, float ground)
+{
+	float t = (float)(g_vw - SCREEN_W) / (GOAL_VIEW_W - SCREEN_W), at = (ground - G.camY) / (float)g_vh;
+	if (t < 1.0f) {
+		int w = g_vw + (GOAL_VIEW_W - SCREEN_W) / GOAL_VIEW_STEPS;
+		float left = GOAL_VIEW_STEPS * (1.0f - t);          // steps to go, this one too
+		float to = gx - 48.0f - GOAL_VIEW_W / 2;
+		G.camX += (to - G.camX) / left;
+		g_vw = w;
+		g_vh = w * SCREEN_H / SCREEN_W;
+		G.camY = ground - at * (float)g_vh;
+	}
+}
+
+// The last two figures of the time alike: so many fireworks over the fort, 28 frames apart,
+// the last one with a picture. Where from: the middle of its roof (that much is a guess).
+static struct { int n, left, wait, colour; } g_works;
+
+static void fireworks_step(float x, float y)
+{
+	static const s8 P[45][2] = {
+		{ 0, 16 },
+		{ 64, 16 }, { -64, 16 },
+		{ 0, 16 }, { 64, 16 }, { -64, 16 },
+		{ 0, 16 }, { -32, 8 }, { 64, 24 }, { -64, 32 },
+		{ 0, 16 }, { -32, 8 }, { 80, 24 }, { 32, 24 }, { -64, 32 },
+		{ 0, 16 }, { 64, 32 }, { -32, 8 }, { 80, 24 }, { 32, 8 }, { -64, 32 },
+		{ 0, 16 }, { 64, 24 }, { -16, 16 }, { 80, 16 }, { -32, 8 }, { 32, 8 }, { -64, 32 },
+		{ 0, 16 }, { 48, 24 }, { -32, 32 }, { 16, 16 }, { 80, 16 }, { -32, 8 }, { 32, 8 }, { -64, 32 },
+		{ 0, 16 }, { 48, 40 }, { -32, 40 }, { 80, 16 }, { 0, 16 }, { 16, 32 }, { -32, 8 }, { 80, 16 }, { -64, 32 },
+	};
+	static const BitFx COLOUR[4] = { FX_FIREWORK_Y, FX_FIREWORK_B, FX_FIREWORK_G, FX_FIREWORK_P };
+	if (g_works.left <= 0 || --g_works.wait > 0)
+		return;
+	const s8 *p = P[g_works.n * (g_works.n - 1) / 2 + --g_works.left];
+	x += p[0] * 1.5f;
+	y -= p[1] * 1.5f;
+	if (g_works.left) {
+		bits_fx(COLOUR[g_works.colour++ & 3], x, y);
+		audio_sfx(SFX_FIREWORK);
+	} else {
+		bits_fx(g_works.n <= 3 ? FX_FIREWORK_1UP : FX_FIREWORK_K, x, y);
+		audio_sfx(SFX_FIREWORK_END);
+	}
+	g_works.wait = 28;
 }
 
 static void goal_act(Player *pl, int what)
@@ -689,8 +848,15 @@ static void goal_step(Player *pl, float gx, float ground)
 	default:
 		pl->vx = pl->x < DOOR ? 1.95f * 1.5f : 0;
 		pl->x += pl->vx;
-		if (pl->x >= DOOR && G.clear_timer > 40)
-			G.clear_timer = 40;
+		if (pl->x >= DOOR) {
+			fireworks_step(gx + 168.0f, ground - 97.0f * 1.5f);
+			if (G.clear_timer > 40 && (!g_works.n || !g_works.left))
+				G.clear_timer = g_works.n ? 60 : 40;
+			else if (g_works.left && G.clear_timer < 60)
+				G.clear_timer = 60;
+			if (g_works.n && !g_works.left)
+				g_works.n = 0;
+		}
 		break;
 	}
 }
@@ -759,10 +925,10 @@ static void update_play(u32 held, u32 down)
 		return;
 	}
 	if (G.clear_timer > 0) {
-		if (G.goal >= 0) {               // the pole and the fort both in view
-			float dx = G.spr.goal[G.goal].x - 100.0f - G.camX;
-			G.camX += clampf(dx, -3.0f, 3.0f);
-		}
+		bits_step();
+		points_step();
+		if (G.goal >= 0)
+			goal_camera(G.spr.goal[G.goal].x, G.spr.goal[G.goal].y);
 		if (pl->pole > 0) {
 			float foot = G.spr.goal[G.goal].y - LV_TILE;     // on top of the pole's base
 			pl->pole++;
@@ -772,6 +938,7 @@ static void update_play(u32 held, u32 down)
 				;                        // takes hold first
 			} else if (pl->y < foot) {
 				pl->y = fminf(pl->y + 1.9f * 1.5f, foot);
+				points_move(0, 1.9f * 1.5f);
 			} else if (pl->pole > POLE_HOLD + 60 + 10) {   // the flag is down too
 				pl->pole = 0;
 				goal_act(pl, GOAL_POSE);
@@ -790,6 +957,8 @@ static void update_play(u32 held, u32 down)
 		return;
 	}
 
+	bits_step();
+	points_step();
 	if (G.leap) {
 		if (G.come_t > 0) {
 			if (G.fade_in < 30 && --G.come_t == 0) {
@@ -839,9 +1008,21 @@ static void update_play(u32 held, u32 down)
 	G.cm.nnets = G.objs.gim.nnets;
 	if (staff_on())
 		G.cm.nmv = G.objs.nmv = staff_movers(pl, G.objs.mv, G.objs.nmv, MAX_MOVERS);
+	G.cm.nmv = G.objs.nmv = house_movers(&g_house, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	float prev_y = pl->y;
 	bool off_wall = !pl->on_ground && pl->wall_dir != 0, swam = pl->in_water;
-	ev = player_update(pl, &G.cm, held, down);
+	if (house_carries(&g_house))
+		ev = 0;
+	else if (house_holds(&g_house))
+		ev = player_update(pl, &G.cm, 0, 0);
+	else
+		ev = player_update(pl, &G.cm, held, down);
+	if (g_house.kind) {
+		house_step(&g_house, &G.lv, &G.cm, pl, held, down, console_tilt());
+		house_shout(&g_house);
+		if (g_house.state == HS_LEAVE && g_house.t == 17)
+			house_done();
+	}
 	if (staff_on()) {
 		int hit = staff_hit(pl->bumped_mover);
 		if (hit)
@@ -886,7 +1067,7 @@ static void update_play(u32 held, u32 down)
 	G.stars |= oe.star;
 	if ((oe.hurt || (ev & PLAYER_EV_SPIKED)) && pl->invuln == 0)
 		ev |= PLAYER_EV_HURT;
-	if (oe.kill || below_zone())
+	if ((oe.kill || below_zone()) && !g_house.kind)
 		ev |= PLAYER_EV_FELL;
 	if (oe.press)
 		audio_sfx(SFX_SWITCH);
@@ -935,6 +1116,7 @@ static void update_play(u32 held, u32 down)
 	}
 	if (oe.midway) {
 		audio_sfx(SFX_MIDWAY);
+		bits_fx(FX_MIDWAY, oe.midway_x, oe.midway_y - 48.0f);
 		G.cp_set = true;
 		G.saved_stars = G.stars;
 		G.cp_area = G.area;
@@ -943,13 +1125,19 @@ static void update_play(u32 held, u32 down)
 	}
 	G.coins += pl->coins - before;
 	G.score += (pl->coins - before) * 50;
-	if (ev & PLAYER_EV_STOMP) {
-		G.score += 100;
-		points_add(pl->x, pl->y - 8.0f, 100);
-		audio_sfx(SFX_STOMP);
-	}
-	if (ev & PLAYER_EV_LAND)
+	enemy_shouts();
+	if (ev & PLAYER_EV_LAND) {
+		bits_fx(pl->big ? FX_LAND : FX_LAND_SMALL, pl->x, pl->y);
 		audio_sfx(SFX_POUND);
+	}
+	player_sounds(pl, swam, ev);
+	if (!pl->dead && (pl->star > 0 || pl->slide == SLIDE_GO))
+		objects_star(&G.objs, pl->x, pl->y - pl->height / 2, pl->height / 2, &G.spr.knocks);
+	audio_sfx_while(SFX_SLIDE, pl->slide == SLIDE_GO && pl->on_ground);
+	if ((pl->skid || (pl->slide == SLIDE_GO && fabsf(pl->vx) > 1.5f)) && pl->on_ground && (G.time_tick & 3) == 0)
+		bits_fx(FX_BRAKE, pl->x, pl->y);
+	if (off_wall && (ev & PLAYER_EV_JUMP))
+		bits_fx(pl->vx > 0 ? FX_KICK_LEFT : FX_KICK_RIGHT, pl->x + (pl->vx > 0 ? -6.0f : 6.0f), pl->y - pl->height * 0.4f);
 	if (ev & PLAYER_EV_SPIN)
 		audio_sfx(SFX_SPIN_JUMP);
 	if (ev & PLAYER_EV_TWIRL)
@@ -959,11 +1147,17 @@ static void update_play(u32 held, u32 down)
 		static const int JUMPS[3][2] = { { SFX_JUMP_SMALL, SFX_JUMP }, { SFX_JUMP_2_SMALL, SFX_JUMP_2 }, { SFX_JUMP_3_SMALL, SFX_JUMP_3 } };
 		int nth = swam || off_wall || pl->chain < 0 || pl->chain > 2 ? 0 : pl->chain;
 		audio_sfx(swam ? SFX_SWIM : off_wall ? SFX_WALL_KICK : JUMPS[nth][pl->big]);
+		if (off_wall)
+			audio_sfx(SFX_VOICE_WALL);
 		if (nth)
 			audio_sfx(nth == 1 ? SFX_VOICE_2 : SFX_VOICE_3);
 	}
 	// the in-game clock runs a little faster than real seconds
-	if (!staff_on() && ++G.time_tick >= 40) {
+	if (in_castle()) {               // no clock in there; out through the door he came in by
+		const LvZone *z = level_zone_at(&G.lv, pl->x, pl->y);
+		if (z && pl->x < z->x + 30.0f && (held & (KEY_LEFT | KEY_CPAD_LEFT)) && T.phase == T_IDLE)
+			go_to(GO_MAP, 0, WIPE_CIRCLE, WIPE_CIRCLE);
+	} else if (!staff_on() && !in_house() && ++G.time_tick >= 40) {
 		G.time_tick = 0;
 		if (G.time_left > 0 && --G.time_left == 0 && G.clear_timer == 0) {
 			G.timeup = true;        // the time-up screen, then Mario dies
@@ -988,6 +1182,7 @@ static void update_play(u32 held, u32 down)
 		G.score += 1000;
 		points_add(pl->x, pl->y - pl->height, 1000);
 		pl->star = 600;
+		audio_sfx(SFX_VOICE_STAR);
 	}
 	if (ev & PLAYER_EV_FIRE) {
 		G.score += 1000;
@@ -1009,12 +1204,15 @@ static void update_play(u32 held, u32 down)
 	update_fireballs(pl, down);
 	if (ev & (PLAYER_EV_HURT | PLAYER_EV_FELL)) {
 		pl->dead = true;
+		keep_power();
 		G.dead_timer = 110;
+		if (!(ev & PLAYER_EV_FELL))
+			audio_sfx(SFX_VOICE_LAST);
 		audio_play_music(MUSIC_DOWN, true);
 	}
 	for (int i = 0; i < G.spr.ngoal && !pl->dead && G.clear_timer == 0; i++) {
 		float gx = G.spr.goal[i].x, gy = G.spr.goal[i].y;
-		if (pl->x < gx - 4.0f || pl->x > gx + 24.0f || pl->y > gy + 4.0f || pl->y < gy - 11.0f * LV_TILE)
+		if (pl->x < gx - 4.0f || pl->x > gx + 24.0f || pl->y > gy + 4.0f || pl->y < gy - 13.0f * LV_TILE)
 			continue;
 		G.goal = i;
 		G.clear_timer = 1200;        // goal_step() ends it, once he is in the fort
@@ -1027,6 +1225,19 @@ static void update_play(u32 held, u32 down)
 		record_clear(G.spr.goal[i].secret);
 		G.time_bonus = G.time_left * 50;
 		audio_play_music(MUSIC_CLEAR, true);
+		bits_fx(pl->big ? FX_POLE : FX_POLE_SMALL, pl->x, pl->y - pl->height / 2);
+		// the higher the better: a row of 15 units each, an extra life at the top
+		static const int WORTH[8] = { 0, 4000, 2000, 1000, 800, 400, 200, 100 };
+		int row = (int)((178.0f - (gy - pl->y) / 1.5f) / 15.0f), worth = WORTH[row < 0 ? 0 : row > 7 ? 7 : row];
+		points_add(gx - 30.0f, pl->y - 12.0f, worth);
+		G.score += worth;
+		if (!worth) {
+			G.lives++;
+			audio_sfx(SFX_ONEUP);
+		}
+		int last = G.time_left % 100;
+		g_works.n = g_works.left = last % 11 == 0 ? last / 11 : 0;
+		g_works.wait = 10;
 	}
 
 	if (ev & PLAYER_EV_COIN) {
@@ -1039,8 +1250,11 @@ static void update_play(u32 held, u32 down)
 					continue;
 				int i = ty * MW + tx;
 				if ((lv->coll[i] & 0x0F) == C_EMPTY && ((lv->coll_src[i] & 0x0F) == C_COIN ||
-				    (G.objs.p_timer > 0 && lv->map[i] == G.objs.coin_cell)))
+				    (G.objs.p_timer > 0 && lv->map[i] == G.objs.coin_cell))) {
+					if (lv->map[i] != LV_EMPTY)
+						bits_fx(FX_COIN, (float)tx * LV_TILE + 12, (float)ty * LV_TILE + 12);
 					lv->map[i] = LV_EMPTY;
+				}
 			}
 	}
 	if (ev & PLAYER_EV_BUMP) {
@@ -1048,8 +1262,9 @@ static void update_play(u32 held, u32 down)
 		if (i >= 0 && i < MW * MH && (lv->coll[i] & 0x0F) == C_BRICK && pl->big) {
 			lv->coll[i] = C_EMPTY;   // big: smash the brick
 			lv->map[i] = LV_EMPTY;
+			bits_break(pl->bumped_tx, pl->bumped_ty);
 			audio_sfx(SFX_BREAK);
-			G.score += 50;
+			G.score += 10;
 		} else if (i >= 0 && i < MW * MH && (lv->coll[i] & 0x0F) == C_QBLOCK &&
 		           lv->coll[i] != POW_TILE) {
 			if (lv->coll[i] >> 8 == BLOCK_PSWITCH) {
@@ -1063,6 +1278,7 @@ static void update_play(u32 held, u32 down)
 				audio_sfx(SFX_ITEM);
 			} else {
 				audio_sfx(SFX_COIN);
+				bits_coin(pl->bumped_tx, pl->bumped_ty);
 				pl->coins++;
 				G.coins++;
 				G.score += 200;
@@ -1070,8 +1286,10 @@ static void update_play(u32 held, u32 down)
 			lv->coll[i] = C_SOLID;   // then it's a used, solid block
 			if (lv->used_block_cell >= 0)
 				lv->map[i] = (u16)lv->used_block_cell;
+			bits_bump(pl->bumped_tx, pl->bumped_ty, pl->pound != 0);
 			audio_sfx(SFX_BUMP);
 		} else {
+			bits_bump(pl->bumped_tx, pl->bumped_ty, pl->pound != 0);
 			audio_sfx(SFX_BUMP);
 		}
 	}
@@ -1104,6 +1322,11 @@ static void update_play(u32 held, u32 down)
 
 static void clamp_camera(void)
 {
+	if (g_house.kind == HOUSE_PANELS && g_house.npanel == HOUSE_PANELS_MAX) {      // the whole fence, all the time
+		G.camX = (g_house.panel[0].x + g_house.panel[5].x) / 2 - (float)g_vw / 2;
+		for (int i = 0; i < g_house.npanel; i++)
+			G.camX = fminf(G.camX, g_house.panel[i].x - 60);
+	}
 	float x0 = 0, y0 = 0;
 	float x1 = (float)(G.lv.w * LV_TILE - g_vw);
 	float y1 = (float)(G.lv.h * LV_TILE - g_vh);
@@ -1166,7 +1389,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	if (g_vh != SCREEN_H)
 		stereo_zoom((float)SCREEN_H / (float)g_vh);
 	stereo_depth(3.5f);
-	draw_layer(lv, lv->map_l2, G.objs.coin_cell, icx, icy, NULL);
+	draw_layer(lv, lv->map_l2, G.objs.coin_cell, icx, icy, false);
 	objects_draw_coins(&G.objs, lv->map_l2, (float)icx, (float)icy, g_anim_frame);
 	stereo_depth(2.0f);
 	items_draw(&G.its, (float)icx, (float)icy);   // behind blocks while rising
@@ -1174,7 +1397,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	// goal: the fort behind, then the pole on its block (models from the disc)
 	for (int k = 0; k < G.spr.ngoal; k++) {
 		float gx = G.spr.goal[k].x - icx, gy = G.spr.goal[k].y - icy;
-		if (gx < -260 || gx > 460 || gy < -20 || gy > 500)
+		if (gx < -260 || gx > view_w() + 60 || gy < -20 || gy > view_h() + 260)
 			continue;
 		bool sec = G.spr.goal[k].secret, taken = G.goal == k;
 		act3d_prop(sec ? A3_GOAL_FORT_SECRET : A3_GOAL_FORT, gx + 168, gy, false, 0);
@@ -1189,7 +1412,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 		draw_player(&G.pl, (float)icx, (float)icy);
 	if (roof_on())
 		roof_draw((float)icx, (float)icy, true);
-	draw_layer(lv, lv->map, G.objs.coin_cell, icx, icy, &G.pl);
+	draw_layer(lv, lv->map, G.objs.coin_cell, icx, icy, true);
 	if (roof_on())
 		roof_draw((float)icx, (float)icy, false);
 	r3d_behind(150.0f);         // the player passes in front of these
@@ -1211,16 +1434,22 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	critters_draw(&G.crit, (float)icx, (float)icy);
 	sprites_draw(&G.spr, (float)icx, (float)icy);
 	extras_draw(&G.ext, (float)icx, (float)icy);
+	house_draw_back(&g_house, (float)icx, (float)icy);
+	house_draw_toads(lv, (float)icx, (float)icy, (int)g_anim_frame);
 	// once through the fort's door the player is out of sight
 	bool inside = G.goal >= 0 && G.goal < G.spr.ngoal && G.pl.goal == GOAL_WALK && G.pl.x > G.spr.goal[G.goal].x + 164.0f &&
 	              (G.clear_timer > 0 || menu_current() == MN_CLEAR || T.phase == T_COVER);
-	if (!g_title_up && !in_pipe && !inside && !(G.pl.invuln > 0 && (G.pl.invuln / 3) & 1))
+	if (!g_title_up && !in_pipe && !inside && !g_house.in && !(G.pl.invuln > 0 && (G.pl.invuln / 3) & 1))
 		draw_player(&G.pl, (float)icx, (float)icy);
 
+	house_draw_front(&g_house, (float)icx, (float)icy);
+
 	stereo_depth(1.0f);
-	draw_layer(lv, lv->map_l0, G.objs.coin_cell, icx, icy, NULL);
+	draw_layer(lv, lv->map_l0, G.objs.coin_cell, icx, icy, false);
 	objects_draw_coins(&G.objs, lv->map_l0, (float)icx, (float)icy, g_anim_frame);
 	draw_fireballs((float)icx, (float)icy);
+	bits_draw_things(lv, (float)icx, (float)icy);
+	bits_draw_fx((float)icx, (float)icy, (float)g_vw, (float)g_vh);
 	points_draw((float)icx, (float)icy);
 	objects_draw_front(&G.objs, (float)icx, (float)icy, g_anim_frame);
 
@@ -1236,8 +1465,10 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	HudData hd = { G.lives, G.coins, G.score + shown, G.stars, G.time_left - shown / 50 };
 	if (staff_on())
 		staff_draw_hud();
-	else if (!roof_on())          // the time has been counted out
+	else if (!roof_on() && !in_castle() && !in_house())          // the time has been counted out
 		hud_draw(&hd);
+	if (g_house.kind)
+		house_draw_ui(&g_house);
 	int pre = G.leave_dx || G.leave_dy ? PIPE_FRAMES : 0;
 	if (G.leave > pre)
 		wipe_draw(G.leave_wipe, true, G.leave - pre);
@@ -1277,8 +1508,24 @@ static void record_clear(bool secret)
 		*p |= secret ? WG_SECRET : WG_NORMAL;
 	*p |= WG_CLEARED | ((G.stars & 7) << 1);
 	G.cp_set = false;
+	keep_power();
 	keep_stats();
 	save_store();
+}
+
+// The game in a Toad house is over: what was won is put away, and back to the map.
+static void house_done(void)
+{
+	SaveStats *st = save_stats();
+	for (int i = 0; i < OWN_COUNT; i++)
+		st->items[i] = st->items[i] + g_house.got[i] > 99 ? 99 : st->items[i] + g_house.got[i];
+	G.lives = G.lives + g_house.ups > 99 ? 99 : G.lives + g_house.ups;
+	record_clear(false);
+#ifdef DEMO
+	demo_log("house done: items %d %d %d %d %d %d %d, lives %d", st->items[0], st->items[1], st->items[2], st->items[3],
+	         st->items[4], st->items[5], st->items[6], G.lives);
+#endif
+	go_to(GO_MAP, 0, WIPE_CIRCLE, WIPE_CIRCLE);
 }
 
 static void build_course_list(void)
@@ -1314,6 +1561,7 @@ static void prime_tint(C3D_RenderTarget *t)
 	const Tex3DS_SubTexture sub = { 8, 8, 0.0f, 1.0f, 1.0f, 0.0f };
 	C2D_ImageTint tint;
 	C2D_PlainImageTint(&tint, C2D_Color32(0, 0, 0, 255), 1.0f);
+	demo_work();
 	C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 	C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
 	screen_begin(t);
@@ -1819,6 +2067,48 @@ int main(void)
 		case DEMO_SEEK:
 			movie_seek(strtof(darg, NULL));
 			break;
+		case DEMO_SIZE:              // 0 small, 1 big, 2 fire
+			player_set_big(&G.pl, atoi(darg) > 0);
+			G.pl.fire = atoi(darg) == 2;
+			break;
+		case DEMO_MATCH: {     // hangs him before the next panel to hit; b: Bowser's
+			bool bad = darg[0] == 'b';
+			int one = -1;
+			for (int i = 0; i < g_house.npanel; i++)
+				if (g_house.panel[i].open && !g_house.panel[i].matched && (g_house.panel[i].item == PANEL_BOWSER) == bad && g_house.panel[i].item != PANEL_JR)
+					one = i;
+			for (int i = 0; i < g_house.npanel; i++) {
+				const HousePanel *q = &g_house.panel[i];
+				if (q->open || (one >= 0 ? q->item != g_house.panel[one].item : bad ? q->item != PANEL_BOWSER : q->item >= PANEL_BOWSER))
+					continue;
+				demo_log("panel %d: item %d", i, q->item);
+				G.pl.x = q->x + 12;
+				G.pl.y = q->y + G.pl.height * 0.7f;
+				G.pl.climb = CLIMB_NET;
+				G.pl.vx = G.pl.vy = 0;
+				G.pl.on_ground = false;
+				break;
+			}
+			break;
+		}
+		case DEMO_ITEMS:
+			for (int i = 0; i < 7; i++)
+				save_stats()->items[i] = atoi(darg) * (i != 3);
+			break;
+		case DEMO_TIME: G.time_left = atoi(darg); break;
+		case DEMO_UNDER: {           // on the ground under a block: q, c (with a coin) or b, and which one (b3)
+			int want = darg[0] == 'b' ? C_BRICK : C_QBLOCK, nth = atoi(darg + 1);
+			const Level *l = &G.lv;
+			for (int i = 0; i < l->w * (l->h - 4); i++)
+				if ((l->coll[i] & 15) == want && (darg[0] != 'c' || !(l->coll[i] >> 8)) && !(l->coll[i + l->w] & 15) && !(l->coll[i + 2 * l->w] & 15) && nth-- == 0) {
+					G.pl.x = (float)(i % l->w) * LV_TILE + 12;
+					G.pl.y = coll_ground(&G.cm, G.pl.x, (float)(i / l->w + 2) * LV_TILE, (float)(l->h * LV_TILE));
+					G.pl.vx = G.pl.vy = 0;
+					snap_camera();
+					break;
+				}
+			break;
+		}
 		case DEMO_WARP:
 			G.pl.x = (float)atoi(darg);
 			G.pl.y = strchr(darg, ',') ? (float)atoi(strchr(darg, ',') + 1) : 0;
@@ -1846,6 +2136,7 @@ int main(void)
 			if (down & KEY_START)
 				goto done;
 			lock_step();
+			demo_work();
 			C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 			top = screen_left(stereo_on());
 			r3d_new_frame();
@@ -1863,6 +2154,7 @@ int main(void)
 			bool more = true;
 			for (int i = 0; i < steps && more; i++)     // in time with its sound
 				more = movie_step();
+			demo_work();
 			C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 			top = screen_left(stereo_on());
 			r3d_new_frame();
@@ -1942,6 +2234,7 @@ int main(void)
 					if (T.go == GO_CONTINUE) {
 						G.lives = 5;
 						G.coins = G.score = 0;
+						save_stats()->power = 0;
 						G.cp_set = false;
 						save_stats()->continues++;
 						md.continued = true;
@@ -1990,6 +2283,7 @@ int main(void)
 				T.phase = T_IDLE;        // the course uncovers itself (G.fade_in)
 				play_zone_music(true);
 			}
+			demo_work();
 			C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 			top = screen_left(stereo_on());
 			r3d_new_frame();
@@ -2053,6 +2347,8 @@ int main(void)
 				start_course(G.course, true);
 				break;
 			case MA_EXIT:
+				if (G.loaded && !G.timeup)
+					keep_power();
 				go_to(GO_MAP, 0, WIPE_CIRCLE, WIPE_CIRCLE);
 				break;
 			case MA_CONTINUE:
@@ -2077,6 +2373,7 @@ int main(void)
 			if (T.phase == T_IDLE || T.phase == T_UNCOVER)
 				menu_music();
 			if (menu_current() != MN_NONE) {
+				demo_work();
 				C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 				top = screen_left(stereo_on());
 				r3d_new_frame();
@@ -2108,12 +2405,20 @@ int main(void)
 			snprintf(g_msg, sizeof g_msg, "%s", act3d_status());
 		}
 
-		for (int i = 0; i < steps && !G.want_menu && (T.phase == T_IDLE || T.phase == T_UNCOVER); i++) {
+		for (int i = 0; i < steps && G.loaded && !G.want_menu && (T.phase == T_IDLE || T.phase == T_UNCOVER); i++) {
 			g_threw = false;
 			update_play(held, i ? 0 : down);
 			act3d_player_step(&G.pl, g_threw);
 		}
 		act3d_headless = lock_locked() && G.clear_timer > 0 && G.goal >= 0 && G.pl.goal >= GOAL_FRONT;   // as he turns to the front
+		if (!G.loaded) {        // an area would not load, nor the one before it: back to the map
+			keep_stats();
+			playing = false;
+			leave_course();
+			G.want_menu = 0;
+			menu_open(MN_COURSE, &md);
+			continue;
+		}
 		if (G.want_menu) {
 			md.lives = G.lives; md.score = G.score; md.stars = G.stars;
 			md.time_left = G.time_left; md.time_bonus = G.time_bonus;
@@ -2121,6 +2426,7 @@ int main(void)
 			G.want_menu = 0;
 		}
 
+		demo_work();
 		C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
 		top = screen_left(stereo_on());
 		r3d_new_frame();

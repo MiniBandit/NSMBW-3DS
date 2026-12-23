@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The particle effects of the story scenes (Effect/*.breff, *.breft): smoke, fireworks.
+"""The game's particle effects (Effect/*.breff, *.breft): smoke, sparkles, fireworks.
 
 The game moves every puff itself. Here that is done once, at build time, and written as
 the pictures to draw in each frame, so that the 3DS has next to nothing to work out.
 
-    mkfx.py <Effect folder> <output .fx> <atlas .png>
+    mkfx.py <Effect folder> <output .fx> <atlas .png> [course]     # the story scenes', or the courses'
 """
 import math
 import random
@@ -22,6 +22,19 @@ SCENE = ["Wm_dm_" + n for n in (
     "landsmoke cream01 cream02 bosslandsmoke mrlandsmoke fireworks cannonsmoke01 cannonsmoke02 "
     "castlelandsmoke presentopen itemsmoke gondolasmoke koopasmoke koopaturnover mortonlandsmoke "
     "ludwiglandsmoke wndylandsmoke larylandsmoke castlebreak falldust downlandsmoke01 downlandsmoke02").split()]
+# The courses' own, in the order of source/bits.h
+COURSE = ["Wm_" + n for n in (
+    "ob_coinkira ob_fireworks_y ob_fireworks_b ob_fireworks_g ob_fireworks_p ob_fireworks_k ob_fireworks_1up "
+    "ob_fireworks_star mr_flaggetkira_s mr_flaggetkira ob_flagget mr_landsmoke_s mr_landsmoke mr_brakesmoke "
+    "mr_wallkick_s_r mr_wallkick_s_l mr_kickhit en_hit en_burst_s en_burst_m mr_fireball_hit mr_vshipattack "
+    "ob_itemget ob_bluecoinkira ob_redcoinkira mr_watersplash en_landsmoke_s mr_1upkira "
+    "mg_panelopen mg_itemget_kn mg_itemget_mm mg_itemget_fl mg_itemget_if mg_itemget_pn mg_itemget_pr mg_itemget_st "
+    "mg_panelmiss mg_panelmiss02 mg_panelperfect mg_balloonburst ob_treasurebox "
+    "mr_fireball_a mr_fireball_b en_firebar en_firebros_fire_a en_firebros_fire_b "
+    "ig_magicattack la_magicattack lu_magicattack mo_magicattack ro_magicattack ka_magicattack ko_fireattack jr_fireattack").split()]
+BOSSES = ["iggy", "larry", "ludwig", "morton", "roy", "kameck", "koopa", "jr"]     # a file for each of these
+LOOPS = {n for n in COURSE if n.endswith("attack") and "vship" not in n}
+LOOP = 44                # frames after which a shot looks the same again
 CELL, ACROSS, SIDE = 64, 8, 512
 STEP = 2                 # one picture for every two frames
 S = struct.unpack_from
@@ -73,8 +86,10 @@ class Curve:
             w = z * len(self.comps)
             self.baked = [self._value(key, w * f) for f in range(len(key) // w)]
             return
-        self.rnd = [self._value(rnd, 4 + i * (width if self.floats else 4)) for i in range(S(">H", rnd, 0)[0])
-                    if 4 + (i + 1) * 4 <= len(rnd)] if len(rnd) >= 8 else []
+        several = len(self.comps)          # to pick from; here whole numbers take two bytes each
+        w = several * (4 if self.floats else 2)
+        self.rnd = [self._value(rnd, 4 + i * w) if self.floats else list(S(">%dH" % several, rnd, 4 + i * w))
+                    for i in range(S(">H", rnd, 0)[0]) if 4 + (i + 1) * w <= len(rnd)] if len(rnd) >= 4 else []
         self.rng = []
         if rng:
             m = S(">H", rng, 0)[0]
@@ -188,9 +203,14 @@ class Effect:
     """Everything one effect draws: frames[f] = [(z, x, y, rot, sx, sy, add, wrap, tex, primary, secondary)]"""
     def __init__(self, emitters, name):
         self.em, self.rand, self.frames, self.ribbons = emitters, random.Random(zlib.crc32(name.encode())), {}, []
+        self.loop = name in LOOPS
         self.run(name, 0, np.eye(3), np.zeros(3), 0)
         for r in self.ribbons:
             self.ribbon(*r)
+        if self.loop:                      # what is still there when it starts over belongs to the start
+            once, self.frames = self.frames, {}
+            for f, puffs in once.items():
+                self.frames.setdefault(f % (LOOP // STEP), []).extend(puffs)
 
     def emit(self, e, i, n):
         """Where a particle starts, and which way is out."""
@@ -223,7 +243,10 @@ class Effect:
         m = turned @ e.turn @ np.diag(e.scale)
         origin = origin + turned @ e.move
         stop = min(e.life, e.past) if e.past else e.life
-        owed, born = 0.0, []
+        if stop > 600:                     # goes on until it is told to stop: one puff's worth
+            stop = LOOP if self.loop else 16 if e.plife == 1 and any(c.kind == 104 and c.type == 4 for c in e.curves) else 1
+        # (one that gives off less than a whole one each frame: the first comes at once)
+        owed, born = max(1.0 - e.count * max(e.div, 1), 0.0) if stop == 1 and e.life > 600 else 0.0, []
         for f in range(max(stop, 1)):
             if e.gap and f % (e.gap + 1):
                 continue
@@ -347,39 +370,46 @@ class Effect:
 # ---------------------------------------------------------------- output
 def main():
     folder, out, png = sys.argv[1:4]
-    em, pics = ({}, {})
-    with open(folder + "/effect_wnmario_demo.breff", "rb") as f:
-        em = {k: Emitter(v) for k, v in files_in(f.read()).items()}
-    with open(folder + "/effect_wnmario_demo.breft", "rb") as f:
-        pics = files_in(f.read(), 0x20)      # a picture's size leaves out its header
+    course = "course" in sys.argv[4:]
+    wanted, file = (COURSE, "effect_wnmario") if course else (SCENE, "effect_wnmario_demo")
+    em, pics = {}, {}
+    for f in [file] + ["effect_wnmario_" + n for n in ["mg"] + BOSSES] * course:     # (mg: the Toad houses')
+        with open(f"{folder}/{f}.breff", "rb") as d:
+            em.update((k, Emitter(v)) for k, v in files_in(d.read()).items())
+        with open(f"{folder}/{f}.breft", "rb") as d:
+            pics.update(files_in(d.read(), 0x40))        # a picture's size leaves out its header
     # the pictures, each in a cell of its own; the last cell is plain white
-    names = [n for n in pics if not n.startswith("#") and "ind" not in n][:ACROSS * ACROSS - 1]
-    atlas = np.zeros((SIDE, SIDE, 4), np.uint8)
+    effects = [Effect(em, name) for name in wanted]
+    used = {q[8] for fx in effects for f in fx.frames.values() for q in f}
+    names = [n for n in pics if not n.startswith("#") and "ind" not in n and (n in used or not course)]
+    down = ACROSS * (2 if len(names) > ACROSS * ACROSS - 1 else 1)
+    if len(names) > ACROSS * down - 1:
+        print(f"{len(names)} pictures do not fit the sheet")
+        names = names[:ACROSS * down - 1]
+    atlas = np.zeros((CELL * down, SIDE, 4), np.uint8)
     for i, n in enumerate(names):
         w, h = S(">HH", pics[n], 4)
         head = struct.pack(">16xi8xHHI", 0x40, w, h, pics[n][12]).ljust(0x40, b"\0")
-        _, _, px = decode_tex0(head + pics[n][0x20:], 0)
+        _, _, px = decode_tex0(head + pics[n][0x40:], 0)
         im = np.array(Image.fromarray(px).resize((CELL, CELL), Image.BILINEAR))
         atlas[i // ACROSS * CELL:i // ACROSS * CELL + CELL, i % ACROSS * CELL:i % ACROSS * CELL + CELL] = im
     atlas[-CELL:, -CELL:] = 255
-    grey = Image.fromarray(np.dstack([atlas[..., :3].mean(2).astype(np.uint8)] * 3 + [atlas[..., 3]]))
-    grey.save(png)
+    Image.fromarray(atlas).save(png)
 
     clip = lambda v, lo, hi: max(lo, min(hi, int(round(v))))
     body, index = b"", []
-    for name in SCENE:
-        fx = Effect(em, name)
+    for fx in effects:
         n = max(fx.frames, default=-1) + 1
         at, starts = len(body) // 24, []
         for f in range(n):
             starts.append(len(body) // 24)
             for z, x, y, rot, sx, sy, add, flip, tex, a, b in sorted(fx.frames.get(f, []), key=lambda q: q[0]):
-                cell = names.index(tex) if tex in names else ACROSS * ACROSS - 1
+                cell = names.index(tex) if tex in names else ACROSS * down - 1
                 body += struct.pack("<hhhhHHBBH4B4B", *(clip(v * 16, -32767, 32767) for v in (x, y, z)),
                                     clip(math.remainder(rot, 2 * math.pi) * 10000, -32767, 32767), clip(sx * 16, 0, 65535), clip(sy * 16, 0, 65535),
                                     cell, add | flip << 1, 0, *(clip(v, 0, 255) for v in a), *(clip(v, 0, 255) for v in b))
         index.append((starts + [len(body) // 24], n))
-    head = struct.pack("<4sHH", b"NFX1", len(SCENE), STEP)
+    head = struct.pack("<4sHH", b"NFX1", len(wanted), STEP)
     first = 0
     for starts, n in index:
         head += struct.pack("<HH", first, n)
@@ -388,7 +418,7 @@ def main():
     with open(out, "wb") as f:
         f.write(head + body)
     if "-v" in sys.argv:
-        for name, (s, n) in zip(SCENE, index):
+        for name, (s, n) in zip(wanted, index):
             print("%-22s %3d pictures, %5d puffs, at most %d" % (name, n, s[-1] - s[0], max((b - a for a, b in zip(s, s[1:])), default=0)))
         print(len(head) + len(body), "bytes")
 

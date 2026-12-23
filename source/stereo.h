@@ -12,4 +12,6 @@ void stereo_depth(float px);         // depth of what follows: 0 = the screen, m
 float stereo_shift(void);            // that depth in pixels sideways, for this eye
 void stereo_zoom(float k);            // the side view, drawn at k times its size from the next stereo_depth on
 float stereo_zoomed(void);
+static inline float view_w(void) { return 400.0f / stereo_zoomed(); }   // how much is seen, in pixels of the course
+static inline float view_h(void) { return 240.0f / stereo_zoomed(); }
 float stereo_side(void);             // -slider (left eye), +slider (right eye), 0 when off

@@ -2,6 +2,7 @@
 #ifdef DEMO
 #include <malloc.h>
 #include <stdarg.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,8 +41,89 @@ void demo_mem(const char *when)
 	         (unsigned long)(a.arena >> 10), (unsigned long)(envGetHeapSize() >> 10), (unsigned long)(linearSpaceFree() >> 10));
 }
 
+// The deepest the stack has been: what demo_init painted and nobody has written over.
+extern u32 __stacksize__;
+static u8 *g_low, *g_deep;
+static u64 g_t0;
+static struct { float step, draw, gpu, cmd; int frames, slow; } g_worst;
+
+static void __attribute__((noinline)) paint(void)
+{
+	u8 here;
+	g_deep = &here - 256;
+	g_low = &here - __stacksize__ + 2048;
+	for (volatile u8 *p = g_low; p < g_deep; p++)
+		*p = 0xA5;
+}
+
+static int stack_used(void)
+{
+	u8 *p = g_low;
+	while (p < g_deep && *p == 0xA5)
+		p++;
+	return (int)(g_low + __stacksize__ - 2048 - p);
+}
+
+void demo_work(void)
+{
+	float t = (float)(svcGetSystemTick() - g_t0) / 268111.0f;
+	g_worst.step = fmaxf(g_worst.step, t);
+	g_worst.draw = fmaxf(g_worst.draw, C3D_GetProcessingTime());
+	g_worst.gpu = fmaxf(g_worst.gpu, C3D_GetDrawingTime());
+	g_worst.cmd = fmaxf(g_worst.cmd, C3D_GetCmdBufUsage());
+	g_worst.slow += t + C3D_GetProcessingTime() > 16.0f;
+	g_worst.frames++;
+}
+
+// For seeing what the game does when there is no memory (-Wl,--wrap in the Makefile).
+static int g_fail, g_failed;
+static u32 g_dice;
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t n, size_t s);
+void *__real_realloc(void *p, size_t n);
+void *__real_linearAlloc(size_t n);
+static bool fails(void)
+{
+	if (!g_fail)
+		return false;
+	g_dice = g_dice * 1103515245u + 12345u;
+	bool no = (g_dice >> 16) % (u32)g_fail == 0;
+	g_failed += no;
+	return no;
+}
+void *__wrap_malloc(size_t n) { return fails() ? NULL : __real_malloc(n); }
+void *__wrap_calloc(size_t n, size_t s) { return fails() ? NULL : __real_calloc(n, s); }
+void *__wrap_realloc(void *p, size_t n) { return fails() ? NULL : __real_realloc(p, n); }
+void *__wrap_linearAlloc(size_t n) { return fails() ? NULL : __real_linearAlloc(n); }
+
+static void eat(int leave, bool linear)
+{
+	static void *held[2][4096];
+	static int n[2];
+	void **h = held[linear];
+	while (n[linear])
+		linear ? linearFree(h[--n[linear]]) : free(h[--n[linear]]);
+	if (leave <= 0)
+		return;
+	void *keep = linear ? linearAlloc((size_t)leave << 10) : malloc((size_t)leave << 10);
+	for (size_t size = 1 << 20; size >= 4096; size /= 2)
+		while (n[linear] < 4096 && (h[n[linear]] = linear ? linearAlloc(size) : malloc(size)))
+			n[linear]++;
+	linear ? linearFree(keep) : free(keep);
+}
+
+static void probe(const char *name)
+{
+	struct mallinfo a = mallinfo();
+	demo_log("probe %s step %.1f draw %.1f gpu %.1f slow %d/%d cmd %.0f%% stack %d heap %lu K of %lu linear free %lu K", name,
+	         g_worst.step, g_worst.draw, g_worst.gpu, g_worst.slow, g_worst.frames, g_worst.cmd * 100, stack_used(),
+	         (unsigned long)(a.uordblks >> 10), (unsigned long)(envGetHeapSize() >> 10), (unsigned long)(linearSpaceFree() >> 10));
+	memset(&g_worst, 0, sizeof g_worst);
+}
+
 void demo_init(void)
 {
+	paint();
 	g_script = fopen(DIR "script.txt", "r");
 	g_log = fopen(DIR "log.txt", "w");
 	gfxSetDoubleBuffering(GFX_TOP, false);   // so the shown frame is the one we read
@@ -78,6 +160,10 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 		sscanf(line, "%15s %39s %d", cmd, a, &num);
 		if (!strcmp(cmd, "wait")) g_left = atoi(a);
 		else if (!strcmp(cmd, "hold")) g_keys = keys_of(a), g_left = num;
+		else if (!strcmp(cmd, "probe")) probe(a);
+		else if (!strcmp(cmd, "fail")) demo_log("fail %s %d (%d so far)", a, num, g_failed), g_fail = atoi(a), g_dice = (u32)num;
+		else if (!strcmp(cmd, "eat")) eat(atoi(a), false), demo_log("eat %s", a);
+		else if (!strcmp(cmd, "eatl")) eat(atoi(a), true), demo_log("eatl %s", a);
 		else if (!strcmp(cmd, "flag")) demo_flag = atoi(a);
 		else if (!strcmp(cmd, "tilt")) demo_tilt = strtof(a, NULL);
 		else if (!strcmp(cmd, "slider")) demo_slider = strtof(a, NULL);
@@ -86,7 +172,7 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 		else if (!strcmp(cmd, "shot")) snprintf(g_shot, sizeof g_shot, "%s", a), g_left = 1;
 		else {
 			act = !strcmp(cmd, "course") ? DEMO_COURSE : !strcmp(cmd, "world") ? DEMO_WORLD :
-			      !strcmp(cmd, "warp") ? DEMO_WARP : !strcmp(cmd, "area") ? DEMO_AREA :
+			      !strcmp(cmd, "under") ? DEMO_UNDER : !strcmp(cmd, "match") ? DEMO_MATCH : !strcmp(cmd, "items") ? DEMO_ITEMS : !strcmp(cmd, "size") ? DEMO_SIZE : !strcmp(cmd, "time") ? DEMO_TIME : !strcmp(cmd, "warp") ? DEMO_WARP : !strcmp(cmd, "area") ? DEMO_AREA :
 			      !strcmp(cmd, "arrive") ? DEMO_ARRIVE : !strcmp(cmd, "state") ? DEMO_STATE : !strcmp(cmd, "clear") ? DEMO_CLEAR : !strcmp(cmd, "shell") ? DEMO_SHELL :
 			      !strcmp(cmd, "movie") ? DEMO_MOVIE : !strcmp(cmd, "staff") ? DEMO_STAFF : !strcmp(cmd, "roof") ? DEMO_ROOF : !strcmp(cmd, "seek") ? DEMO_SEEK : !strcmp(cmd, "quit") ? DEMO_QUIT : DEMO_NONE;
 			if (act == DEMO_NONE)
@@ -101,6 +187,7 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 	*down = g_keys & ~g_prev;
 	*held = g_keys;
 	g_prev = g_keys;
+	g_t0 = svcGetSystemTick();
 	return act;
 }
 

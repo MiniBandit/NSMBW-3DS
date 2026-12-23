@@ -18,6 +18,10 @@
 //   flag 1              set demo_flag, for switching things while testing
 //   steps 2             game steps a picture, as when the drawing is too slow for 60
 //   tilt 50             tilt the console to the right (degrees)
+//   probe name          log the memory, the stack and the slowest frame since the last one
+//   fail 40 7           about one memory request in 40 fails, by the dice of number 7 (0: none)
+//   eat 2000            take ordinary memory until only so many KB are left (0: give it back)
+//   eatl 2000           the same with the graphics memory
 //   quit
 //
 // Not part of a normal build.
@@ -27,13 +31,14 @@ extern float demo_slider, demo_tilt;
 #include <3ds.h>
 #include <stdbool.h>
 
-typedef enum { DEMO_NONE, DEMO_COURSE, DEMO_AREA, DEMO_WORLD, DEMO_WARP, DEMO_STATE, DEMO_ARRIVE, DEMO_CLEAR, DEMO_SHELL, DEMO_MOVIE, DEMO_STAFF, DEMO_ROOF, DEMO_SEEK, DEMO_QUIT } DemoAct;
+typedef enum { DEMO_NONE, DEMO_COURSE, DEMO_AREA, DEMO_WORLD, DEMO_WARP, DEMO_UNDER, DEMO_MATCH, DEMO_ITEMS, DEMO_SIZE, DEMO_TIME, DEMO_STATE, DEMO_ARRIVE, DEMO_CLEAR, DEMO_SHELL, DEMO_MOVIE, DEMO_STAFF, DEMO_ROOF, DEMO_SEEK, DEMO_QUIT } DemoAct;
 
 extern int demo_flag;
 void demo_init(void);
 // Once per frame: replaces the buttons, returns an action for main to do.
 DemoAct demo_step(u32 *down, u32 *held, char *arg, int n);
 void demo_frame_end(void);         // after C3D_FrameEnd: takes a pending shot
+void demo_work(void);              // the steps of this frame are done, now it waits for the screen
 void demo_log(const char *fmt, ...);
 void demo_mem(const char *when);   // ordinary memory: in use, the most so far, what there is
 // where loading spends its time: PROF(n, "what", work;) adds up, demo_prof_log() writes and clears
@@ -47,5 +52,6 @@ void demo_prof_log(const char *when);
 #define demo_log(...) ((void)0)
 #define demo_prof_log(when) ((void)0)
 #define demo_mem(when) ((void)0)
+#define demo_work() ((void)0)
 #define PROF(k, what, ...) do { __VA_ARGS__; } while (0)
 #endif

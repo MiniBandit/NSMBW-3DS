@@ -39,14 +39,15 @@ static void read_tail(Level *lv, const u8 *q, const u8 *end)
 {
 	for (int i = 0; i < 5; i++)
 		lv->event_cell[i] = LV_EMPTY;
+	lv->chunk_cell[0] = lv->chunk_cell[1] = lv->chunk_cell[2] = LV_EMPTY;
 	if (q + 2 > end)
 		return;
 	int n = q[0] | q[1] << 8;
 	q += 2;
 	if (q + n * 2 + 2 > end)
 		return;
-	for (int i = 0; i < n && i < 5; i++)
-		lv->event_cell[i] = (u16)(q[i * 2] | q[i * 2 + 1] << 8);
+	for (int i = 0; i < n && i < 8; i++)
+		*(i < 5 ? &lv->event_cell[i] : &lv->chunk_cell[i - 5]) = (u16)(q[i * 2] | q[i * 2 + 1] << 8);
 	q += n * 2;
 	n = q[0] | q[1] << 8;
 	q += 2;
@@ -158,6 +159,11 @@ bool level_load(Level *lv, const char *name, const char **err)
 	}
 	float tw = (float)hd->sheet_w, th = (float)hd->sheet_h;
 	lv->subs = malloc(sizeof(Tex3DS_SubTexture) * (lv->ntiles ? lv->ntiles : 1));
+	if (!lv->subs) {
+		level_free(lv);
+		*err = "out of memory";
+		return false;
+	}
 	for (int i = 0; i < lv->ntiles; i++) {
 		int cx = i % hd->cols, cy = i / hd->cols;
 		Tex3DS_SubTexture *s = &lv->subs[i];

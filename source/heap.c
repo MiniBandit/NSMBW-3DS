@@ -4,6 +4,9 @@
 #include <3ds.h>
 
 u32 __ctru_linear_heap_size = 0;
+// libctru's own 32 KB is close to what loading and posing a big model takes. Running over the
+// end is a crash.
+u32 __stacksize__ = 128 * 1024;
 
 void __real___system_allocateHeaps(void);
 

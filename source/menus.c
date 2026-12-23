@@ -16,6 +16,7 @@
 #include "wm3d.h"
 #include "msgtext.h"
 #include "ui2.h"
+#include "house.h"
 #include "screens.h"
 #include "gamefiles.h"
 #include "config.h"
@@ -51,7 +52,9 @@ static Layout *g_fsb, *g_df[3], *g_seqbg;            // file select layouts (see
 static int g_fs_last_sel = -1, g_fs_last_confirm = -1;
 static char g_title_msg[96];
 // on the map: what is open over it
-enum { MAP_WALK, MAP_MENU, MAP_COINS, MAP_ASK, MAP_SAVED, MAP_CONTINUE };
+static bool g_entering;       // Mario is off into the course
+enum { MAP_WALK, MAP_MENU, MAP_COINS, MAP_ASK, MAP_SAVED, MAP_CONTINUE, MAP_ITEMS };
+static int g_map_hit;         // when an item was chosen, 0 not yet
 static int g_map, g_map_t, g_map_sel_t, g_map_world, g_map_open_t;
 static int g_ask, g_ask_t, g_ask_sel, g_ask_sel_t;     // pause: "exit the course?"
 static int g_continues;
@@ -98,6 +101,7 @@ void course_label(const char *c, char *out, size_t n)
 	else if (num >= 33 && num <= 35) kind = "Enemy Course";
 	else if (num <= 37 && num >= 36) kind = "Cannon";
 	else if (num <= 39 && num >= 38) kind = "Airship";
+	else if (num == 41) { snprintf(out, n, "Peach's Castle"); return; }
 	if (kind)
 		snprintf(out, n, "World %d %s (%d)", world, kind, num);
 	else
@@ -272,6 +276,7 @@ void menu_open(MenuId id, const MenuData *d)
 		if (id == MN_COURSE && d->ncourses > 0)
 			menu_open_world(d, g_course_sel);
 		g_map = d->continued ? MAP_CONTINUE : MAP_WALK;
+		g_entering = false;
 		g_map_t = g_map_open_t = 0;
 		g_continues = d->continues;
 		break;
@@ -388,12 +393,32 @@ static void map_go(int state)
 	g_sel = 0;
 }
 
+// An item from the stock, for the next course. False: there is none, or no use for it.
+// (The propeller, ice, penguin and mini forms are not in the port yet: those are kept.)
+static bool item_works(int i) { return i == OWN_MUSHROOM || i == OWN_FIRE || i == OWN_STAR; }
+
+static bool item_use(int i)
+{
+	SaveStats *st = save_stats();
+	if (st->items[i] <= 0 || !item_works(i) || (i == OWN_MUSHROOM && st->power > 0) || (i == OWN_FIRE && st->power == 2) ||
+	    (i == OWN_STAR && st->star))
+		return false;
+	if (i == OWN_STAR)
+		st->star = true;
+	else
+		st->power = i == OWN_FIRE ? 2 : 1;
+	st->items[i]--;
+	return true;
+}
+
 static MenuResult step_map(u32 down, u32 held, const MenuData *d)
 {
 	if (d->ncourses == 0)
 		return R(MA_NONE, 0);
 	g_map_t++;
 	int sel = g_sel;
+	if (g_entering && g_map != MAP_WALK)
+		g_entering = false;
 	switch (g_map) {
 	case MAP_CONTINUE:
 		if (g_map_t >= CONTINUE_FRAMES)
@@ -417,6 +442,30 @@ static MenuResult step_map(u32 down, u32 held, const MenuData *d)
 				map_go(MAP_SAVED);
 			} else {
 				map_go(MAP_ASK);
+			}
+		}
+		return R(MA_NONE, 0);
+	case MAP_ITEMS:
+		if (g_map_hit) {                  // the button's own little animation first
+			if (g_map_t - g_map_hit > 24)
+				map_go(MAP_WALK);
+			return R(MA_NONE, 0);
+		}
+		if ((down & K_RIGHT) && g_sel < OWN_COUNT - 1) g_sel++;
+		if ((down & K_LEFT) && g_sel > 0) g_sel--;
+		if (g_sel != sel) {
+			g_map_sel_t = g_map_t;
+			audio_sfx(SFX_CURSOR);
+		}
+		if (down & (KEY_B | KEY_Y | KEY_START)) {
+			map_go(MAP_WALK);
+		} else if (down & KEY_A) {
+			if (!item_use(g_sel)) {
+				audio_sfx(SFX_BUMP);
+			} else {
+				audio_sfx(SFX_STOCK_USE);
+				save_store();
+				g_map_hit = g_map_t;
 			}
 		}
 		return R(MA_NONE, 0);
@@ -451,6 +500,12 @@ static MenuResult step_map(u32 down, u32 held, const MenuData *d)
 	if (held & K_UP) dy = -1;
 	if (held & K_DOWN) dy = 1;
 	wm3d_update(dx, dy, d->progress);
+	if (g_entering) {
+		if (wm3d_entering())
+			return R(MA_NONE, 0);
+		g_entering = false;
+		return R(MA_PLAY, g_course_sel);
+	}
 	if (wm3d_arrived())
 		audio_sfx(SFX_MAP_STOP);
 	if (!wm3d_idle())
@@ -464,10 +519,21 @@ static MenuResult step_map(u32 down, u32 held, const MenuData *d)
 		return R(MA_WORLD, b);
 	if ((down & KEY_L) && a > 0)
 		return R(MA_WORLD, world_start(d, a - 1));
-	if ((down & KEY_A) && c >= 0)
-		return R(MA_PLAY, c);
+	if ((down & KEY_A) && c >= 0) {
+		audio_sfx(SFX_COURSE_IN);
+		audio_sfx(SFX_LETS_GO);
+		wm3d_enter();
+		g_entering = true;
+		return R(MA_NONE, 0);
+	}
 	if (down & KEY_START)
 		map_go(MAP_MENU);
+	if (down & KEY_Y) {
+		map_go(MAP_ITEMS);
+		g_map_hit = 0;
+		audio_need(SFX_STOCK, SFX_STOCK_USE);
+		audio_sfx(SFX_STOCK);
+	}
 	return R(MA_NONE, 0);
 }
 
@@ -641,7 +707,9 @@ MenuResult menu_update(u32 down, u32 held, const MenuData *d)
 	MenuId id = g_id;
 	int sel = g_sel, course = g_course_sel, confirm = g_fs, map = g_map, ask = g_ask;
 	MenuResult r = step(down, held, d);
-	if (r.act == MA_PLAY) {
+	if (r.act == MA_PLAY && id == MN_COURSE && wm3d_ready()) {
+		;                             // heard already, when he set off
+	} else if (r.act == MA_PLAY) {
 		audio_sfx(SFX_COURSE_IN);
 		audio_sfx(SFX_LETS_GO);
 	} else if (g_id != id || r.act != MA_NONE || g_fs != confirm || g_map != map || g_ask != ask) {
@@ -881,11 +949,19 @@ static void top_file(const MenuData *d)
 	file_screen(200, 120);
 }
 
+// What shows past the edge of a world's map: the colour of what is there.
+static const u8 BEHIND[10][3] = {
+	{ 0, 0, 0 }, { 0x66, 0xB8, 0xF8 }, { 0xE8, 0xBE, 0x62 }, { 0xF0, 0xF2, 0xFF },
+	{ 0x08, 0x64, 0xA8 }, { 0x0C, 0x48, 0x28 }, { 255, 255, 255 }, { 0xA2, 0xF6, 0xFF },
+	{ 0x82, 0, 0 }, { 0x18, 0x08, 0x20 },
+};
+
 static void top_course(const MenuData *d)
 {
 	sky(TOP_W, TOP_H);
+	const u8 *far = BEHIND[wm3d_world() % 10];
 	if (wm3d_ready())
-		C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(0, 0, 0, 255));
+		C2D_DrawRectSolid(0, 0, 0, TOP_W, TOP_H, COL(far[0], far[1], far[2], 255));
 	if (d->ncourses == 0) {
 		txt(0, "No courses found", 200, 110, 0.9f, col_white(), C2D_AlignCenter);
 		return;
@@ -902,6 +978,10 @@ static void top_course(const MenuData *d)
 	int since = g_t - g_map_open_t;
 	if (g_map == MAP_COINS) {
 		coins_draw(g_map_world, d->courses, d->ncourses, d->progress, g_map_t);
+		return;
+	}
+	if (g_map == MAP_ITEMS) {
+		stock_draw(save_stats()->items, g_sel, g_map_t, g_map_sel_t, g_map_hit, item_works(g_sel));
 		return;
 	}
 	mapui_draw(&(MapUi){ .lives = g_map == MAP_CONTINUE ? 0 : d->lives, .world = wm3d_world(), .course = name,

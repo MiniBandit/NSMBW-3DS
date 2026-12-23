@@ -43,6 +43,14 @@ seen on a real 3DS.
 - [x] Each area's own light on Mario, enemies, coins and items
 - [x] The whole end of a course: down the pole, the hop, the cap, the walk into the fort
 - [x] The jump sounds and Mario's voice
+- [x] Blocks jump when they are hit, coins come out of them, bricks go to pieces
+- [x] The sounds and animations of every enemy that is in, walking, hit and knocked out
+- [x] Sliding down slopes (speeds from the game's program)
+- [x] Fireballs, fire bars, enemy fire and the bosses' magic as the disc's own effects
+- [x] The three games of the Toad houses, played to their end; the item stock, and Items on the
+      map (Mushroom, Fire Flower and Star can be used)
+- [x] The map's own camera, its water, lava and course panels, and the entry into a course
+- [x] Peach's castle at the start of World 1 can be entered
 - [x] A build is for its owner's consoles only (console; `docs/BUILDING.md`)
 - [x] Quick update: a small CIA with only the program in it (tested in Azahar)
 
@@ -53,12 +61,10 @@ seen on a real 3DS.
       rotating and Banzai cannons, water streams, Ice Bros., crows, crabs, giant spike
       pillars, Lakitu, Wigglers, Monty Moles, the rarer lifts
 - [ ] Ice blocks: in place, but they can't be carried, slid or melted yet
-- [ ] Fireballs as the game's own effect (drawn circles for now)
 - [ ] Bob-ombs: the explosion's picture and sound, breaking blocks, being carried
 - [ ] Giant fire Piranha Plants, and the bite of the walking ones
 - [ ] The shine on icicles, black Piranha Plants and iron balls (its average for now)
-- [ ] Enemies hit by a star, shell or fire fly off the screen (they vanish now)
-- [ ] Sinking in quicksand, sliding down slopes
+- [ ] Sinking in quicksand
 - [ ] Platforms, springs, POW blocks and cannons as 3D models (flat pictures now)
 - [ ] 45 exits that leave the course, and the odd one in 05-02 area 2
 - [ ] Hammer Bros. face the player
@@ -80,6 +86,7 @@ seen on a real 3DS.
 Worked out by eye or by reasoning; each needs its place in the program found.
 
 - [ ] Springs, belts, fire bars, sinking and falling lifts, the wall of spikes
+- [ ] The punch on a fence, and how fast Mario falls after a Toad house cannon
 - [ ] Boo, Hammer Bros., Venus fireballs, everything the castle bosses do
 - [ ] The death hop, the blink after a hit, the camera, coming out of pipes
 - [ ] How long a Mechakoopa lies still, how iron balls gain speed on each slope, how long
@@ -87,10 +94,11 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 
 ## World map
 
-- [ ] The game's camera (Mario's cap hides his face from the present angle), View Map
+- [ ] View Map
 - [ ] 3D world-select screen
 - [ ] Enemies that walk the map and their battles
-- [ ] Toad houses, and the Items screen
+- [ ] Toad houses close once they were played (they stay open now); the rescue houses
+- [ ] Using a Propeller Mushroom, Ice Flower, Penguin Suit or Mini Mushroom from the stock
 - [ ] World 3's second section, World 9
 - [ ] Moving clouds, palms, World 8's lava bubbles
 - [ ] World 7: clouds hide part of Mario at the start
@@ -98,7 +106,7 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 ## Screens, sound and story
 
 - [ ] Continue and game over, time up, copy and erase checked against the game
-- [ ] Hint movies
+- [ ] Hint movies in Peach's castle
 - [ ] Kamek's scene before each castle boss, the scenes on Bowser Jr.'s airships, and the one
       before and after Bowser
 - [ ] The high score of the credits kept in the save file

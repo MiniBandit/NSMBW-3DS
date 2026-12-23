@@ -11,6 +11,8 @@
 #define MAX_BLUE 128
 #define MAX_MOVERS 128
 
+#include "enemies.h"
+
 typedef struct {
 	u16 type;
 	u8 state;
@@ -29,6 +31,7 @@ typedef struct {
 	u8 pipes;            // pipes around the rim (0, 1 or 8)
 	int ent;             // entrance id the pipes lead into
 	int hp;              // bosses
+	Fall fall;           // knocked out, falling off the screen
 } Obj;
 
 typedef struct {
@@ -84,6 +87,8 @@ typedef struct {
 // star_have: star coins already collected this course (not respawned);
 // past_midway: the midway flag is already taken.
 void objects_init(Objects *s, Level *lv, int star_have, bool past_midway);
+// A star or a slide at (x, y): out goes what it touches. row: how many so far.
+void objects_star(Objects *s, float x, float y, float r, int *row);
 void objects_exit(void);   // frees the cached rolling hill textures
 // A P-switch comes out of the block at tile (tx, ty).
 void objects_add_pswitch(Objects *s, int tx, int ty);

@@ -49,6 +49,7 @@ int wg_course_no(const char *n)
 	case WG_GHOST:   return 21;
 	case WG_AIRSHIP: return 38;
 	case WG_TOAD:    return 26 + (n[3] - '0');
+	case WG_PEACH:   return 41;              // Pa1_peach_castle
 	default:         return -1;
 	}
 }
@@ -308,6 +309,11 @@ void wg_state(const WgGraph *g, const bool *cleared, const bool *secret, bool *o
 				open[p->opens2[k]] = true;
 		for (int k = 0; k < p->nunlock; k++)
 			listed[p->unlock[k]] = true;
+		// the road to Peach's castle is in no list: open from the beginning
+		if (p->kind == WG_START)
+			for (int e = 0; e < g->ne; e++)
+				if (g->e[e].a == i && g->p[g->e[e].b].kind == WG_PEACH)
+					open[e] = true;
 		// a start that lists nothing (world 6, 8) opens its own roads
 		if (p->kind == WG_START && !p->nopens)
 			for (int e = 0; e < g->ne; e++)

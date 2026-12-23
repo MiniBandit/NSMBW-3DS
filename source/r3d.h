@@ -51,6 +51,11 @@ typedef struct {
 // Draws the model as often as it takes to fill the width of the screen.
 void r3d_backdrop(R3DModel *r, const R3DBackdrop *p);
 
+void r3d_aim(R3DModel *m, const char *bone, float deg);     // turns that bone about z from now on
+// From now on that picture lies over all of it as seen from the front, see-through where it
+// is: one of the skins of a balloon.
+void r3d_ball(R3DModel *m, const char *tex);
+float r3d_bone_height(const R3DModel *m, const BrAnim *a, float frame, const char *bone);
 void r3d_black(R3DModel *m, const char *material);     // all black from now on
 void r3d_bounds(const R3DModel *m, float lo[2], float hi[2]);
 
@@ -69,6 +74,9 @@ typedef struct {
 
 // Once per frame, after C3D_FrameBegin: poses drawn last frame may be reused.
 void r3d_new_frame(void);
+// What is drawn from here on is turned about its sideways axis (radians, forwards), mid
+// pixels above its origin. 0, 0: no more.
+void r3d_tumble(float pitch, float mid);
 // Start a 3D pass on the current target (w x h pixels), end it before more 2D.
 void r3d_behind(float px);         // the r3d_begin passes from here on are this much further back
 void r3d_begin(int w, int h);
@@ -91,6 +99,14 @@ void r3d_draw_live(R3DModel *body, R3DModel *head, const char *attach, const BrA
 // --- the story scenes: everything stands where its own bones put it, seen from the front
 // without perspective. Models loaded for them are posed by the GPU and only drawn here.
 R3DModel *r3d_film_load(const char *arc_path, const char *brres, const char *model);
+// Draw the model with all pictures its materials have (water, lava) and let them move by the
+// animation that has the model's name; r3d_layers_at: how far that is, in 1/60 s.
+// Draw a model in the world unlit, with rgb added to one of its materials (a course's disc
+// on the map: red or blue, or nothing).
+void r3d_draw_lamp(R3DModel *r, const char *material, const float rgb[3], const float pos[3], float scale);
+void r3d_layers(R3DModel *r);
+void r3d_layers_at(R3DModel *r, float frame);
+
 // The animation of the model's pictures by that name (free it with brtexanim_free).
 BrTexAnim *r3d_film_pictures(R3DModel *r, const char *name);
 // A view `height` units high with (cx, cy) in its middle; end it with r3d_end().

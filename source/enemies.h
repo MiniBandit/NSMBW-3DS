@@ -19,11 +19,35 @@ enum { EK_GOOMBA, EK_KOOPA, EK_SHELL, EK_DRYBONES, EK_SPINY, EK_BUZZY, EK_BUZZY_
 #define MAX_GOALS 2
 #define MAX_ENEMIES 64
 
+// Knocked out by a star, a shell, fire, a slide or the POW block: flies up, turning
+// over, and falls off the screen (0x800a16a0, 0x800a1830 in the game).
+typedef struct {
+	bool on;
+	float vx, vy, pitch, yaw;      // radians, degrees
+} Fall;
+void fall_start(Fall *f, float dir, bool facing_left);
+bool fall_step(Fall *f, float *x, float *y, float bottom);     // false once it is gone
+
+// What enemies did in this step: sounds, effects, points. main plays and empties it.
+typedef struct {
+	int sfx, fx, score;            // sound and effect, -1: none; score -1: a life
+	float x, y;
+} Shout;
+#define MAX_SHOUTS 16
+extern Shout g_shout[MAX_SHOUTS];
+extern int g_nshout;
+void shout(int sfx, int fx, int score, float x, float y);
+// The n-th (from 0) enemy in a row: its note, first is SFX_STOMP_1, SFX_DOWN_1 or SFX_SHELL_1.
+void shout_nth(int first, int n, int fx, float x, float y);
+
 typedef struct {
 	float x, y;        // feet centre, pixels
 	float vx, vy;
 	bool alive;
 	bool active;       // starts moving once it comes near the screen
+	Fall fall;
+	int turn;          // frames it stands and turns round
+	int row;           // a shell: how many it has knocked out
 	int squash;        // frames left showing the flattened body
 	int anim;
 	u8 kind;           // EK_*
@@ -39,6 +63,7 @@ typedef struct {
 typedef struct {
 	Enemy e[MAX_ENEMIES];
 	int count;
+	int stomps, knocks;    // in a row: without landing, with one star or slide
 	struct { float x, y; bool secret; } goal[MAX_GOALS];   // the pole, and the ground under it (set by main)
 	int ngoal;
 } Sprites;
@@ -47,6 +72,7 @@ typedef struct {
 bool sprites_handles(int type);
 // raw: per sprite u16 (type, x, y) then 6 settings bytes; stride in u16s
 void sprites_init(Sprites *s, const unsigned short *raw, int n, int stride);
+void enemy_knock(Enemy *e, float dir);       // out, flying to that side (-1 left)
 // Returns PLAYER_EV_* bits: PLAYER_EV_HURT when an enemy touches the player
 // from the side, PLAYER_EV_STOMP when the player lands on one.
 u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x);

@@ -78,10 +78,10 @@ int main(void)
 	bool open[WG_MAX_EDGES], avail[WG_MAX_POINTS];
 	WgWay w;
 
-	// nothing cleared: only the road out of the start; Peach's castle road stays shut
+	// nothing cleared: only the road out of the start; and the one to Peach's castle
 	wg_state(&g, cleared, secret, open, avail);
 	assert(ways_to(&g, s0, open, p1, &w) == 1 && w.n == 2);
-	assert(ways_to(&g, s0, open, x0, &w) == 0);
+	assert(ways_to(&g, s0, open, x0, &w) == 1 && g.p[x0].course_no == 41);
 	assert(ways_to(&g, p1, open, p2, &w) == 0);
 	assert(ways_to(&g, p1, open, s0, &w) == 1);      // and back the way he came
 

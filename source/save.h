@@ -22,6 +22,8 @@ void save_summary(int file, int *cleared, int *star_coins, int *world);
 void save_erase(int file);
 void save_copy(int from, int to);
 // What goes with the current file besides the courses.
-typedef struct { int lives, coins, score, continues; } SaveStats;
+// power: 0 small, 1 big, 2 with fire; items: as OWN_* in house.h;
+// star: used on the map, for the next course (not kept in the file).
+typedef struct { int lives, coins, score, continues, power, items[7]; bool star; } SaveStats;
 SaveStats *save_stats(void);
 int save_lives(int file);

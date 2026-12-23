@@ -9,7 +9,7 @@
 #define W 400
 #define H 40
 static u16 cells[W * H];
-static u8 heights[TILE_PX];
+static u8 heights[2 * TILE_PX];
 static CollMap M = { cells, heights, W, H, NULL, 0 };
 #define NEAR(a, b) do { float a_ = (a), b_ = (b); \
 	if (fabsf(a_ - b_) > 0.011f) { printf("line %d: %f, not %f\n", __LINE__, a_, b_); return 1; } } while (0)
@@ -282,6 +282,36 @@ int main(void)
 		for (int i = 0; i < 120; i++)
 			player_update(&p, &hm, KEY_RIGHT, 0);
 		assert(p.y > 150 && p.x > 1970 && p.x < 2030);
+	}
+	{	// down a slope of 45 degrees on his behind, and out along the flat
+		static u16 sc[W * H];
+		for (int i = 0; i < TILE_PX; i++)
+			heights[TILE_PX + i] = (u8)i;
+		for (int x = 0; x < W; x++) {
+			int top = x < 10 ? 10 : x < 28 ? x : 28;
+			for (int y = top; y < H; y++)
+				sc[y * W + x] = C_SOLID;
+			if (x >= 10 && x < 28)
+				sc[top * W + x] = C_SLOPE | 1 << 8;
+		}
+		CollMap sm = M;
+		sm.cells = sc;
+		player_init(&p, 12 * TILE_PX + 12, 12 * TILE_PX + 12);
+		for (int i = 0; i < 4; i++)
+			player_update(&p, &sm, 0, 0);
+		player_update(&p, &sm, KEY_DOWN, KEY_DOWN);
+		assert(p.slide == SLIDE_GO);
+		float most = 0;
+		int n = 0;
+		while (p.x < 28 * TILE_PX && ++n < 400) {
+			player_update(&p, &sm, 0, 0);
+			most = fmaxf(most, p.vx);
+			assert(p.slide == SLIDE_GO && p.on_ground);
+		}
+		assert(n < 400 && most > 2.0f * 1.5f && most <= 4.0f * 1.5f + 0.01f);
+		for (int i = 0; i < 400 && p.slide; i++)
+			player_update(&p, &sm, 0, 0);
+		assert(!p.slide && p.x > 30 * TILE_PX && fabsf(p.vx) < 0.2f);
 	}
 	// walkers: turn at a wall once, stand still when shut in, walk out of what they stand in
 	memset(cells, 0, 30 * W * sizeof *cells);
