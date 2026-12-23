@@ -7,6 +7,8 @@
 #include "gimmick.h"
 #include "act3d.h"
 #include "spr.h"
+#include "bits.h"
+#include "audio.h"
 
 // nothing is drawn here
 bool act3d_goomba(float x, float y, bool l, int a, bool s) { (void)x; (void)y; (void)l; (void)a; (void)s; return true; }
@@ -24,6 +26,10 @@ bool act3d_actor(const char *a, const char *m, const char *n, float x, float y, 
 bool act3d_copies(const char *a, const char *m, const char *n, const float (*at)[2], int k, float r, int t)
 { (void)a; (void)m; (void)n; (void)at; (void)k; (void)r; (void)t; return true; }
 void act3d_copies_yaw(float d) { (void)d; }
+void audio_need(int a, int b) { assert(a <= b); }
+void bits_fx(BitFx f, float x, float y) { (void)f; assert(isfinite(x + y)); }
+void bits_break(int x, int y) { (void)x; (void)y; }
+void level_cut(Level *lv, int c) { (void)lv; (void)c; }
 
 #define W 120
 #define H 40
@@ -61,6 +67,7 @@ static u32 run(int n)
 	u32 ev = 0;
 	for (int i = 0; i < n; i++) {
 		ev |= critters_update(&C, &S, &M, &p, 100);
+		critters_draw_back(&C, 100, 400);
 		critters_draw(&C, 100, 400);
 	}
 	return ev;
@@ -69,7 +76,8 @@ static u32 run(int n)
 int main(void)
 {
 	static const int T[] = { 101, 232, 271, 200, 198, 199, 119, 100, 193, 194, 264, 26, 63, 98, 342, 74, 104, 137, 140, 141,
-	                         142, 201, 265, 343 };
+	                         142, 201, 265, 343, 303, 352, 60, 134, 170, 238, 195, 263, 425, 196, 105, 120, 130, 240,
+	                         124, 54, 233, 258, 180, 109, 102, 158, 269, 270, 125, 126, 61 };
 	for (int x = 0; x < W; x++)
 		cells[30 * W + x] = C_SOLID;
 	for (int y = 20; y < 30; y++)

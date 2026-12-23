@@ -4,6 +4,7 @@
 #include <string.h>
 #include <citro2d.h>
 #include "gimmick.h"
+#include "lifts.h"
 #include "stereo.h"
 #include "act3d.h"
 
@@ -47,7 +48,7 @@ static bool is_slider(int t)
 static bool is_turned(int t)            // hangs from a turning point
 {
 	return t == G_COIN || t == G_QBLOCK || t == G_BRICK || t == G_ROCK || t == G_COLOUR ||
-	       t == G_CUBE || t == G_HAMMER || t == G_WHEEL || t == G_FENCE;
+	       t == G_CUBE || t == G_HAMMER || t == G_WHEEL || t == G_FENCE || lift_turns(t);
 }
 
 static bool on_bolt(int t)              // goes as far as a bolt of its number is turned
@@ -55,7 +56,7 @@ static bool on_bolt(int t)              // goes as far as a bolt of its number i
 	return t == G_CUBES || t == G_BOLT_LIFT || t == G_BOLT_WIRE;
 }
 
-static bool on_rail(int t) { return t == G_LINE_CUBE || t == G_LINE_LIFT || t == G_TILT_LIFT; }
+static bool on_rail(int t) { return t == 297 || t == 475 || t == G_LINE_CUBE || t == G_LINE_LIFT || t == G_TILT_LIFT; }
 static bool is_pipe(int t) { return t == G_PIPE_UP || t == G_PIPE_DOWN || t == G_ZOOM_UP || t == G_ZOOM_DOWN; }
 static bool is_jet(int t) { return t == G_LAVA_JET || t == G_SAND_JET; }
 static bool pipe_hangs(int t) { return t == G_PIPE_DOWN || t == G_ZOOM_DOWN; }
@@ -63,7 +64,7 @@ static bool is_sinker(int t) { return t == G_FALL || t == G_SINK || t == G_SINK_
 
 bool gimmick_handles(int t)
 {
-	return is_logic(t) || is_slider(t) || is_turned(t) || is_sinker(t) || t == G_SWITCH ||
+	return lift_handles(t) || is_logic(t) || is_slider(t) || is_turned(t) || is_sinker(t) || t == G_SWITCH ||
 	       on_rail(t) || t == G_SNAKE || t == G_ICE_BLOCK || is_pipe(t) || is_jet(t) || t == G_TRAMP || t == G_HIDDEN || t == G_NET || t == G_CRATE || t == G_BOLT || on_bolt(t) ||
 	       t == G_BIG_SWITCH || t == G_ICE || t == G_RAFT ||
 	       t == G_WATER || t == G_MUSHROOM || t == G_MUSH_TIME || t == G_SCROLL || t == G_SWAY || t == G_SPIN || t == G_BLOCKS;
@@ -316,10 +317,14 @@ static void jet_step(Gim *g)
 	g->y = g->oy - (solid ? h - 2 : 0);
 }
 
-static void set_up(Gim *g)
+static void set_up(Gimmicks *s, Gim *g)
 {
 	const u8 *q = g->set;
 	int k;
+	if (lift_handles(g->type)) {
+		lift_set_up(s, g);
+		return;
+	}
 	switch (g->type) {
 	case G_COIN: case G_SWAY: case G_SPIN: case G_WHEEL: case G_FENCE:
 		g->ox += 12;
@@ -486,6 +491,20 @@ static void set_up(Gim *g)
 		g->phase = g->gone_by = (nyb(q, 9) & 1 ? -1.0f : 1.0f) * (float)nyb(q, 5) * 4096.0f;
 }
 
+Gim *gim_add(Gimmicks *s, int type, const u8 *set, float x, float y)
+{
+	if (s->n >= MAX_GIMS)
+		return NULL;
+	Gim *g = &s->g[s->n++];
+	memset(g, 0, sizeof *g);
+	g->type = (u16)type;
+	memcpy(g->set, set, 6);
+	g->ctrl = g->rider = -1;
+	g->x = g->ox = x;
+	g->y = g->oy = y;
+	return g;
+}
+
 // What the bosses' rooms stand on is not in the map: Bowser Jr. lays a row of boards
 // (0x80da0820, 0x808b5ec0), Kamek 29 blocks (table at 0x80a35e70). look: which model.
 static const char *const PIECE[5][2] = {
@@ -611,8 +630,8 @@ void gimmick_init(Gimmicks *s, Level *lv)
 		g->oy = p->y;
 		if (g->type == G_SWITCH && (p->settings[5] & 1))
 			g->ang = 3.14159265f;            // on the ceiling
-		set_up(g);
-		if (g->rider >= 0) {
+		set_up(s, g);
+		if (g->rider >= 0 && !lift_handles(g->type)) {
 			static const float LIFT[8] = { 1, 1.5f, 2, 3, .5f, .75f, 1, 1 };
 			bool lift = g->type == G_LINE_LIFT;
 			float v = (lift ? LIFT[nyb(g->set, 6) & 7] : (float)(nyb(g->set, 10) + 1) * 0.125f) * U;
@@ -624,7 +643,8 @@ void gimmick_init(Gimmicks *s, Level *lv)
 	}
 	for (int i = 0; i < s->n; i++)
 		for (int k = 0; is_turned(s->g[i].type) && k < s->n; k++)
-			if ((s->g[k].type == G_SWAY || s->g[k].type == G_SPIN) && s->g[k].set[5] == s->g[i].set[5]) {
+			if ((s->g[k].type == G_SWAY || s->g[k].type == G_SPIN) && s->g[k].set[5] == s->g[i].set[5] &&
+			    (s->g[i].type != 274 || s->g[i].set[5])) {
 				s->g[i].ctrl = k;
 				break;
 			}
@@ -693,7 +713,8 @@ static void slide_step(Gim *g)
 	g->y = g->oy + (dir == 2 ? -d : dir == 3 ? d : 0);
 }
 
-static bool stood_on(const Gim *g, const Player *p)
+#define stood_on gim_stood_on
+bool gim_stood_on(const Gim *g, const Player *p)
 {
 	return !p->dead && p->on_ground && p->x + PLAYER_HALF_W > g->x - g->hw && p->x - PLAYER_HALF_W < g->x + g->hw &&
 	       fabsf(p->y - (g->y - g->hh)) < 2.0f;
@@ -1166,7 +1187,12 @@ int gimmick_move(Gimmicks *s, const Player *p, float cam_x, float cam_y, Mover *
 			}
 			g->x = bx;
 			g->y = by;
-			g->ang = a;
+			if (g->ctrl >= 0 || !lift_turns(g->type))
+				g->ang = a;
+			if (lift_turns(g->type))
+				lift_step(s, g, p, cam_x);
+		} else if (lift_handles(g->type)) {
+			lift_step(s, g, p, cam_x);
 		} else if (is_slider(g->type)) {
 			slide_step(g);
 		} else if (is_sinker(g->type)) {
@@ -1217,6 +1243,10 @@ int gimmick_move(Gimmicks *s, const Player *p, float cam_x, float cam_y, Mover *
 		g->dang = g->ang - pa;
 		if (g->dang > 3.14159265f) g->dang -= 6.2831853f;
 		if (g->dang < -3.14159265f) g->dang += 6.2831853f;
+		if (lift_handles(g->type)) {
+			n = lift_movers(s, i, p, mv, n, max);
+			continue;
+		}
 		if (g->type == G_ICE_BLOCK && (fabsf(g->x - p->x) > 200 || fabsf(g->y - p->y) > 200))
 			continue;                    // there are heaps of them
 		if (g->hw <= 0 || n >= max || fabsf(g->x - p->x) > g->hw + g->hh + 500 || fabsf(g->y - p->y) > g->hw + g->hh + 400)
@@ -1399,14 +1429,18 @@ void gimmick_camera(const Gimmicks *s, float *cam_x, float *cam_y)
 
 static bool g_load_only;             // gimmick_preload(): fetch the models, draw nothing
 
-static bool copies(const char *arc, const char *model, const char *anim, const float (*at)[2], int n, float roll, int tick)
+#define copies gim_copies
+bool gim_loading(void) { return g_load_only; }
+
+bool gim_copies(const char *arc, const char *model, const char *anim, const float (*at)[2], int n, float roll, int tick)
 {
 	return act3d_copies(arc, model, anim, at, g_load_only ? 0 : n, roll, tick);
 }
 
 // Pieces of 16 units a side laid out as w x h of them; corners, edges and middle are
 // models of their own: base + L/M/R (+ 1/2/3 from the top when rows is set).
-static bool draw_pieces(const Gim *g, const char *arc, const char *base, int w, int h, bool rows, float cx, float cy)
+#define draw_pieces gim_pieces
+bool gim_pieces(const Gim *g, const char *arc, const char *base, int w, int h, bool rows, float cx, float cy)
 {
 	static float at[200][2];
 	float c = cosf(g->ang), sn = sinf(g->ang);
@@ -1482,13 +1516,15 @@ static void draw_all(const Gimmicks *s, float cam_x, float cam_y, u32 frame)
 	for (int i = 0; i < s->n; i++) {
 		const Gim *g = &s->g[i];
 		float x = g->x - cam_x, y = g->y - cam_y;
-		float r = g->type == G_WHEEL ? 190.0f : g->type == G_FENCE ? 270.0f : g->type == G_POT ? 640.0f :
+		float r = lift_handles(g->type) ? lift_reach(g) : g->type == G_WHEEL ? 190.0f : g->type == G_FENCE ? 270.0f : g->type == G_POT ? 640.0f :
 		          g->type == G_HAMMER ? 250.0f : g->type == G_NET ? 200.0f : g->type == G_BOLT_WIRE ? 230.0f : g->type == G_MUSHROOM ? 260.0f : sqrtf(g->hw * g->hw + g->hh * g->hh) + 30.0f;
 		if (!g_load_only && (g->gone || x < -r || x > view_w() + r || y < -r || y > view_h() + r))
 			continue;
 		float at[3][2] = { { x, y } };
 		bool ok = true;
-		switch (g->type) {
+		if (lift_handles(g->type))
+			ok = lift_draw(s, g, x, y, cam_x, cam_y, frame);
+		else switch (g->type) {
 		case G_COIN:
 			if (g_load_only)
 				act3d_prop_preload(A3_COIN);
@@ -1689,5 +1725,6 @@ void gimmick_preload(const Gimmicks *s)
 	g_load_only = true;
 	draw_all(s, 0, 0, 0);
 	gimmick_draw_front(s, 0, 0);
+	lift_draw_back(s, 0, 0, 0);
 	g_load_only = false;
 }

@@ -82,6 +82,7 @@ void sprites_preload(const Sprites *s);   // loads the models this area needs
 void sprites_draw(const Sprites *s, float cam_x, float cam_y);
 // A Goomba walking out of a pipe at (x, y) feet. Reuses a dead slot.
 void sprites_spawn_goomba(Sprites *s, float x, float y, float vx);
+void sprites_spawn_spiny(Sprites *s, float x, float y, float vx);      // or hatching from an egg
 // POW: knock out every awake enemy near the screen; returns how many.
 int sprites_pow(Sprites *s, float cam_x);
 // A fireball at (x, y): knocks out the first enemy within r. Returns true on a hit.

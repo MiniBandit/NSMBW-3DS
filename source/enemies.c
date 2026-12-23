@@ -459,7 +459,7 @@ bool sprites_hit(Sprites *s, float x, float y, float r)
 	return false;
 }
 
-void sprites_spawn_goomba(Sprites *s, float x, float y, float vx)
+static void spawn(Sprites *s, int kind, float x, float y, float vx)
 {
 	Enemy *e = NULL;
 	int alive = 0;
@@ -480,8 +480,11 @@ void sprites_spawn_goomba(Sprites *s, float x, float y, float vx)
 	e->vx = vx;
 	e->alive = true;
 	e->active = true;
-	e->kind = EK_GOOMBA;
+	e->kind = (u8)kind;
 }
+
+void sprites_spawn_goomba(Sprites *s, float x, float y, float vx) { spawn(s, EK_GOOMBA, x, y, vx); }
+void sprites_spawn_spiny(Sprites *s, float x, float y, float vx) { spawn(s, EK_SPINY, x, y, vx); }
 
 bool sprites_handles(int t)
 {

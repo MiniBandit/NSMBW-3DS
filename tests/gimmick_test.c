@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../source/gimmick.h"
+#include "../source/lifts.h"
 #include "../source/act3d.h"
 float stereo_zoomed(void) { return 1; }
 
@@ -15,6 +16,7 @@ void act3d_stretch(float k) { (void)k; }
 bool act3d_actor(const char *a, const char *m, const char *n, float x, float y, float s, float w, float r, float f, bool o)
 { (void)a; (void)m; (void)n; (void)x; (void)y; (void)s; (void)w; (void)r; (void)f; (void)o; return true; }
 void act3d_copies_yaw(float d) { (void)d; }
+void act3d_tumble(float pitch, float mid, float yaw) { (void)pitch; (void)mid; (void)yaw; }
 u16 level_anim_cell(const Level *lv, u16 c, u32 f) { (void)lv; (void)f; return c; }
 const LvLoc *level_loc(const Level *lv, int id)
 { for (int i = 0; i < lv->nloc; i++) if (lv->loc[i].id == id) return &lv->loc[i]; return NULL; }
@@ -85,6 +87,31 @@ int main(void)
 	}
 	printf("inside the turning cube for %d of 3000 frames\n", inside);
 	assert(inside == 0);
+
+	// every lift with many settings and with him on it: nothing leaves its place for nowhere
+	static const short LIFTS[] = { 274, 286, 346, 345, 331, 214, 178, 129, 260, 460, 354, 172, 228, 219, 312, 173, 145, 122, 297,
+	                               330, 464, 103, 475, 472, 473, 291, 292, 133, 135, 370, 242, 397, 424, 453, 359, 391 };
+	for (unsigned k = 0; k < sizeof LIFTS / sizeof *LIFTS; k++)
+		for (int v = 0; v < 48; v++) {
+			LvSprite l[2] = { { (u16)LIFTS[k], 40 * 24, 22 * 24, { 0, 0, (u8)(v * 3), (u8)(v * 53), (u8)(v * 29), (u8)(v * 7) } },
+			                  { v & 1 ? 96 : 149, 42 * 24, 24 * 24, { 0, 0, 0x10, 0x31, 0, (u8)(v * 7) } } };
+			begin(l, 2);
+			player_init(&p, S.g[0].x, S.g[0].y - S.g[0].hh - 30);
+			for (int i = 0; i < 700; i++) {
+				if (i % 230 == 229) {
+					p.x = S.g[0].x + (float)(i % 5) * 9 - 18;
+					p.y = S.g[0].y - S.g[0].hh - 4;
+				}
+				step(&p, i / 90 & 1 ? KEY_RIGHT : i & 64 ? KEY_UP : 0);
+				gimmick_draw(&S, p.x - 200, p.y - 120, (u32)i);
+				lift_draw_back(&S, p.x - 200, p.y - 120, (u32)i);
+				float vx, vt, vb;
+				lift_climb(&S, &p, &vx, &vt, &vb);
+				for (int j = 0; j < S.n; j++)
+					assert(isfinite(S.g[j].x + S.g[j].y + S.g[j].ang + S.g[j].hw));
+			}
+			gimmick_preload(&S);
+		}
 
 	// a ? switch brings blocks; a place in the course takes them away again
 	static const LvLoc loc[] = { { 3, 100 * 24, 20 * 24, 48, 240 } };

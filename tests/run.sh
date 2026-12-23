@@ -78,7 +78,7 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/play
 "$OUT/player_test"
 
 # switches, turning and sliding lifts, the scrolling camera
-gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/gimmick_test" tests/gimmick_test.c source/gimmick.c source/rail.c source/player.c -lm
+gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/gimmick_test" tests/gimmick_test.c source/gimmick.c source/lifts.c source/rail.c source/player.c -lm
 "$OUT/gimmick_test"
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/rail_test" tests/rail_test.c source/rail.c -lm
 "$OUT/rail_test"
@@ -86,7 +86,7 @@ gcc -Wall -Wextra -Wno-missing-field-initializers -O1 -g -fsanitize=address,unde
 "$OUT/carry_test"
 gcc -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -O1 -g -fsanitize=address,undefined -Itests/stub -Isource -o "$OUT/house_test" tests/house_test.c source/house.c -lm
 "$OUT/house_test"
-gcc -Wall -Wextra -Wno-missing-field-initializers -O1 -g -fsanitize=address,undefined -Itests/stub -Isource -o "$OUT/critter_test" tests/critter_test.c source/critters.c source/enemies.c source/gimmick.c source/rail.c source/player.c -lm
+gcc -Wall -Wextra -Wno-missing-field-initializers -O1 -g -fsanitize=address,undefined -Itests/stub -Isource -o "$OUT/critter_test" tests/critter_test.c source/critters.c source/beasts.c source/enemies.c source/gimmick.c source/lifts.c source/rail.c source/player.c -lm
 "$OUT/critter_test"
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/backdrop_test" tests/backdrop_test.c source/backdrop.c -lm
 "$OUT/backdrop_test"

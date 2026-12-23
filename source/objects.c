@@ -10,6 +10,7 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include "objects.h"
+#include "lifts.h"
 #include "gamefiles.h"
 #include "player.h"
 #include "spr.h"
@@ -1464,6 +1465,7 @@ static bool in_pipe(const Level *lv, const Obj *o)
 
 void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 {
+	lift_draw_back(&s->gim, cam_x, cam_y, frame);
 	for (int i = 0; i < s->count; i++) {
 		const Obj *o = &s->o[i];
 		if (o->alive && o->type == O_COIN && in_pipe(s->lv, o)) {

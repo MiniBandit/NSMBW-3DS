@@ -26,6 +26,7 @@
 #include "items.h"
 #include "spr.h"
 #include "objects.h"
+#include "lifts.h"
 #include "layout.h"
 #include "menus.h"
 #include "movie.h"
@@ -187,6 +188,8 @@ typedef struct {
 	float cp_x, cp_y;
 	float camX, camY;
 	bool vine_grows;         // out of a block just now
+	bool on_lift_vine;       // cm.vine_* are a ladder's or an ivy's, own_vine the real one's
+	float own_vine[3];
 	bool new_area;           // models to load before the next draw
 	bool new_course;         // and the old course's to drop first
 	int zone;                // current_zone(): last zone the player was in
@@ -467,7 +470,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	G.area = area;
 	G.zone = -1;
 	G.cm = (CollMap){ G.lv.coll, G.lv.heights, G.lv.w, G.lv.h, NULL, 0 };
-	G.vine_grows = false;
+	G.vine_grows = G.on_lift_vine = false;
 	sprites_init(&G.spr, (const unsigned short *)G.lv.spr, G.lv.nspr,
 	             sizeof(LvSprite) / 2);
 	critters_init(&G.crit, &G.lv);
@@ -1171,6 +1174,21 @@ static void update_play(u32 held, u32 down)
 
 	int before = pl->coins;
 	vine_step();
+	if (!G.vine_grows) {             // a ladder or an ivy he can reach hangs in the vine's place
+		float vx, vt, vb;
+		if (lift_climb(&G.objs.gim, pl, &vx, &vt, &vb)) {
+			if (!G.on_lift_vine) {
+				G.own_vine[0] = G.cm.vine_x, G.own_vine[1] = G.cm.vine_top, G.own_vine[2] = G.cm.vine_bottom;
+				G.on_lift_vine = true;
+			} else if (pl->climb == CLIMB_VINE) {
+				pl->x += vx - G.cm.vine_x;       // he swings along
+			}
+			G.cm.vine_x = vx, G.cm.vine_top = vt, G.cm.vine_bottom = vb;
+		} else if (G.on_lift_vine) {
+			G.cm.vine_x = G.own_vine[0], G.cm.vine_top = G.own_vine[1], G.cm.vine_bottom = G.own_vine[2];
+			G.on_lift_vine = false;
+		}
+	}
 	G.objs.gim.tilt = console_tilt();
 	if (G.boss.water > 0 || G.boss.pool >= 0)
 		objects_pool(&G.objs, &G.boss.pool, G.boss.left_wall - 48, G.boss.right_wall + 48,
@@ -1195,7 +1213,17 @@ static void update_play(u32 held, u32 down)
 		ev = 0;
 	else if (house_holds(&g_house))
 		ev = player_update(pl, &G.cm, 0, 0);
-	else
+	else if (pl->stun > 0) {         // shaken by a Sledge Bro or frozen: each button shortens it
+		pl->stun -= pl->iced && down ? 11 : 1;
+		if (pl->stun <= 0) {
+			pl->stun = 0;
+			if (pl->iced)
+				pl->invuln = pl->invuln > 60 ? pl->invuln : 60;
+			pl->iced = false;
+		}
+		pl->vx = 0;
+		ev = player_update(pl, &G.cm, 0, 0);
+	} else
 		ev = player_update(pl, &G.cm, held, down);
 	if (g_house.kind) {
 		house_step(&g_house, &G.lv, &G.cm, pl, held, down, console_tilt());
@@ -1211,6 +1239,7 @@ static void update_play(u32 held, u32 down)
 	}
 	ev |= sprites_update(&G.spr, &G.cm, pl, G.camX);
 	G.crit.water_y = G.objs.water_y;
+	G.crit.cam_y = G.camY;
 	ev |= critters_update(&G.crit, &G.spr, &G.cm, pl, G.camX);
 	ice_update(&G.ice, &G.cm, pl, held, down, G.camX);
 	ObjEvents oe;
@@ -1613,6 +1642,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	stereo_depth(2.0f);
 	items_draw(&G.its, (float)icx, (float)icy);   // behind blocks while rising
 	objects_draw_back(&G.objs, (float)icx, (float)icy, g_anim_frame);   // in pipes
+	critters_draw_back(&G.crit, (float)icx, (float)icy);
 	// goal: the fort behind, then the pole on its block (models from the disc)
 	for (int k = 0; k < G.spr.ngoal; k++) {
 		float gx = G.spr.goal[k].x - icx, gy = G.spr.goal[k].y - icy;
@@ -1636,7 +1666,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 		roof_draw((float)icx, (float)icy, false);
 	r3d_behind(150.0f);         // the player passes in front of these
 	objects_draw_coins(&G.objs, lv->map, (float)icx, (float)icy, g_anim_frame);
-	if (G.cm.vine_bottom > 0) {      // 461 units long, its tip 13 above the origin
+	if (G.cm.vine_bottom > 0 && !G.on_lift_vine) {      // 461 units long, its tip 13 above the origin
 		float at[4][2];
 		int n = 0;
 		for (float y = G.cm.vine_top + 19; y < G.cm.vine_bottom && n < 4; y += 448 * 1.5f, n++) {

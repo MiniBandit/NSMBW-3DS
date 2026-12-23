@@ -120,6 +120,8 @@ typedef struct {
 	bool wet;            // and wades
 	int eat;             // EAT_*: Yoshi's tongue, at that frame of its animation
 	float eat_f;
+	int stun;            // frames he can't do anything: shaken, or in ice
+	bool iced;           // the latter
 	float swing;         // degrees he is turned with a panel of the net (house.h)
 } Player;
 

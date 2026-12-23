@@ -3,28 +3,17 @@
 #include <math.h>
 #include <string.h>
 #include "critters.h"
+#include "beasts.h"
 #include "audio.h"
 #include "bits.h"
 #include "stereo.h"
 #include "act3d.h"
 
-#define U 1.5f                       // the game's units to our pixels
 #define GRAVITY  0.28125f
 #define FALL_MAX 6.0f
 #define PI 3.14159265f
 
-enum { SPIKY = 1, FIREPROOF = 2, HAZARD = 4, EDGES = 8 };   // HAZARD: nothing hurts it
-enum { K_WALK, K_BOMB, K_MECHA, K_BONES, K_SPLIT, K_SWOOP, K_URCHIN, K_PIRANHA_WALK, K_CEILING,
-       K_BALL, K_STILL, K_PILLAR, K_ICICLE, K_FUZZY, K_BLOOPER };
-
-static const struct {
-	u16 type;
-	u8 how, flags;
-	const char *arc, *model, *anim;
-	float dx, dy;                 // from the tile's corner to its position (y up)
-	float cy, hw, hh;             // its box: middle above the position, half sizes
-	float speed, scale, rate;     // rate: of its animation
-} K[] = {
+const CritKind g_critkind[] = {
 	{ 101, K_BOMB, 0, "bombhei", "bombhei", "walk", 8, -16, 8, 8, 8, .5f, 1, 1 },
 	{ 232, K_MECHA, FIREPROOF | EDGES, "mecha_koopa", "mecha_koopa", "walk", 8, -16, 8.5f, 9, 8.5f, .5f, 1, 1 },
 	{ 271, K_WALK, 0, "mouse", "mouse", "walk", 8, -16, 8, 8, 8, .5f, 1, 1 },
@@ -50,10 +39,40 @@ static const struct {
 	{ 265, K_ICICLE, SPIKY | HAZARD, "obj_turara_rakka", "obj_turara_rakka_S", NULL, 8, 0, -8, 6, 8, 0, 1, 1 },
 	{ 111, K_BLOOPER, SPIKY, "gesso", "gesso", "swim1", 8, -8, 0, 8, 10, 0, 1, 1 },
 	{ 343, K_FUZZY, SPIKY, "chorobon", "chorobon", "run", 8, -8, 0, 13, 13, 1, 1, 1 },
+	// beasts.c
+	{ 303, K_MOLE, 0, "choropoo", "choropoo", "walk", 8, -16, 7, 7, 8, 1.9f, 1, .8f },
+	{ 352, K_WRENCH, 0, "choropoo", "choropoo", "throw_2", 8, -16, 9, 8, 10, 0, 1, 1 },
+	{ 60, K_SPIKETOP, SPIKY | FIREPROOF, "met_toge", "met_toge", "walk", 8, -8, 0, 7, 7, .5f, 1, 1 },
+	{ 134, K_CROW, 0, "crow", "crow", "fly", 8, -8, 0, 8, 8, 2, 1, 1 },
+	{ 170, K_PRICKLY, SPIKY, "kuribo_iga", "kuribo_iga", "walk", 8, -16, 10, 10, 10, .5f, 1, 1 },
+	{ 238, K_FOO, 0, "huhu", "huhu", "wait", 8, -16, 12, 8, 12, 0, 1.3f, 1 },
+	{ 195, K_CRAB, 0, "kanibo", "kanibo", "wait_L", 8, -16, 8, 8, 8, 1.3f, 1, 1 },
+	{ 263, K_SPOUT, SPIKY, "pakkun_water", "pakkun_water", "foo", 8, -8, 12, 8, 12, 0, 1, 1 },
+	{ 425, K_JELLY, SPIKY | FIREPROOF, "kurage", "kurage", "wait", 8, -8, 3, 13, 11, 0, 1, 1 },
+	{ 196, K_FISHBONE, SPIKY, "fishbone", "fishbone", "swim", 8, -8, 0, 8, 8, .3f, 1, 1 },
+	{ 105, K_POKEY, SPIKY, "sanbo", "sanbo_body", NULL, 8, -16, 8, 8, 8, .25f, 1, 1 },
+	{ 120, K_SLEDGE, 0, "bros_mega", "bros_mega", "walk", 8, -16, 16, 14, 16, .125f, 1, 1 },
+	{ 130, K_WIGGLER, FIREPROOF, "hanachan_head", "hanachan_head", "walk_normal", 8, -16, 10, 7, 10, .5f, 1, 1 },
+	{ 240, K_WIGGLER, FIREPROOF | HAZARD, "hanachan_big_head", "hanachan_big_head", "walk_normal", 8, -16, 32, 20, 32, .75f, 1, 1 },
+	{ 124, K_LAKITU, 0, "jugem", "jugem", "wait", 8, -8, 12, 12, 14, 2, 1, 1 },
+	{ 54, K_LAKITU, 0, "jugem", "jugem", "wait", 8, -8, 12, 12, 14, 2, 1, 1 },
+	{ 233, K_ANGLER, SPIKY, "ankou", "ankou", "swim", 8, -8, 0, 14, 14, .5f, 1, 1 },
+	{ 258, K_ANGLER, SPIKY, "ankou", "ankou", "swim", 8, -8, 0, 14, 14, .5f, 1, 1 },
+	{ 180, K_CHOMPER, SPIKY | FIREPROOF, "bakubaku", "bakubaku", "swim", 8, -8, 0, 20, 20, 1.25f, 1.25f, 1 },
+	{ 109, K_MACE, SPIKY | HAZARD, "guru", "guru", "rotate", 8, -8, 0, 16, 16, 0, 1, 1 },
+	{ 102, K_BROOZER, 0, "crasher", "crasher", "walk", 8, -16, 16, 12, 16, .5f, 1, 1 },
+	{ 158, K_FIRESNAKE, SPIKY | FIREPROOF, "fire_snake", "fire_snake_head", "wait", 8, -16, 6, 4, 6, .5f, 1, 1 },
+	{ 269, K_PARABOMB, 0, "bombhei", "bombhei", "para_drop", 8, -8, 10, 8, 14, .5f, 1, 1 },
+	{ 270, K_PARABOMB, 0, "bombhei", "bombhei", "para_drop", 8, -8, 10, 8, 14, .5f, 1, 1 },
+	{ 125, K_NETKOOPA, 0, "nokonokoB", "nokonokoB", "net_walk1", 8, -8, 0, 10, 14, .5f, 1, 1 },
+	{ 126, K_NETKOOPA, 0, "nokonokoB", "nokonokoB", "net_walk1", 8, -8, 0, 10, 14, .5f, 1, 1 },
+	{ 61, K_BIGBOO, SPIKY | HAZARD, "teresa", "teresaA", NULL, 8, -8, 0, 44, 44, .5f, 4.65f, 1 },
 };
-#define KINDS (int)(sizeof K / sizeof *K)
+#define K g_critkind
+#define KINDS (int)(sizeof g_critkind / sizeof *g_critkind)
 
-static int nyb(const u8 *set, int n)
+#define nyb crit_nyb
+int crit_nyb(const u8 *set, int n)
 {
 	u8 b = set[(n - 1) / 2];
 	return n & 1 ? b >> 4 : b & 15;
@@ -80,6 +99,16 @@ static Critter *add(Critters *s, int kind, float x, float y)
 	if (!c)
 		return NULL;
 	*c = (Critter){ .kind = (u8)kind, .alive = true, .left = true, .x = x, .y = y, .ox = x, .oy = y, .size = 1 };
+	return c;
+}
+
+Critter *crit_add(Critters *s, int type, float x, float y)
+{
+	Critter *c = add(s, kind_of(type), x, y);
+	if (c) {
+		c->active = true;
+		c->vx = -K[c->kind].speed * U;
+	}
 	return c;
 }
 
@@ -127,6 +156,8 @@ void critters_init(Critters *s, const Level *lv)
 			break;
 		}
 		default:
+			if (K[k].how >= K_MOLE)
+				beast_init(s, c, NULL);
 			break;
 		}
 	}
@@ -174,6 +205,8 @@ static void pillar_way(int type, float *dx, float *dy)
 static void box_of(const Critter *c, float *x0, float *y0, float *x1, float *y1)
 {
 	int type = K[c->kind].type;
+	if (K[c->kind].how >= K_MOLE && beast_box(c, x0, y0, x1, y1))
+		return;
 	float hw = K[c->kind].hw * U, hh = K[c->kind].hh * U, cy = K[c->kind].cy * U;
 	if (K[c->kind].how == K_FUZZY && c->size > 1)
 		hw = hh = 25 * U;
@@ -202,7 +235,8 @@ static bool ceiling_at(const CollMap *m, float x, float y)
 }
 
 // Walks, turns at walls (and edges), falls. True when it stands on something.
-static bool walk(Critter *c, CollMap *m, float bounce)
+#define walk crit_walk
+bool crit_walk(Critter *c, CollMap *m, float bounce)
 {
 	float hw = K[c->kind].hw * U * 0.75f, h = K[c->kind].hh * 2 * U - 2;
 	if (c->vy >= 0 && c->vy <= 1.0f)
@@ -220,7 +254,8 @@ static bool walk(Critter *c, CollMap *m, float bounce)
 	return true;
 }
 
-static float side_of(const Critter *c, const Player *p) { return p->x < c->x ? -1.0f : 1.0f; }
+#define side_of crit_side
+float crit_side(const Critter *c, const Player *p) { return p->x < c->x ? -1.0f : 1.0f; }
 
 static void ball_step(Critter *c, CollMap *m, const Player *p)
 {
@@ -291,11 +326,12 @@ static void lying_step(Critter *c, CollMap *m)
 }
 
 // Knocked out: plants burst, the others fly off.
-static void knock(Critter *c, float dir)
+#define knock crit_knock
+void crit_knock(Critter *c, float dir)
 {
 	int how = K[c->kind].how;
 	c->alive = false;
-	if (how == K_STILL || how == K_PIRANHA_WALK) {
+	if (how == K_STILL || how == K_PIRANHA_WALK || how == K_SPOUT) {
 		shout(SFX_PLANT_DOWN, FX_BURST, 0, c->x, c->y - K[c->kind].cy * U);
 		return;
 	}
@@ -550,6 +586,7 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 {
 	u32 ev = 0;
 	s->clock++;
+	s->spr = spr;
 	int n = s->n;
 	for (int i = 0; i < n; i++) {
 		Critter *c = &s->c[i];
@@ -569,10 +606,13 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 		c->tick++;
 		if (c->grace > 0)
 			c->grace--;
-		step(s, c, m, p, spr);
+		if (how >= K_MOLE)
+			ev |= beast_step(s, c, spr, m, p, cam_x);
+		else
+			step(s, c, m, p, spr);
 		if (c->y > (float)(m->h * TILE_PX + 400) && how != K_PILLAR)
 			c->alive = false;
-		if (!c->alive || (how == K_ICICLE && c->state >= 3))
+		if (!c->alive || (how == K_ICICLE && c->state >= 3) || (how >= K_MOLE && beast_away(c)))
 			continue;
 
 		float x0, y0, x1, y1;
@@ -618,7 +658,8 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 			ev |= PLAYER_EV_STOMP;
 			shout(p->pound ? SFX_POUNDED : how == K_BONES ? SFX_BONES : how == K_MECHA ? SFX_MECHA : how == K_SPLIT ? (K[c->kind].type == 199 ? SFX_SPLIT_L : SFX_SPLIT_M) : SFX_STOMP, -1, 0, c->x, c->y);
 			shout_nth(p->ride ? SFX_YOSHI_STOMP_1 : SFX_STOMP_1, spr->stomps++, FX_HIT, p->x, p->y);
-			stomped(s, c, spr);
+			if (how < K_MOLE || !beast_stomped(s, c, spr, p))
+				stomped(s, c, spr);
 		} else if (p->invuln == 0 && p->star == 0) {
 			ev |= PLAYER_EV_HURT;
 		}
@@ -627,7 +668,7 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 	for (int i = 0; i < s->n; i++)
 		fuse |= s->c[i].alive && K[s->c[i].kind].how == K_BOMB && s->c[i].state == 1 && fabsf(s->c[i].x - cam_x - 200) < 260;
 	audio_sfx_while(SFX_FUSE, fuse);
-	return ev;
+	return ev | beasts_shots(s, spr, m, p, cam_x);
 }
 
 bool critters_bomb(const Critter *c) { return K[c->kind].how == K_BOMB; }
@@ -637,12 +678,14 @@ int critters_freeze(Critters *s, float x, float y, float r, FrozenBox *box)
 	for (int i = 0; i < s->n; i++) {
 		Critter *c = &s->c[i];
 		int how = K[c->kind].how;
-		if (!c->alive || !c->active || c->frozen || (how == K_ICICLE && c->state >= 3))
+		if (!c->alive || !c->active || c->frozen || (how == K_ICICLE && c->state >= 3) || (how >= K_MOLE && beast_away(c)))
 			continue;
 		float x0, y0, x1, y1;
 		box_of(c, &x0, &y0, &x1, &y1);
 		if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1)
 			continue;
+		if (how == K_WIGGLER || how == K_POKEY || how == K_LAKITU || how == K_CROW)
+			return FREEZE_NOTHING;
 		if ((K[c->kind].flags & HAZARD) || how == K_FUZZY || (how == K_BOMB && c->state == 2) || y1 - y0 > 80)
 			return FREEZE_NOTHING;
 		*box = (FrozenBox){ (x0 + x1) / 2, y1, c->x, c->y, fmaxf((x1 - x0) / 2 + 3, 15), fmaxf(y1 - y0 + 6, 30),
@@ -656,7 +699,7 @@ bool critters_hit(Critters *s, float x, float y, float r)
 {
 	for (int i = 0; i < s->n; i++) {
 		Critter *c = &s->c[i];
-		if (!c->alive || !c->active || c->frozen || (K[c->kind].how == K_ICICLE && c->state >= 3))
+		if (!c->alive || !c->active || c->frozen || (K[c->kind].how == K_ICICLE && c->state >= 3) || (K[c->kind].how >= K_MOLE && beast_away(c)))
 			continue;
 		float x0, y0, x1, y1;
 		box_of(c, &x0, &y0, &x1, &y1);
@@ -668,6 +711,8 @@ bool critters_hit(Critters *s, float x, float y, float r)
 		}
 		else if (K[c->kind].how == K_BOMB)
 			c->state = c->state ? c->state : 1;      // lights it
+		else if (K[c->kind].how >= K_MOLE && beast_hit(s, c, s->spr, y))
+			;
 		else if (!(K[c->kind].flags & (FIREPROOF | HAZARD))) {
 			knock(c, x < c->x ? 1.0f : -1.0f);
 			shout(SFX_DOWN, FX_HIT, 0, x, y);
@@ -707,13 +752,15 @@ void critters_preload(const Critters *s)
 	static const float none[1][2];
 	for (int i = 0; i < s->n; i++) {
 		const Critter *c = &s->c[i];
+		if (K[c->kind].how >= K_MOLE)
+			beast_preload(c);
 		act3d_copies(K[c->kind].arc, model_of(c), K[c->kind].anim, none, 0, 0, 0);
 		if (K[c->kind].how == K_SWOOP)
 			act3d_copies("basabasa", "basabasa_fly", "fly", none, 0, 0, 0);
 	}
 }
 
-void critters_draw(const Critters *s, float cam_x, float cam_y)
+static void draw_pass(const Critters *s, float cam_x, float cam_y, bool back)
 {
 	for (int i = 0; i < s->n; i++) {
 		const Critter *c = &s->c[i];
@@ -724,6 +771,12 @@ void critters_draw(const Critters *s, float cam_x, float cam_y)
 		box_of(c, &x0, &y0, &x1, &y1);
 		if (x1 < cam_x - 60 || x0 > cam_x + view_w() + 60 || y1 < cam_y - 60 || y0 > cam_y + view_h() + 60)
 			continue;
+		if (back != (how == K_WRENCH && c->alive))      // down in their holes
+			continue;
+		if (how >= K_MOLE) {
+			beast_draw(s, c, cam_x, cam_y);
+			continue;
+		}
 		float x = c->x - cam_x, y = c->y - cam_y, yaw = c->left ? -45 : 45, roll = c->roll;
 		float scale = K[c->kind].scale * c->size, tick = (float)c->tick * K[c->kind].rate;
 		const char *anim = K[c->kind].anim;
@@ -797,4 +850,16 @@ void critters_draw(const Critters *s, float cam_x, float cam_y)
 		act3d_actor(K[c->kind].arc, model_of(c), anim, x, y, scale, yaw + c->fall.yaw, roll, tick, once);
 		act3d_tumble(0, 0, 0);
 	}
+	if (!back)
+		beasts_draw_shots(s, cam_x, cam_y);
+}
+
+void critters_draw(const Critters *s, float cam_x, float cam_y)
+{
+	draw_pass(s, cam_x, cam_y, false);
+}
+
+void critters_draw_back(const Critters *s, float cam_x, float cam_y)
+{
+	draw_pass(s, cam_x, cam_y, true);
 }
