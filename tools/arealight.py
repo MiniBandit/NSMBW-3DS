@@ -20,13 +20,22 @@ def ramp(kind, d):
     return 1 - (t - 1) ** 2 if curve == 5 else t ** (1 << curve)
 
 
-def scene_lights(blob):
+def scene_lights(blob, down=0.0):
+    """down: how far (radians) the camera looks down. What a light's direction is measured
+    in (0x802c9c40): 0 the world, 1 the camera's heading, 2 the camera, 3 always from the
+    camera, 4 always from straight behind (a glow around the edge)."""
     n, amb = struct.unpack_from(">HH", blob, 0x10)
     lights = []
     for i in range(n):
         o = HEAD + i * LIGHT
         flags = struct.unpack_from(">H", blob, o + 0x16)[0]
         pos = np.array(struct.unpack_from(">3f", blob, o + 0x18)) - struct.unpack_from(">3f", blob, o + 0x24)
+        space = blob[o + 0x12]
+        if space == 0:
+            c, s = np.cos(down), np.sin(down)
+            pos = np.array([pos[0], pos[1] * c - pos[2] * s, pos[1] * s + pos[2] * c])
+        elif space >= 3:
+            pos = np.array([0, 0, 1.0 if space == 3 else -1.0])
         power = struct.unpack_from(">f", blob, o + 0x30)[0]
         rgb = np.array(list(blob[o + 0x34:o + 0x37])) / 255 * power
         lights.append((bool(flags & 1) and bool(flags & 0x20), pos / max(np.linalg.norm(pos), 1e-6), rgb))

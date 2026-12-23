@@ -419,6 +419,23 @@ static float tev_run(const Brres *b, size_t mo, int ntex, const GxState *g, int 
 	return r < 0 ? 0 : r > 1 ? 1 : r;
 }
 
+static BrOver *add_over(const Brres *b, size_t mo, const GxState *g, int map, int coord, const char *nm, bool mul, BrMaterial *mt)
+{
+	BrOver *o = &mt->over[mt->nover++];
+	size_t t = mo + (size_t)s32(b, mo + 0x30) + 0x34 * (size_t)map, srt = mo + 0x1B0 + 0x14 * (size_t)map;
+	snprintf(o->tex, sizeof o->tex, "%s", nm);
+	if (s32(b, t + 4))
+		name_at(b, t + (size_t)s32(b, t + 4), o->pal, sizeof o->pal);
+	o->layer = map;
+	o->wrap_s = (int)u32(b, t + 0x18);
+	o->wrap_t = (int)u32(b, t + 0x1C);
+	o->uvset = g->texsrc[coord] >= 5 ? g->texsrc[coord] - 5 : 0;
+	o->mul = mul;
+	for (int k = 0; k < 5; k++)
+		o->tsrt[k] = f32(b, srt + (size_t)k * 4);
+	return o;
+}
+
 // Further pictures over the first one, stage by stage, as water and lava have them:
 // either recoloured, kept aside and multiplied with, or added. Stops at anything else.
 static void read_overs(const Brres *b, size_t mo, int ntex, const GxState *g, int ns, int first, BrMaterial *mt)
@@ -430,30 +447,22 @@ static void read_overs(const Brres *b, size_t mo, int ntex, const GxState *g, in
 		for (int i = 0; i < 4; i++)
 			in[i] = (int)(c >> (12 - 4 * i)) & 15;
 		char nm[40];
-		if (map < 0 || map >= ntex || !layer_name(b, mo, map, nm, sizeof nm) || in[2] != 8)
+		if (map < 0 || map >= ntex || !layer_name(b, mo, map, nm, sizeof nm) || (in[2] != 8 && in[1] != 8))
 			return;
-		bool mul = false;
+		// a glow is simply times the next one (World 9's northern lights)
+		bool direct = mt->blend && mt->bdst == 1 && (c & 0xFFFF) == 0xF80F && !dst, mul = direct;
 		if (dst && in[3] == 15 && s + 1 < ns) {
 			uint32_t n = (uint32_t)g->bp[0xC0 + 2 * (s + 1)];
 			mul = (n >> 12 & 15) == 15 && (n >> 8 & 15) == (uint32_t)dst * 2 && (n >> 4 & 15) == 0 && (n & 15) == 15;
 		}
+		if (in[2] != 8 && !mul)
+			return;
 		if (!mul && (dst || in[3] != 0))
 			return;
-		for (int i = 0; i < 2; i++)               // plain colours only
+		for (int i = 0; i < 2 && in[2] == 8; i++) // plain colours only
 			if (!(in[i] == 15 || in[i] == 14 || in[i] == 2 || in[i] == 4 || in[i] == 6))
 				return;
-		BrOver *o = &mt->over[mt->nover++];
-		size_t t = mo + (size_t)s32(b, mo + 0x30) + 0x34 * (size_t)map, srt = mo + 0x1B0 + 0x14 * (size_t)map;
-		snprintf(o->tex, sizeof o->tex, "%s", nm);
-		if (s32(b, t + 4))
-			name_at(b, t + (size_t)s32(b, t + 4), o->pal, sizeof o->pal);
-		o->layer = map;
-		o->wrap_s = (int)u32(b, t + 0x18);
-		o->wrap_t = (int)u32(b, t + 0x1C);
-		o->uvset = g->texsrc[(od >> 3) & 7] >= 5 ? g->texsrc[(od >> 3) & 7] - 5 : 0;
-		o->mul = mul;
-		for (int k = 0; k < 5; k++)
-			o->tsrt[k] = f32(b, srt + (size_t)k * 4);
+		BrOver *o = add_over(b, mo, g, map, (int)(od >> 3) & 7, nm, mul, mt);
 		for (int ch = 0; ch < 3; ch++) {
 			float lo = tev_rgb(g, c, (int)(ks & 31), ch, 0), hi = tev_rgb(g, c, (int)(ks & 31), ch, 1);
 			if (!mul)                             // what it adds everywhere is in the first one's colours
@@ -461,8 +470,36 @@ static void read_overs(const Brres *b, size_t mo, int ntex, const GxState *g, in
 			o->rgb[0][ch] = (uint8_t)(lo * 255.0f + 0.5f);
 			o->rgb[1][ch] = (uint8_t)(hi * 255.0f + 0.5f);
 		}
-		s += mul;
+		s += mul && !direct;
 	}
+}
+
+// World 9's sky: from C0 to C1 by the vertices' colour c, plus clouds * c, plus the
+// stars. The same as (clouds + C1 - C0) * c + (C0 + stars), so two pictures will do.
+static bool read_space(const Brres *b, size_t mo, int ntex, const GxState *g, BrMaterial *mt)
+{
+	uint32_t od = (uint32_t)g->bp[0x28];
+	int stars = (int)(od & 7), clouds = (int)(od >> 12) & 7;
+	char nm[40];
+	if (stars >= ntex || clouds >= ntex || stars == clouds || !layer_name(b, mo, clouds, nm, sizeof nm) ||
+	    !layer_name(b, mo, stars, nm, sizeof nm))
+		return false;
+	mt->ramp = true;
+	for (int ch = 0; ch < 3; ch++) {
+		float base = (float)g->reg[1][ch] / 255.0f, d = fmaxf((float)g->reg[2][ch] / 255.0f - base, 0);
+		mt->vtx_gain[ch] = 1 + d;
+		mt->ramp_rgb[0][ch] = (uint8_t)(d / (1 + d) * 255.0f + 0.5f);
+		mt->ramp_rgb[1][ch] = 255;
+	}
+	mt->on_screen = true;
+	mt->uvset = g->texsrc[(od >> 15) & 7] >= 5 ? g->texsrc[(od >> 15) & 7] - 5 : 0;
+	mt->layer = clouds;
+	add_over(b, mo, g, stars, (int)(od >> 3) & 7, nm, false, mt);
+	for (int ch = 0; ch < 3; ch++) {
+		mt->over[0].rgb[0][ch] = (uint8_t)g->reg[1][ch];
+		mt->over[0].rgb[1][ch] = 255;
+	}
+	return true;
 }
 
 // Can the layers the shader reads be blended ahead of time? They must be
@@ -493,6 +530,55 @@ static bool can_mix(const Brres *b, size_t mo, int ntex, const GxState *g, int n
 	return pics > 1;
 }
 
+// Which light map a layer is (tools/lightmaps.py: NAMES), 1 up; 0: none.
+static int light_map(const char *nm)
+{
+	static const char *const N[] = { "01m", "02m", "01mo", "02mo", "03mo", "04mo", "01p", "02p", "01e", "02e",
+	                                 "03e", "04e", "05e", "06e", "01b", "02b", "03b", "04b", "01i", "02i" };
+	for (unsigned i = 0; !strncmp(nm, "lm_", 3) && i < sizeof N / sizeof *N; i++)
+		if (!strcmp(nm + 3, N[i]))
+			return (int)i + 1;
+	return 0;
+}
+
+// How the shader uses its light maps. Three ways are in the game's files: light * colour
+// * picture and then the shine towards the colour; picture * light + shine; (light +
+// colour) * picture + shine.
+static void read_lights(const Brres *b, size_t mo, int ntex, const GxState *g, int ns, BrMaterial *mt)
+{
+	for (int s = 0; s < ns; s++) {
+		uint32_t c = (uint32_t)g->bp[0xC0 + 2 * s], od = (uint32_t)g->bp[0x28 + s / 2] >> (12 * (s & 1));
+		uint32_t ks = (uint32_t)g->bp[0xF6 + s / 2] >> (4 + 10 * (s & 1));
+		int map = (od >> 6) & 1 ? (int)(od & 7) : -1, in[4];
+		for (int i = 0; i < 4; i++)
+			in[i] = (int)(c >> (12 - 4 * i)) & 15;
+		char nm[40];
+		if (map < 0 || map >= ntex || layer_name(b, mo, map, nm, sizeof nm))
+			continue;
+		int l = light_map(nm);
+		if (!l)
+			continue;
+		bool shine = (nm[4] - '0') % 2 == 0;
+		if (!shine && in[1] == 8 && !mt->lm) {
+			mt->lm = (uint8_t)l;
+			mt->lm_how = in[2] == 12 && in[3] == 10;
+		} else if (shine && !mt->lm2) {
+			mt->lm_over = in[0] == 0 && in[1] == 10 && in[2] == 8;
+			if (!mt->lm_over && in[1] != 8)
+				continue;
+			mt->lm2 = (uint8_t)l;
+			mt->lm_tint = !mt->lm_over && in[2] == 10;
+			float k = mt->lm_over || in[2] == 12 || in[2] == 10 ? 1.0f : in[2] == 14 ? konst(g, (int)(ks & 31), 0)
+			        : in[2] < 8 ? (float)g->reg[in[2] / 2][in[2] & 1 ? 3 : 0] / 255.0f : 1.0f;
+			mt->lm_gain = (uint8_t)(fminf(fmaxf(k, 0), 1) * 255.0f + 0.5f);
+			for (int ch = 0; ch < 3 && in[3] == 14; ch++)
+				mt->lm_add[ch] = (uint8_t)(fminf(fmaxf(konst(g, (int)(ks & 31), ch), 0), 1) * 255.0f + 0.5f);
+		}
+	}
+	if (!mt->lm)
+		mt->lm2 = 0;
+}
+
 // Fills the shading fields of mt and returns the texture layer to draw, -1
 // when the material has no shader to read (or none of its layers is a picture).
 static int read_shader(const Brres *b, size_t mo, size_t lim, BrMaterial *mt, const int same_uv[8])
@@ -519,6 +605,7 @@ static int read_shader(const Brres *b, size_t mo, size_t lim, BrMaterial *mt, co
 	}
 	mt->fog = b->d[mo + 0x1E] == 1;
 	mt->zwrite = !g.have40 || (g.bp[0x40] & 16);
+	read_lights(b, mo, ntex, &g, ns, mt);
 
 	int stage = -1, layer = -1;
 	bool shiny = false;
@@ -551,6 +638,16 @@ static int read_shader(const Brres *b, size_t mo, size_t lim, BrMaterial *mt, co
 	}
 	// "1 darkened towards the vertex colour by its alpha": blob shadows
 	mt->darken = ((uint32_t)g.bp[0xC0] >> 4 & 0xFFF) == 0xCAB;
+	uint32_t first = (uint32_t)g.bp[0xC0] & 0xFFFF, second = (uint32_t)g.bp[0xC2] & 0xFFFF;
+	if (stage < 0 && ns == 2 && first == 0x24AF && second == 0x60BF) {
+		// World 7's sky: from C0 to C1 by the vertices' colour, and to C2 by their alpha
+		mt->grad = true;
+		for (int i = 0; i < 9; i++)
+			mt->grad_rgb[i / 3][i % 3] = (uint8_t)g.reg[1 + i / 3][i % 3];
+		return -2;
+	}
+	if (ns == 2 && first == 0x24AF && second == 0x18A0 && read_space(b, mo, ntex, &g, mt))
+		return mt->layer;
 	if (stage < 0) {
 		// no picture, only light maps over plain colours (clouds)
 		for (int ch = 0; ch < 3; ch++)
@@ -823,6 +920,17 @@ static void vert_color(const Brres *b, const BrMaterial *mt, size_t co, int i, u
 		if (mt->vtx_rgb) memcpy(c, v, 3);
 		if (mt->vtx_a) c[3] = v[3];
 	}
+	if (mt->grad) {
+		for (int k = 0; k < 3; k++) {
+			int near = mt->grad_rgb[0][k] + (mt->grad_rgb[1][k] - mt->grad_rgb[0][k]) * c[k] / 255;
+			out[k] = (uint8_t)(mt->grad_rgb[2][k] + (near - mt->grad_rgb[2][k]) * c[3] / 255);
+		}
+		out[3] = 255;
+		return;
+	}
+	for (int k = 0; k < 3; k++)
+		if (mt->vtx_gain[k] > 0)
+			c[k] = (uint8_t)fminf((float)c[k] * mt->vtx_gain[k], 255);
 	if (mt->darken) {
 		for (int k = 0; k < 3; k++) c[k] = (uint8_t)(255 - (255 - c[k]) * c[3] / 255);
 		c[3] = 255;
@@ -1348,6 +1456,10 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 						src[vn * 3] = x; src[vn * 3 + 1] = y; src[vn * 3 + 2] = z;
 						{
 							const float *ts = m->mats[draws[di].mat].tsrt;
+							if (mt->on_screen) {       // as the map's camera sees it back there, 28 degrees down
+								u = x / 1848.0f + 0.5f;
+								v = 0.5f - (y * 0.883f - z * 0.469f) / 1109.0f;
+							}
 							u = u * ts[0] + ts[3]; v = v * ts[1] + ts[4];
 						}
 						uv[vn * 2] = u; uv[vn * 2 + 1] = v;
@@ -1380,7 +1492,10 @@ BrModel *brmodel_load(const Brres *b, const char *name)
 		BrMaterial *mt = &m->mats[i];
 		int keep = 0;
 		for (int k = 0; k < mt->nover; k++)
-			if (fit_solve(&fits[i * 2 + k], mt->over[k].fit))
+			if (mt->on_screen) {
+				memcpy(mt->over[k].fit, (float[6]){ mt->tsrt[0] > 0 ? 1 / mt->tsrt[0] : 1, 0, 0, 0, mt->tsrt[1] > 0 ? 1 / mt->tsrt[1] : 1, 0 }, sizeof mt->over[k].fit);
+				keep = k + 1;
+			} else if (fit_solve(&fits[i * 2 + k], mt->over[k].fit))
 				mt->over[keep++] = mt->over[k];
 		mt->nover = keep;
 	}

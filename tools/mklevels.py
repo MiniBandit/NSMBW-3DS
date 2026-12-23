@@ -36,6 +36,7 @@ from lz11 import decompress
 from host import patiently, workers
 import rails
 import arealight
+import lightmaps
 from course import parse_bgdat, slot_of, obj_of, zone_backgrounds, zone_themes, read_fog, layer_fog, shown_model
 from render_bg import (tileset_names, load_objects, is_slope, expand,
                        expand_slope, STAGE_DIR, TEX_DIR, CELL, TILE, BORDER,
@@ -667,6 +668,7 @@ def main():
     if args.only:
         courses = [c for c in courses if re.search(args.only, c)]
     arealight.write(os.path.join(os.path.dirname(STAGE_DIR), "Env", "Env_course.arc"), os.path.join(outdir, "light.bin"))
+    lightmaps.write(os.path.join(os.path.dirname(STAGE_DIR), "Env"), os.path.join(outdir, "lmap.bin"))
     render_hills(pngdir)
     render_goal(pngdir)
     index = []

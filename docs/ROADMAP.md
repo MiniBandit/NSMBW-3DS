@@ -80,7 +80,8 @@ seen on a real 3DS.
 - [ ] 45 exits that leave the course, and the odd one in 05-02 area 2
 - [ ] Coins stay collected when an area is entered again
 - [ ] The sky line in 6-2
-- [ ] Scene lighting (`light/*.blight`), and the slow drift of the water, lava and poison pictures
+- [x] Scene lighting: the game's own light maps, made from its lights (`Env/*.blight`, `*.blmap`)
+- [ ] The slow drift of the water, lava and poison pictures
 - [ ] Bosses checked against the game: Kamek, Bowser Jr., Bowser and the castle bosses
 
 ## Player
@@ -102,6 +103,7 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 
 ## World map
 
+- [x] The game's camera lens, light, skies, start pad and faint roads on all nine maps
 - [ ] View Map
 - [ ] 3D world-select screen
 - [ ] Enemies that walk the map and their battles

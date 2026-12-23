@@ -99,6 +99,52 @@ int main(void)
 	assert(run(&m) == 0 && m.ramp && m.ramp_rgb[0][0] == 0 && m.ramp_rgb[0][1] == 157 && m.ramp_rgb[0][2] == 255);
 	assert(m.ramp_rgb[1][0] == 255 && m.ramp_rgb[1][1] == 255 && m.ramp_rgb[1][2] == 255);
 
+	// a building: picture * colour, shine * colour on top of light * that
+	const char *house[] = { "house", "lm_01mo", "lm_02mo" };
+	start(3, 3, house);
+	bp(0xC0, 3 << 22 | col(Z, T, R, Z)); bp(0xC1, alp(AZ, AZ, AZ, AR));
+	bp(0xC2, col(Z, T, R, Z)); bp(0xC4, col(Z, T, 6, P));
+	bp(0x28, 0x40 | (0x40 | 2 << 3 | 2) << 12); bp(0x29, 0x40 | 1 << 3 | 1);
+	assert(run(&m) == 0 && m.lm == 3 && m.lm2 == 4 && m.lm_tint && !m.lm_over && m.lm_gain == 255);
+
+	// a sky without a picture: the vertices' colour and alpha pick from three colours
+	start(2, 0, sky);
+	bp(0xC0, col(C0, C1, R, Z)); bp(0xC1, alp(AR, AZ, AZ, AZ));
+	bp(0xC2, col(6, P, RA, Z)); bp(0xC3, alp(AZ, AZ, AZ, AP));
+	at = DL;
+	bp(0xE2, 11); bp(0xE3, 159 << 12 | 197); bp(0xE4, 162); bp(0xE5, 246 << 12 | 255); bp(0xE6, 254); bp(0xE7, 248 << 12 | 255);
+	assert(run(&m) == -2 && m.grad && m.grad_rgb[0][1] == 159 && m.grad_rgb[1][0] == 162 && m.grad_rgb[2][2] == 255);
+	Brres none = { 0 };
+	uint8_t c[4];
+	memcpy(m.color, (uint8_t[4]){ 0, 0, 0, 255 }, 4);
+	vert_color(&none, &m, 0, 0, c);
+	assert(c[0] == 11 && c[1] == 159 && c[2] == 197 && c[3] == 255);
+	memcpy(m.color, (uint8_t[4]){ 9, 9, 9, 0 }, 4);
+	vert_color(&none, &m, 0, 0, c);
+	assert(c[0] == 254 && c[1] == 248 && c[2] == 255 && c[3] == 255);
+
+	// space: stars over clouds that show as much as the vertices are bright
+	const char *space[] = { "clouds", "stars" };
+	start(2, 2, space);
+	bp(0xC0, col(C0, C1, R, Z)); bp(0xC2, col(1, T, R, P));
+	bp(0x28, (0x40 | 1 << 3 | 1) | 0x40 << 12);
+	at = DL;
+	bp(0xE2, 30); bp(0xE3, 67 << 12 | 88); bp(0xE4, 226); bp(0xE5, 132 << 12 | 145);
+	assert(run(&m) == 0 && m.on_screen && m.ramp && m.nover == 1 && !m.over[0].mul && !strcmp(m.over[0].tex, "stars"));
+	assert(m.over[0].rgb[0][0] == 30 && m.over[0].rgb[1][0] == 255 && m.vtx_gain[0] > 1.7f && m.vtx_gain[0] < 1.8f);
+
+	// a glow times another picture, only where it is added to what is behind
+	const char *glow[] = { "glow", "rainbow" };
+	for (int adds = 0; adds < 2; adds++) {
+		start(2, 2, glow);
+		bp(0xC0, col(C0, C1, T, Z)); bp(0xC2, col(Z, T, P, Z)); bp(0x28, 0x40 | (0x40 | 1 << 3 | 1) << 12);
+		w32(MO + 0x1B0, 0x3F800000); w32(MO + 0x1B4, 0x3F800000); w32(MO + 0x1C4, 0x3F800000);
+		w32(MO + 0x1C8, 0x3F800000); w32(MO + 0x1CC, 0x42700000);        // turned by 60 degrees
+		at = DL;
+		bp(0x41, adds ? 0x3421 : 0x34A1); bp(0xE2, 255); bp(0xE3, 88 << 12 | 80); bp(0xE4, 108); bp(0xE5, 224 << 12 | 225);
+		assert(run(&m) == 0 && m.ramp && m.nover == adds && (!adds || m.over[0].mul));
+	}
+
 	// too short to hold a shader: left to the old rules
 	Brres b = { 0 };
 	b.d = f; b.n = 0x40;

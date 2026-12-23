@@ -42,6 +42,7 @@ struct R3DModel {
 	GpuTex *tex[MAX_TEX];       // shared with the other models out of the same file
 	int ntex;
 	int mat_tex[64];            // per material: index into tex, -1 none
+	bool faint[64];             // per material: hardly to be seen (r3d_faint_material)
 	bool hidden[64];            // per material: not drawn (r3d_hide_material)
 	bool ball;                  // r3d_ball has been here
 	bool layers;                // r3d_layers: the pictures over the first ones are drawn too,
@@ -82,6 +83,7 @@ static shaderProgram_s g_skin_prog;
 static C3D_AttrInfo g_attr;
 static int g_uproj, g_utint, g_ulight, g_ushade;   // of the program in use
 static struct { int proj, tint, light, shade; } g_u, g_skin_u;
+static int g_uenv;                                 // too: the light maps
 static int g_uuv;                                  // only in the other one
 static int g_uuvm, g_ubones;                       // only in the skinning one
 static u32 g_frame = 1;
@@ -89,6 +91,12 @@ static C3D_Mtx g_proj;
 static C3D_Mtx g_vp;            // perspective view-projection (r3d_begin_world)
 static GPU_TESTFUNC g_depthfn = GPU_GEQUAL;
 static bool g_ok;
+static bool g_film;             // the skinning program is in use: no light maps
+static float g_face[2][3];      // which way right and up are for the model being drawn
+static float g_right[3], g_up[3];   // and in the world (r3d_begin_world)
+static const BrMaterial *g_lit; // whose light maps are set, NULL: none
+static void lights_off(void);
+static void lights_free(void);
 static bool g_scenery;          // drawing scenery: light per material (set_light)
 static GpuTex g_white;
 
@@ -115,6 +123,7 @@ bool r3d_init(void)
 	g_u.light = shaderInstanceGetUniformLocation(g_prog.vertexShader, "light");
 	g_u.shade = shaderInstanceGetUniformLocation(g_prog.vertexShader, "shade");
 	g_uuv = shaderInstanceGetUniformLocation(g_prog.vertexShader, "uvm");
+	g_uenv = shaderInstanceGetUniformLocation(g_prog.vertexShader, "env");
 	g_skin_dvlb = DVLB_ParseFile((u32 *)(void *)skin_shbin, skin_shbin_size);
 	if (g_skin_dvlb) {
 		shaderProgramInit(&g_skin_prog);
@@ -215,6 +224,7 @@ void r3d_exit(void)
 	if (!g_ok)
 		return;
 	blob_exit();
+	lights_free();
 	if (g_white.ok)
 		C3D_TexDelete(&g_white.tex);
 	g_white.ok = false;
@@ -263,7 +273,11 @@ static void begin_common(void)
 	C2D_Flush();
 	C3D_BindProgram(&g_prog);
 	g_uproj = g_u.proj, g_utint = g_u.tint, g_ulight = g_u.light, g_ushade = g_u.shade;
+	g_film = false;
+	g_lit = NULL;
 	uv_plain();
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uenv, 0, 0, 0, 0);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uenv + 1, 0, 0, 0, 0);
 	C3D_SetAttrInfo(&g_attr);
 	C3D_CullFace(g_one_side ? GPU_CULL_BACK_CCW : GPU_CULL_NONE);
 	C3D_TexEnv *env = C3D_GetTexEnv(0);
@@ -307,6 +321,10 @@ void r3d_begin_world(int w, int h, const float eye[3], const float at[3], float 
 	Mtx_LookAt(&view, FVec3_New(eye[0], eye[1], eye[2]), FVec3_New(at[0], at[1], at[2]),
 	           FVec3_New(0, 1, 0), false);
 	Mtx_Multiply(&g_vp, &proj, &view);
+	for (int i = 0; i < 3; i++) {
+		g_right[i] = i == 0 ? view.r[0].x : i == 1 ? view.r[0].y : view.r[0].z;
+		g_up[i] = i == 0 ? view.r[1].x : i == 1 ? view.r[1].y : view.r[1].z;
+	}
 	g_proj = g_vp;
 	g_depthfn = GPU_GREATER;
 }
@@ -505,6 +523,30 @@ static void halve(uint32_t *px, int w, int h)
 		}
 }
 
+// Which edges of a picture are clear all along: 1 left, 2 right, 4 top, 8 bottom.
+static int clear_edges(const uint32_t *px, int w, int h)
+{
+	int e = 15;
+	for (int y = 0; y < h; y++)
+		e &= ~((px[y * w] & 255 ? 1 : 0) | (px[y * w + w - 1] & 255 ? 2 : 0));
+	for (int x = 0; x < w; x++)
+		e &= ~((px[x] & 255 ? 4 : 0) | (px[(h - 1) * w + x] & 255 ? 8 : 0));
+	return e;
+}
+
+// Keeps them clear in a smaller size: a picture that ends there would draw them out in streaks.
+static void keep_edges(uint32_t *px, int w, int h, int e)
+{
+	for (int y = 0; y < h; y++) {
+		if (e & 1) px[y * w] &= ~255u;
+		if (e & 2) px[y * w + w - 1] &= ~255u;
+	}
+	for (int x = 0; x < w; x++) {
+		if (e & 4) px[x] &= ~255u;
+		if (e & 8) px[(h - 1) * w + x] &= ~255u;
+	}
+}
+
 static bool upload_tex(GpuTex *t, const char *name, const Brres *br, const BrMaterial *mt)
 {
 	int wrap_s = mt->wrap_s, wrap_t = mt->wrap_t;
@@ -543,11 +585,13 @@ static bool upload_tex(GpuTex *t, const char *name, const Brres *br, const BrMat
 			for (int x = 0; x < tw; x++)
 				src[y * tw + x] = lin[(y * h / th) * w + (x * w / tw)];
 	}
+	int edges = clear_edges(src, tw, th) & ((wrap_s ? 0 : 3) | (wrap_t ? 0 : 12));
 	// an old 3DS has no room for a whole scene's pictures: the big ones a size smaller
 	if (g_smaller && (tw >= 128 || th >= 128) && tw > 8 && th > 8) {
 		halve(src, tw, th);
 		tw >>= 1;
 		th >>= 1;
+		keep_edges(src, tw, th, edges);
 	}
 	// with mipmaps: map and background textures are drawn far below their size
 	// and shimmer without
@@ -559,6 +603,7 @@ static bool upload_tex(GpuTex *t, const char *name, const Brres *br, const BrMat
 				PROF(7, "halve", halve(src, lw, lh));
 				lw >>= 1;
 				lh >>= 1;
+				keep_edges(src, lw, lh, edges);
 			}
 			PROF(8, "swizzle", c3d_swizzle_rgba8(src, lw, lh, (u32 *)C3D_Tex2DGetImagePtr(&t->tex, l, NULL), lw, lh));
 		}
@@ -987,6 +1032,9 @@ static void build_model_matrix(C3D_Mtx *mv, const R3DModel *r, const R3DPlace *p
 // pre-rendered sprites.
 static void set_light(bool lit, float yaw_deg, float roll)
 {
+	static const float plain[2][3] = { { 1, 0, 0 }, { 0, 1, 0 } };
+	memcpy(g_face, plain, sizeof g_face);
+	g_lit = NULL;
 	g_scenery = !lit;
 	if (!lit) {
 		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ulight, -0.451f, 0.551f, 0.702f, 0);
@@ -1025,8 +1073,9 @@ static GPU_BLENDFACTOR gx_factor(int f, bool src)
 
 // What an area's light makes of the actors in it (tools/arealight.py).
 #define AREAS 32
-static float g_area_light[AREAS][5][3];
+static float g_area_light[AREAS][5][3] = { { { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 } } };
 static int g_area, g_nareas;
+static int g_lscene;             // whose light maps
 
 void r3d_area_light(int theme)
 {
@@ -1043,7 +1092,222 @@ void r3d_area_light(int theme)
 			fclose(f);
 	}
 	g_area = theme > 0 && theme < g_nareas ? theme : 0;
+	g_lscene = theme > 0 && theme < 23 ? theme : 0;
 }
+
+void r3d_world_light(int world)
+{
+	r3d_area_light(0);
+	if (world >= 1 && world <= 9)
+		g_lscene = 22 + world;
+}
+
+// ---- light maps
+//
+// The game lights nearly everything with small pictures of a lit ball (Env/*.arc), laid
+// over the model by where each face looks: one for the light, one for the shine.
+// tools/lightmaps.py makes them; a build from before that has none, and gets plain ones
+// with the same main light. Scenes: a course's theme, then the maps of worlds 1 to 9.
+#define LM_SIZE 32
+#define LM_MAPS 20
+#define LM_COURSES 23
+static struct { int scene, map; u32 used; C3D_Tex tex; } g_lm[40];
+static int g_nlm;
+static FILE *g_lm_file;
+static bool g_lm_looked;
+
+static void lights_free(void)
+{
+	for (int i = 0; i < g_nlm; i++)
+		C3D_TexDelete(&g_lm[i].tex);
+	g_nlm = 0;
+	if (g_lm_file)
+		fclose(g_lm_file);
+	g_lm_file = NULL;
+	g_lm_looked = false;
+}
+
+static bool read_light(int scene, int map, u8 *rgb)
+{
+	const size_t n = LM_SIZE * LM_SIZE * 3;
+	if (!g_lm_looked) {
+		g_lm_looked = true;
+		g_lm_file = data_fopen("romfs:/lv/lmap.bin");
+		struct { char id[4]; u16 n[3]; } h;
+		if (g_lm_file && (fread(&h, 1, 10, g_lm_file) != 10 || memcmp(h.id, "LMAP", 4) || h.n[0] != LM_COURSES + 9 ||
+		                  h.n[1] != LM_MAPS || h.n[2] != LM_SIZE)) {
+			fclose(g_lm_file);
+			g_lm_file = NULL;
+		}
+		demo_log("light maps: %s", g_lm_file ? "the game's" : "plain");
+	}
+	return g_lm_file && !fseek(g_lm_file, (long)(10 + (size_t)(scene * LM_MAPS + map) * n), SEEK_SET) &&
+	       fread(rgb, 1, n, g_lm_file) == n;
+}
+
+// base + key * how far a face looks along d
+typedef struct { float base[3], key[3], d[3]; } PlainLight;
+
+static void plain_light(int scene, int map, u8 *rgb)
+{
+	static const PlainLight course[3][2] = {
+		{ { { .46f, .46f, .46f }, { .40f, .40f, .40f }, { .45f, .60f, .66f } },
+		  { { .20f, .22f, .21f }, { -.27f, -.29f, -.29f }, { -.15f, 0, .99f } } },
+		{ { { .48f, .48f, .48f }, { .55f, .55f, .55f }, { -.45f, .45f, .77f } },
+		  { { .06f, .06f, .06f }, { .16f, .16f, .16f }, { -.60f, .60f, .53f } } },
+		{ { { .50f, .54f, .55f }, { .41f, .54f, .53f }, { .30f, .60f, .74f } },
+		  { { .02f, .02f, .01f }, { .21f, .21f, .22f }, { .75f, .60f, .28f } } } };
+	static const PlainLight world[3][2] = {
+		{ { { .61f, .60f, .62f }, { .45f, .44f, .37f }, { .45f, .45f, .77f } },
+		  { { .07f, .08f, .08f }, { .60f, .57f, .48f }, { .75f, .60f, .28f } } },
+		{ { { .68f, .65f, .69f }, { .37f, .38f, .32f }, { .60f, 0, .80f } },
+		  { { .10f, .11f, .11f }, { .58f, .56f, .48f }, { .90f, .30f, .32f } } },
+		{ { { .51f, .51f, .70f }, { .46f, .46f, .36f }, { .30f, .30f, .91f } },
+		  { { .06f, .06f, .06f }, { .16f, .16f, .16f }, { .60f, .60f, .53f } } } };
+	int kind = map < 2 ? 0 : map < 6 ? 1 : 2;
+	const PlainLight *l = scene < LM_COURSES ? &course[kind][map & 1] : &world[kind][map & 1];
+	static const float hot[3] = { 1, .62f, .55f }, even[3] = { 1, 1, 1 };
+	const float *c = scene == LM_COURSES + 7 && !(map & 1) ? hot : even;
+	if (scene < g_nareas && kind)            // the area's own colour, which every build has
+		c = g_area_light[scene][kind == 1 ? 0 : map < 8 ? 1 : map < 14 ? 2 : map < 18 ? 3 : 4];
+	for (int i = 0; i < LM_SIZE * LM_SIZE; i++) {
+		float x = ((float)(i % LM_SIZE) + 0.5f) * 2 / LM_SIZE - 1, y = 1 - ((float)(i / LM_SIZE) + 0.5f) * 2 / LM_SIZE;
+		float q = fmaxf(sqrtf(x * x + y * y), 1);
+		x /= q, y /= q;
+		float k = fmaxf(x * l->d[0] + y * l->d[1] + sqrtf(fmaxf(1 - x * x - y * y, 0)) * l->d[2], 0);
+		if (map & 1)
+			k *= k, k *= k;                  // a highlight is smaller than the light
+		for (int ch = 0; ch < 3; ch++)
+			rgb[i * 3 + ch] = (u8)(fminf(fmaxf((l->base[ch] + l->key[ch] * k) * c[ch], 0), 1) * 255.0f + 0.5f);
+	}
+}
+
+static C3D_Tex *light_tex(int map)
+{
+	int old = -1;
+	for (int i = 0; i < g_nlm; i++) {
+		if (g_lm[i].scene == g_lscene && g_lm[i].map == map) {
+			g_lm[i].used = g_frame;
+			return &g_lm[i].tex;
+		}
+		if (g_lm[i].used + 2 < g_frame && (old < 0 || g_lm[i].used < g_lm[old].used))
+			old = i;            // (the GPU may still be at the frame before)
+	}
+	if (g_nlm < (int)(sizeof g_lm / sizeof *g_lm) && C3D_TexInit(&g_lm[g_nlm].tex, LM_SIZE, LM_SIZE, GPU_RGB8)) {
+		old = g_nlm++;
+		C3D_TexSetFilter(&g_lm[old].tex, GPU_LINEAR, GPU_LINEAR);
+		C3D_TexSetWrap(&g_lm[old].tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+	}
+	if (old < 0)
+		return NULL;
+	static u8 rgb[LM_SIZE * LM_SIZE * 3];
+	if (!read_light(g_lscene, map, rgb))
+		plain_light(g_lscene, map, rgb);
+	u8 *px = g_lm[old].tex.data;
+	for (int i = 0; i < LM_SIZE * LM_SIZE; i++) {
+		int x = i % LM_SIZE, y = i / LM_SIZE, m = 0;     // 8x8 blocks, Z order inside
+		for (int b = 0; b < 3; b++)
+			m |= ((x >> b & 1) << (2 * b)) | ((y >> b & 1) << (2 * b + 1));
+		u8 *q = px + ((y / 8 * (LM_SIZE / 8) + x / 8) * 64 + m) * 3;
+		q[0] = rgb[i * 3 + 2], q[1] = rgb[i * 3 + 1], q[2] = rgb[i * 3];
+	}
+	C3D_TexFlush(&g_lm[old].tex);
+	g_lm[old].scene = g_lscene;
+	g_lm[old].map = map;
+	g_lm[old].used = g_frame;
+	return &g_lm[old].tex;
+}
+
+// Right and up of the picture in the model's own directions.
+static void light_faces(const float right[3], const float up[3])
+{
+	for (int k = 0; k < 2; k++) {
+		const float *v = k ? up : right;
+		float n = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+		for (int i = 0; i < 3; i++)
+			g_face[k][i] = n > 1e-6f ? v[i] / n : 0;
+	}
+	g_lit = NULL;
+}
+
+static void lights_off(void)
+{
+	for (int i = 1; i < 4; i++)
+		C3D_TexEnvInit(C3D_GetTexEnv(i));
+	C3D_TexEnv *env = C3D_GetTexEnv(0);
+	C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+	C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uenv, 0, 0, 0, 0);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uenv + 1, 0, 0, 0, 0);
+	for (int i = 2; i < 6; i += 2) {
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuv + i, 1, 0, 0, 0);
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuv + i + 1, 0, 1, 0, 0);
+	}
+	g_lit = NULL;
+}
+
+static bool same_light(const BrMaterial *a, const BrMaterial *b)
+{
+	return a->lm == b->lm && a->lm2 == b->lm2 && a->lm_how == b->lm_how && a->lm_over == b->lm_over &&
+	       a->lm_gain == b->lm_gain && a->lm_tint == b->lm_tint && !memcmp(a->lm_add, b->lm_add, 3) && a->add_rgb == b->add_rgb;
+}
+
+// Lays a material's light maps over it, as its shader does.
+static bool lights_on(const BrMaterial *mt)
+{
+	if (g_film || !mt->lm || mt->nover)
+		return false;
+	bool shine = mt->lm2 && (mt->lm_over || mt->lm_gain);
+	C3D_Tex *a = light_tex(mt->lm - 1), *b = shine ? light_tex(mt->lm2 - 1) : NULL;
+	if (!a)
+		return false;
+	C3D_TexBind(1, a);
+	if (b)
+		C3D_TexBind(2, b);
+	else if (g_white.ok)
+		C3D_TexBind(2, &g_white.tex);
+	if (g_lit && same_light(g_lit, mt))
+		return true;
+	lights_off();
+	g_lit = mt;
+	for (int i = 2; i < 6; i++)
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuv + i, 0, 0, 0, 0);
+	// a little inside the edge, where the ball's picture ends
+	const float k = 0.5f - 0.5f / LM_SIZE;
+	for (int i = 0; i < 2; i++)
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uenv + i, g_face[i][0] * k, g_face[i][1] * k, g_face[i][2] * k, 0.5f);
+	C3D_TexEnv *env = C3D_GetTexEnv(0);
+	if (mt->lm_how && !mt->add_rgb) {
+		C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE1, GPU_PRIMARY_COLOR, GPU_TEXTURE0);
+		C3D_TexEnvFunc(env, C3D_RGB, GPU_ADD_MULTIPLY);
+	} else {
+		if (mt->add_rgb)
+			C3D_TexEnvFunc(env, C3D_RGB, GPU_ADD);
+		env = C3D_GetTexEnv(1);
+		C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, GPU_TEXTURE1, 0);
+		C3D_TexEnvFunc(env, C3D_RGB, GPU_MODULATE);
+	}
+	if (b) {
+		env = C3D_GetTexEnv(2);
+		if (mt->lm_over) {
+			C3D_TexEnvSrc(env, C3D_RGB, GPU_PRIMARY_COLOR, GPU_PREVIOUS, GPU_TEXTURE2);
+			C3D_TexEnvFunc(env, C3D_RGB, GPU_INTERPOLATE);
+		} else {
+			C3D_TexEnvSrc(env, C3D_RGB, GPU_TEXTURE2, mt->lm_tint ? GPU_PRIMARY_COLOR : GPU_CONSTANT, GPU_PREVIOUS);
+			C3D_TexEnvFunc(env, C3D_RGB, GPU_MULTIPLY_ADD);
+			C3D_TexEnvColor(env, 0xFF000000u | (u32)mt->lm_gain * 0x010101u);
+		}
+	}
+	if (mt->lm_add[0] | mt->lm_add[1] | mt->lm_add[2]) {
+		env = C3D_GetTexEnv(3);
+		C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
+		C3D_TexEnvFunc(env, C3D_RGB, GPU_ADD);
+		C3D_TexEnvColor(env, 0xFF000000u | (u32)mt->lm_add[2] << 16 | (u32)mt->lm_add[1] << 8 | mt->lm_add[0]);
+	}
+	return true;
+}
+
+#define FAINT 0.25f          // a road that is not open yet
 
 // Texture, blending and depth for a part; false if it is not drawn at all.
 // pic: another picture than the material's own (index into tex), or -1.
@@ -1058,14 +1322,24 @@ static bool part_state_pic(R3DModel *r, int i, const float tint[4], bool *adding
 	C3D_Tex *tex = ti >= 0 ? &r->tex[ti]->tex : (g_white.ok ? &g_white.tex : NULL);
 	if (!tex)
 		return false;
-	if (g_scenery)      // only what the game lights with light maps
-		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ushade, mt->soft_light ? 0.76f : 1.0f, mt->soft_light ? 0.32f : 0.0f, 0, 0);
-	if (g_area) {
+	bool maps = lights_on(mt);
+	if (!maps && g_lit)
+		lights_off(), *adding = false;
+	const float *c = g_area_light[0][0];
+	if (maps || (!g_film && !mt->lm)) {      // the maps do it all, and without any the game leaves it as it is
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ushade, 1.0f, 0, 0, 0);
+	} else {
+		if (g_scenery)
+			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ushade, mt->soft_light ? 0.76f : 1.0f, mt->soft_light ? 0.32f : 0.0f, 0, 0);
+		else
+			C3D_FVUnifSet(GPU_VERTEX_SHADER, g_ushade, 0.62f, 0.48f, 0, 0);
 		static const char kinds[] = "opebi";
 		const char *k = mt->light ? strchr(kinds, mt->light) : NULL;
-		const float *c = k ? g_area_light[g_area][k - kinds] : g_area_light[0][0];
-		C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0] * c[0], tint[1] * c[1], tint[2] * c[2], tint[3]);
+		if (k && g_nareas)
+			c = g_area_light[g_area][k - kinds];
 	}
+	float solid = tint[3] * (pt->mat < 64 && r->faint[pt->mat] ? FAINT : 1.0f);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_utint, tint[0] * c[0], tint[1] * c[1], tint[2] * c[2], solid);
 	C3D_TexBind(0, tex);
 	// GX joins two compares; one of them is "always" (7) in practice
 	int cmp = mt->acomp0 != 7 ? mt->acomp0 : mt->acomp1, ref = mt->acomp0 != 7 ? mt->aref0 : mt->aref1;
@@ -1082,7 +1356,9 @@ static bool part_state_pic(R3DModel *r, int i, const float tint[4], bool *adding
 		src = gx_factor(mt->bsrc, true), dst = gx_factor(mt->bdst, false);
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, src, dst, GPU_ONE, GPU_ZERO);
 	C3D_DepthTest(true, g_depthfn, !blend || (own && mt->has_blend && mt->zwrite) ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
-	if (mt->add_rgb != *adding) {
+	if (maps) {
+		*adding = mt->add_rgb;
+	} else if (mt->add_rgb != *adding) {
 		*adding = mt->add_rgb;
 		C3D_TexEnvFunc(C3D_GetTexEnv(0), C3D_RGB, *adding ? GPU_ADD : GPU_MODULATE);
 	}
@@ -1096,6 +1372,8 @@ static bool part_state(R3DModel *r, int i, const float tint[4], bool *adding)
 
 static void parts_done(bool adding)
 {
+	if (g_lit)
+		lights_off();
 	if (adding)
 		C3D_TexEnvFunc(C3D_GetTexEnv(0), C3D_RGB, GPU_MODULATE);
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
@@ -1140,15 +1418,18 @@ static void draw_parts_mvp(R3DModel *r, const C3D_Mtx *mvp, const float tint[4],
 	C3D_SetBufInfo(&r->pose[buf].bi);
 	bool adding = false;
 	int mat = -1;
-	for (int i = 0; i < m->nparts; i++)
-		if (part_state(r, i, tint, &adding)) {
-			if (r->layers && m->parts[i].mat != mat)
-				layers_on(r, mat = m->parts[i].mat);
-			C3D_DrawArrays(GPU_TRIANGLES, m->parts[i].first, m->parts[i].count);
+	for (int i = 0; i < m->nparts; i++) {
+		if (r->layers && m->parts[i].mat != mat) {
+			if (g_lit)
+				lights_off(), adding = false;
+			layers_on(r, mat = m->parts[i].mat);
 		}
+		if (part_state(r, i, tint, &adding))
+			C3D_DrawArrays(GPU_TRIANGLES, m->parts[i].first, m->parts[i].count);
+	}
+	parts_done(adding);
 	if (r->layers)
 		layers_on(r, -1);
-	parts_done(adding);
 }
 
 static void draw_parts(R3DModel *r, const R3DPlace *p, int buf)
@@ -1157,6 +1438,7 @@ static void draw_parts(R3DModel *r, const R3DPlace *p, int buf)
 	build_model_matrix(&mv, r, p);
 	Mtx_Multiply(&mvp, &g_proj, &mv);
 	set_light(p->lit, p->yaw, p->roll);
+	light_faces((const float[3]){ mv.r[0].x, mv.r[0].y, mv.r[0].z }, (const float[3]){ -mv.r[1].x, -mv.r[1].y, -mv.r[1].z });
 	// depth is 0 far .. 1 near; the backdrops take the far fifth, so their own
 	// parts sort properly and characters are always in front
 	if (p->backdrop)
@@ -1324,6 +1606,12 @@ void r3d_hide_material(R3DModel *r, int i, bool hide)
 		r->hidden[i] = hide;
 }
 
+void r3d_faint_material(R3DModel *r, int i, bool faint)
+{
+	if (r && i >= 0 && i < 64)
+		r->faint[i] = faint;
+}
+
 void r3d_hide_named(R3DModel *r, const char *material, bool hide)
 {
 	for (int i = 0; r && i < r->m->nmats; i++)
@@ -1349,6 +1637,7 @@ void r3d_draw_static(R3DModel *r, const float tint[4])
 	if (!g_ok || !r)
 		return;
 	set_light(false, 0, 0);
+	light_faces(g_right, g_up);
 	draw_parts_mvp(r, &g_vp, tint, pose_for(r, NULL, 0, NULL));
 }
 
@@ -1364,6 +1653,20 @@ static void world_mvp(C3D_Mtx *mvp, const float pos[3], float yaw_deg, float sca
 	Mtx_Multiply(mvp, &g_vp, &mv);
 }
 
+// The same for a model turned about the vertical axis in the world.
+static void world_faces(float yaw_deg)
+{
+	float c = cosf(yaw_deg * 0.017453292f), s = sinf(yaw_deg * 0.017453292f);
+	float v[2][3];
+	for (int i = 0; i < 2; i++) {
+		const float *w = i ? g_up : g_right;
+		v[i][0] = c * w[0] - s * w[2];
+		v[i][1] = w[1];
+		v[i][2] = s * w[0] + c * w[2];
+	}
+	light_faces(v[0], v[1]);
+}
+
 void r3d_draw_world(R3DModel *r, const BrAnim *a, float frame, const float pos[3], float yaw_deg,
                     float scale, const float tint[4])
 {
@@ -1372,6 +1675,7 @@ void r3d_draw_world(R3DModel *r, const BrAnim *a, float frame, const float pos[3
 	C3D_Mtx mvp;
 	world_mvp(&mvp, pos, yaw_deg, scale);
 	set_light(true, yaw_deg, 0);
+	world_faces(yaw_deg);
 	draw_parts_mvp(r, &mvp, tint, pose_for(r, a, frame, NULL));
 }
 
@@ -1382,6 +1686,7 @@ void r3d_draw_lamp(R3DModel *r, const char *material, const float rgb[3], const 
 	C3D_Mtx mvp;
 	world_mvp(&mvp, pos, 0, scale);
 	set_light(false, 0, 0);
+	light_faces(g_right, g_up);
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_uproj, &mvp);
 	C3D_SetBufInfo(&r->pose[pose_for(r, NULL, 0, NULL)].bi);
 	bool adding = false;
@@ -1412,6 +1717,7 @@ void r3d_draw_world_attached(R3DModel *body, R3DModel *head, const char *attach,
 	C3D_Mtx mvp;
 	world_mvp(&mvp, pos, yaw_deg, scale);
 	set_light(true, yaw_deg, 0);
+	world_faces(yaw_deg);
 	draw_parts_mvp(head, &mvp, tint, pose_for(head, NULL, 0, root));
 }
 
@@ -1498,7 +1804,7 @@ unsigned r3d_backdrop_prepare(R3DModel *r)
 // it the further back a part is (the Wii's linear fog; a part is close to flat).
 static void haze_on(bool on, const R3DBackdrop *p, float z)
 {
-	C3D_TexEnv *env = C3D_GetTexEnv(1);
+	C3D_TexEnv *env = C3D_GetTexEnv(4);      // after the light maps
 	C3D_TexEnvInit(env);
 	if (!on || p->haze_near == p->haze_far)
 		return;
@@ -1735,6 +2041,7 @@ void r3d_begin_film(int w, int h, float cx, float cy, float height)
 		return;
 	begin_common();
 	C3D_BindProgram(&g_skin_prog);
+	g_film = true;
 	g_uproj = g_skin_u.proj, g_utint = g_skin_u.tint, g_ulight = g_skin_u.light, g_ushade = g_skin_u.shade;
 	float hw = height * 0.5f * (float)w / (float)h, hh = height * 0.5f;
 	Mtx_OrthoTilt(&g_vp, cx - hw, cx + hw, cy - hh, cy + hh, -2500.0f, 6000.0f, false);

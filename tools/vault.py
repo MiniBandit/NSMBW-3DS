@@ -19,7 +19,7 @@ CODES, KEY = "build/consoles.txt", "build/lock.key"
 # What the first course needs, from the title screen to its goal: left as it is, so that
 # any console can play it (source/lockscreen.c shows what comes after).
 FREE = """
-spr.t3x sfx/* lv/index.txt lv/light.bin lv/01-01-* lv/01-40-* lv/bgA_0102.t3x lv/bgA_0302.t3x lv/hill_*
+spr.t3x sfx/* lv/index.txt lv/light.bin lv/lmap.bin lv/01-01-* lv/01-40-* lv/bgA_0102.t3x lv/bgA_0302.t3x lv/hill_*
 music/1.mus music/2.mus music/90.mus music/91.mus music/92.mus music/93.mus music/94.mus music/95.mus music/101.mus
 files/Layout/* files/US/Layout/* files/US/EngUS/Message/* files/US/SpaUS/Font/*
 files/Object/Mario.arc files/Object/P_rcha.arc files/Object/bg?_0102.arc files/Object/bg?_0302.arc files/Object/switch.arc files/Object/kuribo.arc

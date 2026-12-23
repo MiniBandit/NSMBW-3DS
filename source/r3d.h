@@ -139,6 +139,8 @@ void r3d_begin_world(int w, int h, const float eye[3], const float at[3], float 
 // on the GPU side after the first call, so big static scenery is cheap.
 // The theme whose light falls on actors from here on; 0: none in particular.
 void r3d_area_light(int theme);
+// The light of a world's map, until the next r3d_area_light.
+void r3d_world_light(int world);
 void r3d_draw_static(R3DModel *m, const float tint[4]);
 // Materials by index (the map hides the roads that are not open yet).
 int r3d_material_count(const R3DModel *m);
@@ -149,6 +151,7 @@ void r3d_hide_parts(R3DModel *r, const char *material, bool (*hide)(const char *
 void r3d_hide_material(R3DModel *m, int i, bool hide);
 // a soft round shadow lying flat at pos, r across; dark 0..1
 void r3d_draw_blob(const float pos[3], float r, float dark);
+void r3d_faint_material(R3DModel *m, int material, bool faint);
 void r3d_hide_named(R3DModel *m, const char *material, bool hide);
 // Pose and draw a (skinned) model at a world position, turned `yaw` degrees
 // about the vertical axis.

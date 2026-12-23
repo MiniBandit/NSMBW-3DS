@@ -33,6 +33,8 @@ static float g_extra_at[MAX_EXTRA][3];     // World 7's moving clouds stand on m
 static int g_nextra;
 static R3DModel *g_mb, *g_mh;
 static R3DModel *g_disc;                   // what marks a course
+static R3DModel *g_start;                  // the pad with the arrow where a world begins
+static int g_start_at;
 static float g_enter = -1;                 // frames into going into a course, -1: not
 
 // castles, towers, Toad houses...: one model each, stood on the map's "cob" bones
@@ -112,6 +114,8 @@ void wm3d_close(void)
 	g_disc = NULL;
 	r3d_free(g_board);
 	g_board = NULL;
+	r3d_free(g_start);
+	g_start = NULL;
 	g_link = false;
 	g_enter = -1;
 	r3d_free(g_mb);
@@ -314,6 +318,16 @@ static bool open_section(int world, char sec, const char (*courses)[8], int ncou
 	r3d_hide_named(g_mh, "mat_player_hair", true);     // the full hair is for when the cap is off
 	g_pa = r3d_anims_load("P_rcha", "model.brres");
 	load_buildings();
+	snprintf(disc, sizeof disc, "%s/cobStart.arc", MAP_DIR);
+	g_start = r3d_load_path(disc, "model.brres", "cobStart");
+	g_start_at = start;
+	// its arrow points right, or up where the road goes that way
+	for (int e = 0; e < g_g.ne; e++) {
+		int o = g_g.e[e].a == start ? g_g.e[e].b : g_g.e[e].b == start ? g_g.e[e].a : -1;
+		if (o >= 0 && g_g.p[o].has_pos && g_g.p[o].kind != WG_PEACH &&
+		    g_g.p[start].pos[2] - g_g.p[o].pos[2] > fabsf(g_g.p[o].pos[0] - g_g.p[start].pos[0]))
+			r3d_set_variant(g_start, '1', "texStart");
+	}
 	if (world == 9) {
 		snprintf(disc, sizeof disc, "%s/cobBoard.arc", MAP_DIR);
 		g_board = r3d_load_path(disc, "model.brres", "cobBoard");
@@ -418,13 +432,9 @@ static void state(const u8 *progress, bool *open, bool *avail)
 	}
 }
 
-#define LENS  11.0f           // the game's is 16 degrees: too small on this screen
+#define LENS  16.0f           // as in the game
 #define DOWN  (28.0f * 3.14159265f / 180.0f)
 #define AHEAD 300.0f          // at Bowser's castle
-// The lens shows less than the game's: he may be this far from the middle, and what that
-// moves it by the game would have shown too.
-#define ROOM_X 180.0f
-#define ROOM_Y 80.0f
 
 static void aim_camera(float out[3])
 {
@@ -435,18 +445,13 @@ static void aim_camera(float out[3])
 		wg_cam_on_way(&g_g, &g_cam, (const float (*)[3])g_cam_at, g_cur, g_way.dest, mp, out);
 	else
 		memcpy(out, g_cam_at[g_cur], sizeof g_look);
-	out[0] = fmaxf(mp[0] - ROOM_X, fminf(mp[0] + ROOM_X, out[0]));
-	float s = sinf(DOWN), c = cosf(DOWN);
-	float up = (mp[1] - out[1]) * c - (mp[2] - out[2]) * s;        // on the screen
-	float over = up - fmaxf(-ROOM_Y, fminf(ROOM_Y, up));
-	out[2] -= over / s;
 }
 
 static void move_camera(float dt)
 {
 	float to[3];
 	aim_camera(to);
-	float ahead = g_g.p[g_walking ? g_way.dest : g_cur].cam & WG_CAM_TILT ? AHEAD * LENS / 16 : 0;
+	float ahead = g_g.p[g_walking ? g_way.dest : g_cur].cam & WG_CAM_TILT ? AHEAD : 0;
 	if (!g_cam_set) {
 		g_cam_set = true;
 		memcpy(g_look, to, sizeof g_look);
@@ -583,7 +588,7 @@ static void mario_pos(float out[3], float *yaw, float *hop)
 }
 
 // Roads are drawn by materials named mtR<from><to><letter> ("mtRW101W102a"); a road
-// whose edge is not open yet is not drawn, as in the game.
+// whose edge is not open yet can hardly be seen, as in the game.
 static void hide_closed_roads(const u8 *progress)
 {
 	bool open[WG_MAX_EDGES], avail[WG_MAX_POINTS];
@@ -601,7 +606,7 @@ static void hide_closed_roads(const u8 *progress)
 			continue;
 		for (int e = 0; e < g_g.ne; e++)
 			if ((g_g.e[e].a == pa && g_g.e[e].b == pb) || (g_g.e[e].a == pb && g_g.e[e].b == pa)) {
-				r3d_hide_material(g_map, i, !open[e]);
+				r3d_faint_material(g_map, i, !open[e]);
 				break;
 			}
 	}
@@ -620,7 +625,7 @@ static void draw_discs(const u8 *progress)
 	for (int i = 0; g_disc && i < g_g.np; i++) {
 		int c = g_course_of[i];
 		if (c >= 0 && g_g.p[i].has_pos)
-			r3d_draw_lamp(g_disc, "mtCourse", progress && progress[c] & WG_CLEARED ? blue : avail[i] ? red : none,
+			r3d_draw_lamp(g_disc, "mtCourse", (progress && progress[c] & WG_CLEARED) || g_g.p[i].kind == WG_PEACH ? blue : avail[i] ? red : none,
 			              g_g.p[i].pos, 1.0f);
 	}
 }
@@ -649,6 +654,7 @@ void wm3d_draw(const u8 *progress)
 	if (!g_ready)
 		return;
 	hide_closed_roads(progress);
+	r3d_world_light(g_world);
 	float mp[3];
 	float hop;
 	mario_pos(mp, &g_yaw, &hop);
@@ -663,13 +669,15 @@ void wm3d_draw(const u8 *progress)
 	static const float white[4] = { 1, 1, 1, 1 };
 	r3d_begin_world(400, 240, eye, at, LENS, 1000.0f, 40000.0f);
 	r3d_layers_at(g_map, g_scene_t);
-	r3d_draw_static(g_map, white);
-	for (int i = 0; i < g_nextra; i++)
+	for (int i = 0; i < g_nextra; i++)          // the clouds first: roads lie on them
 		if (g_extra_at[i][0] || g_extra_at[i][2])
 			r3d_draw_world(g_extra[i], NULL, 0, g_extra_at[i], 0, 1, white);
 		else
 			r3d_draw_static(g_extra[i], white);
+	r3d_draw_static(g_map, white);
 	draw_discs(progress);
+	if (g_start)
+		r3d_draw_world(g_start, NULL, 0, g_g.p[g_start_at].pos, 0, 1, white);
 	draw_buildings(white);
 	draw_boards(progress);
 
@@ -687,4 +695,5 @@ void wm3d_draw(const u8 *progress)
 		r3d_draw_world_attached(g_mb, g_mh, "face_1", a, fr, mp, yaw, MARIO, white);
 	}
 	r3d_end();
+	r3d_area_light(0);
 }

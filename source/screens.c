@@ -286,7 +286,9 @@ void mapui_draw(const MapUi *m)
 	Layout *l = screen_layout("corseSelectUIGuide");
 	if (!l)
 		return;
-	number(l, "T_lifeNumber_00", m->lives);
+	char two[8];
+	snprintf(two, sizeof two, "%02d", m->lives % 100);
+	layout_set_text(l, "T_lifeNumber_00", two);
 	number(l, "T_worldNum_00", m->world);
 	bool pic = false;
 	char num[4] = "";

@@ -68,7 +68,12 @@ courses open with the star coins of the worlds before.
   `brres.c` / `tools/brres.py` use layer 1 when layer 0 is a mask.
 - **Shadows** (`mtKage*`) have no texture. Drawn untextured they come out white; they are drawn
   as a dark, partly transparent tint instead.
-- **Closed roads** are hidden by material name: the edge between the two stops is looked up in the
-  route graph and the material is skipped while that edge is not open.
-- Not done: the lightmap layers (`lm_01m`, `lm_02m`) on flowers and similar props, the environment
-  map on `mtDokan` (the silver blob), and the `cob*` props.
+- **Closed roads** are made faint by material name: the edge between the two stops is looked up in the
+  route graph and the material is nearly clear while that edge is not open.
+- **Light**: `Env/Env_world.arc` has the lights of each map and says how they make up its light
+  maps; `tools/lightmaps.py` paints them. A light's direction may be meant from the world, from
+  the camera, or always from behind (a glow around the edge).
+- **Order**: the clouds are drawn before the map, since World 7's roads lie on them and their
+  clear parts still write depth.
+- **Skies**: World 7's has no picture, only three colours picked by the vertices; World 9's lies
+  on the screen, not on the shape.

@@ -36,9 +36,19 @@ typedef struct {
 	bool ramp;                // colour = ramp[0] + (ramp[1] - ramp[0]) * texture (skies, water)
 	uint8_t ramp_rgb[2][3];
 	uint8_t flat[3];          // colour of a material without a picture (white otherwise)
+	bool grad;                // no picture: the vertices' colour picks from between three (skies)
+	uint8_t grad_rgb[3][3];
+	bool on_screen;           // the pictures lie on the screen, not on the shape
+	float vtx_gain[3];        // the vertices' colour is taken this many times (0: once)
 	bool tex_alpha;           // the texture's alpha counts
 	size_t mix;               // not 0: several pictures are blended, brres_mix makes the result
 	unsigned mixed;           // which layers those are, a bit each
+	// the game's light maps, 1 + which (see r3d.c), 0 none: the light itself and the shine
+	uint8_t lm, lm2;
+	uint8_t lm_how;           // 0: light times picture, 1: light plus colour, times picture
+	bool lm_over;             // the shine goes towards the colour instead of being added
+	bool lm_tint;             // the shine is times the colour too
+	uint8_t lm_gain, lm_add[3];   // how much of the shine, and what is added everywhere
 	bool soft_light;          // shaded by light maps in the game
 	char light;               // whose: o(bjects) p(layers) e(nemies) b(osses) i(tems), 0: the scenery's
 	bool has_blend, blend;    // blend mode from the file; bsrc, bdst: GX factors
