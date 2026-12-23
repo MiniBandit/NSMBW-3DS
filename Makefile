@@ -174,13 +174,15 @@ $(FXSTAMP): tools/mkfx.py tools/mkstaff.py tools/brres.py | $(BUILD)
 	touch $@
 
 SMDH := $(BUILD)/$(TARGET).smdh
+# The name on the HOME Menu, short and long, and who made it
+NAMES := "New Super Mario Bros. Wii" "New Super Mario Bros. Wii" "MiniBandit"
 # Icon and banner from the disc's own channel banner.
 ART := $(BUILD)/art/icon.png
 $(ART): tools/discart.py extracted/files/opening.bnr | $(BUILD)
 	$(PY) tools/discart.py extracted/files/opening.bnr $(BUILD)/art
 
-$(SMDH): $(ART) | $(BUILD)
-	$(TOOLS)/smdhtool --create "NSMBW 3DS" "Homebrew port (own disc data)" "MiniBandit" $(ART) $@
+$(SMDH): $(ART) Makefile | $(BUILD)
+	$(TOOLS)/smdhtool --create $(NAMES) $(ART) $@
 
 $(DSX): $(ELF) $(SMDH) $(SPRITES) $(LVSTAMP) $(MUSSTAMP) $(SFXSTAMP) $(FXSTAMP)
 	$(DSXTOOL) $(ELF) $(DSX) --smdh=$(SMDH) --romfs=$(ROMFS)
@@ -219,7 +221,7 @@ $(UPDATE): $(ELF) VERSION tools/titlever.py tools/plainart.py tools/checkupdate.
 	rm -rf $(BUILD)/update && mkdir -p $(BUILD)/update/romfs
 	$(PY) tools/plainart.py $(BUILD)/update
 	echo "$(VERSION)" > $(BUILD)/update/romfs/update.txt
-	$(TOOLS)/smdhtool --create "NSMBW 3DS" "Homebrew port $(VERSION)" "MiniBandit" $(BUILD)/update/icon.png $(BUILD)/update/icon.smdh
+	$(TOOLS)/smdhtool --create $(NAMES) $(BUILD)/update/icon.png $(BUILD)/update/icon.smdh
 	$(BANNERTOOL) makebanner -i $(BUILD)/update/banner.png -a $(BUILD)/update/banner.wav -o $(BUILD)/update/banner.bnr
 	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf cia/nsmbw3ds.rsf \
 		$(shell $(PY) tools/titlever.py update) \

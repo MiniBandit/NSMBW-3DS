@@ -22,7 +22,7 @@ def main():
     d = ImageDraw.Draw(ban)
     d.rounded_rectangle((6, 20, 249, 107), 14, fill=BLUE + (255,), outline=GOLD + (255,), width=3)
     d.text((128, 53), "NSMBW 3DS", font=ImageFont.load_default(34), fill=WHITE, anchor="mm")
-    d.text((128, 86), "homebrew port", font=ImageFont.load_default(16), fill=GOLD, anchor="mm")
+    d.text((128, 86), "by MiniBandit", font=ImageFont.load_default(16), fill=GOLD, anchor="mm")
     ban.save(os.path.join(out, "banner.png"))
     with wave.open(os.path.join(out, "banner.wav"), "wb") as f:      # silent
         f.setnchannels(2)
