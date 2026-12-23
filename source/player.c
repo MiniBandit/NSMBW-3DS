@@ -192,10 +192,23 @@ Mover mover_tilted(float cx, float cy, float hw, float hh, float ang, float dx, 
 	                .x0 = cx - ex, .x1 = cx + ex, .top = cy - ey, .bottom = cy + ey };
 }
 
+// Not a plain box: its sides are not at x0 and x1 all the way down.
+static bool shaped(const Mover *v) { return v->tilt || v->round; }
+
 // Where column px goes into a tilted box and out of it again. walk: only if the
 // face it goes in through is flat enough to stand on (50 degrees).
 static bool tilt_span(const Mover *v, float px, float *top, float *bottom, bool walk)
 {
+	if (v->round) {                  // a wheel: the rim above and below
+		float dx = px - v->cx;
+		if (fabsf(dx) >= v->r * (walk ? 0.9f : 1.0f))
+			return false;
+		float h = sqrtf(v->r * v->r - dx * dx);
+		*top = v->cy - h;
+		if (bottom)
+			*bottom = v->cy + h;
+		return true;
+	}
 	float c = cosf(v->ang), s = sinf(v->ang), lo = 1e9f, hi = -1e9f, steep = 0;
 	float kx[4], ky[4];
 	for (int i = 0; i < 4; i++) {
@@ -234,6 +247,11 @@ static bool tilt_sides(const Mover *v, float y0, float y1, float *left, float *r
 	t.hw = v->hh;
 	t.hh = v->hw;
 	bool any = false;
+	if (v->round && y0 < v->cy && y1 > v->cy) {      // the widest place is between the rows
+		*left = v->cx - v->r;
+		*right = v->cx + v->r;
+		return true;
+	}
 	for (int i = 0; i <= 4; i++) {
 		float l, r;
 		if (!tilt_span(&t, y0 + (y1 - y0) * (float)i / 4, &l, &r, false))
@@ -311,7 +329,7 @@ static bool mover_top(const Mover *v, float px, float *top)
 	}
 	if (v->tilt)
 		return tilt_span(v, px, top, NULL, true);
-	*top = v->top;
+	*top = v->top + fmaxf(0, v->bevel - fminf(px - v->x0, v->x1 - px));
 	return px >= v->x0 && px <= v->x1;
 }
 
@@ -346,7 +364,7 @@ float coll_ground(const CollMap *m, float px, float from_y, float to_y)
 		if (!mover_top(v, px, &top) || to_y < top - 0.01f)
 			continue;
 		// from above only: compare with where it was before it moved, too
-		float was = top - v->dy, lim = (was > top ? was : top) + (v->round ? 8.0f : v->tilt ? 8.0f + fabsf(v->dang) * v->hw : 4.0f);
+		float was = top - v->dy, lim = (was > top ? was : top) + (v->round || v->bevel > 0 ? 8.0f : v->tilt ? 8.0f + fabsf(v->dang) * v->hw : 4.0f);
 		if (from_y <= lim && (best < 0 || top < best))
 			best = top;
 	}
@@ -419,7 +437,7 @@ bool coll_push(const CollMap *m, float *x, float *y, float half_w, float height)
 		if (!v->solid || *x + half_w <= v->x0 || *x - half_w >= v->x1 || *y <= v->top + STEP_UP ||
 		    *y - height >= v->bottom)
 			continue;
-		if (v->tilt) {
+		if (shaped(v)) {
 			float top, bot, l, r;
 			if (mover_top(v, *x, &top) && *y <= top + STEP_UP)
 				continue;                    // stands on it
@@ -541,7 +559,7 @@ bool coll_box_wall(const CollMap *m, float x, float y, float half_w, float heigh
 		    y - height >= v->bottom)
 			continue;
 		float top, l, r;
-		if (!v->tilt)
+		if (!shaped(v))
 			return true;
 		if (!(mover_top(v, x, &top) && y <= top + STEP_UP + 2.0f) &&
 		    tilt_sides(v, y - height, y - STEP_UP, &l, &r) && x + half_w > l && x - half_w < r)
@@ -803,7 +821,7 @@ static bool side_hit(const CollMap *m, const Player *p, float px, float *left, f
 				continue;
 			return true;
 		}
-		if (v->solid && !v->tilt && px > v->x0 && px < v->x1 && y1 > v->top && y0 < v->bottom) {
+		if (v->solid && !shaped(v) && px > v->x0 && px < v->x1 && y1 > v->top && y0 < v->bottom) {
 			*left = v->x0;
 			*right = v->x1;
 			return true;
@@ -1358,7 +1376,7 @@ static u32 step(Player *p, CollMap *m, u32 held, u32 down)
 			p->y = ny;
 			for (int i = 0; i < m->nmv; i++) {
 				const Mover *v = &m->mv[i];
-				if (v->tilt) {
+				if (v->tilt || (v->round && v->solid)) {
 					float top, bot;
 					if (tilt_span(v, p->x, &top, &bot, false) && head < bot && head - p->vy >= bot - 6.0f) {
 						p->y = bot + p->height;

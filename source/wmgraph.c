@@ -261,11 +261,64 @@ void wg_add_points(WgGraph *g, const char *text, int len)
 		int pt = add_point(g, f[1]);
 		if (pt < 0)
 			continue;
+		static const char *const CAM[] = { "scroll", "scrollY", "scrollA", "camstop", "tilt" };
+		for (char *w = f[2]; *w; ) {
+			size_t l = strcspn(w, ", ");
+			for (int k = 0; k < 5; k++)
+				if (l == strlen(CAM[k]) && !strncmp(w, CAM[k], l))
+					g->p[pt].cam |= 1 << k;
+			w += l + (w[l] != 0);
+		}
 		add_unlocks(g, pt, f[3]);
 		add_opens(g, pt, f[4], false);
 		if (nf > 7)
 			add_opens(g, pt, f[7], true);
 	}
+}
+
+static float between(float v, float a, float b)
+{
+	float lo = a < b ? a : b, hi = a < b ? b : a;
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
+// The game's map camera (module 4, 0x80dc5ff0 on): it moves by what he moves.
+void wg_cam_on_way(const WgGraph *g, const WgCam *c, const float (*at)[3], int a, int b,
+                   const float pos[3], float out[3])
+{
+	int both = g->p[a].cam & g->p[b].cam;
+	const float *pa = g->p[a].pos;
+	for (int k = 0; k < 3; k++) {
+		bool moves = c->axis >= 0 && !(both & WG_CAM_STOP) &&
+			(k == c->axis || (k == 1 ? c->climbs || (both & WG_CAM_SCROLL_Y) : (both & (WG_CAM_SCROLL | WG_CAM_SCROLL_A)) != 0));
+		float v = at[a][k] + (moves ? pos[k] - pa[k] : 0);
+		if (moves && k == c->axis) {
+			// from the marks on it catches up with him, unless it was held behind
+			float held = at[a][k] - between(pa[k], c->from[k], c->to[k]);
+			v = between(pos[k] + held, c->from[k], c->to[k]);
+		}
+		out[k] = v;
+	}
+}
+
+void wg_cam_places(const WgGraph *g, const WgCam *c, int start, float (*at)[3])
+{
+	bool seen[WG_MAX_POINTS] = { false };
+	int queue[WG_MAX_POINTS], n = 0;
+	for (int i = 0; i < g->np; i++)
+		for (int k = 0; k < 3; k++)
+			at[i][k] = k == c->axis ? between(g->p[i].pos[k], c->from[k], c->to[k]) : c->from[k];
+	seen[start] = true;
+	queue[n++] = start;
+	for (int q = 0; q < n; q++)
+		for (int e = 0; e < g->ne; e++) {
+			int a = queue[q], b = g->e[e].a == a ? g->e[e].b : g->e[e].b == a ? g->e[e].a : -1;
+			if (b < 0 || seen[b] || !g->p[b].has_pos)
+				continue;
+			seen[b] = true;
+			queue[n++] = b;
+			wg_cam_on_way(g, c, (const float (*)[3])at, a, b, g->p[b].pos, at[b]);
+		}
 }
 
 bool wg_has_coins(int no)

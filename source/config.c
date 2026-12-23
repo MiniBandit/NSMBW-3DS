@@ -18,7 +18,7 @@ void config_load(void)
 	char name[32];
 	int v;
 	while (fscanf(f, "%31s %d", name, &v) == 2) {
-		if (!strcmp(name, "unlock_all")) g_config.all_open = v != 0;
+		if (!strcmp(name, "all_courses")) g_config.all_open = v != 0;
 		else if (!strcmp(name, "music") && v >= 0 && v <= 10) g_config.music = v;
 		else if (!strcmp(name, "sound") && v >= 0 && v <= 10) g_config.sound = v;
 		else if (!strcmp(name, "seen_credit")) g_config.seen_credit = v != 0;
@@ -33,7 +33,7 @@ void config_store(void)
 	FILE *f = fopen(CONFIG_FILE, "w");
 	if (!f)
 		return;
-	fprintf(f, "unlock_all %d\nmusic %d\nsound %d\nseen_credit %d\n", g_config.all_open, g_config.music, g_config.sound,
+	fprintf(f, "all_courses %d\nmusic %d\nsound %d\nseen_credit %d\n", g_config.all_open, g_config.music, g_config.sound,
 	        g_config.seen_credit);
 	fclose(f);
 }

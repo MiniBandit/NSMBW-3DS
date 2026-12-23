@@ -826,6 +826,30 @@ static int step6(const u8 *q)            // a speed in the last six bits, with i
 
 // A big mushroom on a stem: it rocks, and some grow and shrink as well. Those that
 // share a number go by one clock.
+// The spring under a mushroom's cap (0x800df890), kicked whenever who stands on it
+// changes (0x809424f0, 0x808e3f80).
+void nod_step(Nod *n, bool on, bool thick)
+{
+	if (on != n->on)
+		n->push = thick ? 64 : 128;
+	n->on = on;
+	int push = n->push - n->at / 16, slow = thick ? 8 : 32;
+	push = push > 0 ? push - 1 : push < 0 ? push + 1 : 0;
+	if (push > -slow && push < slow) {           // nearly still: back to the middle
+		n->at += n->at < 0 ? slow : -slow;
+		if (n->at > -16 && n->at < 16)
+			n->at = 0, push = 0;
+	} else {
+		n->at += push;
+	}
+	n->push = push;
+}
+
+float nod_dip(const Nod *n, bool thick)
+{
+	return (thick ? 37.0f : 18.0f) * U * sinf((float)n->at * TURN);
+}
+
 static void mushroom_step(const Gimmicks *s, Gim *g)
 {
 	const u8 *q = g->set;
@@ -1216,6 +1240,7 @@ int gimmick_move(Gimmicks *s, const Player *p, float cam_x, float cam_y, Mover *
 			raft_step(g, p);
 		} else if (g->type == G_MUSHROOM) {
 			mushroom_step(s, g);
+			nod_step(&g->nod, stood_on_turned(g, p), false);
 		} else if (g->type == G_WATER) {
 			water_step(g);
 		} else if (g->type == G_NET) {
@@ -1672,7 +1697,7 @@ static void draw_all(const Gimmicks *s, float cam_x, float cam_y, u32 frame)
 			}
 			copies("lift_kinoko_yoko", "lift_kinoko_yoko_kuki_U", NULL, stem + 1, parts > 12 ? 11 : parts - 1, g->ang, 0);
 			copies("lift_kinoko_yoko", "lift_kinoko_yoko_kuki_T", NULL, stem, 1, g->ang, 0);
-			ok = draw_pieces(g, "lift_kinoko_yoko", "lift_kinoko_yoko_", n, 1, false, x, y);
+			ok = draw_pieces(g, "lift_kinoko_yoko", "lift_kinoko_yoko_", n, 1, false, x, y + nod_dip(&g->nod, false));
 			break;
 		}
 		case G_RAFT: {

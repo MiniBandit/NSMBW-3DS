@@ -59,6 +59,10 @@ seen on a real 3DS.
 - [x] World 3's second section, and World 9 with its star coin gates
 - [x] Springs, bounce blocks, moving, falling and sinking lifts, fire bars, Boos, Swoops and
       Hammer Bros. by the numbers of the game's program
+- [x] The map's camera goes and stops where each world's own marks say, and World 7's clouds
+      stand where they belong
+- [x] Courses open in the story's order for everyone, unless Settings says otherwise
+- [x] Cogs are round to the touch; mushrooms give under Mario and slope at their ends
 - [x] Quick update: a small CIA with only the program in it (tested in Azahar)
 
 ## Courses

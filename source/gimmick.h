@@ -17,6 +17,11 @@
 #define WII_W 624.0f          // the Wii's screen, 416 x 228 units, in our pixels
 #define WII_H 342.0f
 
+// A mushroom's cap nods on its stem when somebody steps on it or off it.
+typedef struct Nod { s16 push, at; bool on; } Nod;      // at: 65536ths of a turn
+void nod_step(Nod *n, bool on, bool thick);
+float nod_dip(const Nod *n, bool thick);                // how far its front dips, pixels
+
 typedef struct {
 	u16 type;
 	u8 set[6];
@@ -32,6 +37,7 @@ typedef struct {
 	float gone_by, speed;     // sliding: distance and speed; turning: angle, in the game's 65536ths
 	float phase;
 	int rider;                // Gimmicks.rail it travels with, -1 none
+	Nod nod;
 } Gim;
 
 // 166: a snake of blocks. The end pieces glide, the ones between only come and go.

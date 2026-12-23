@@ -45,6 +45,7 @@ typedef struct Mover {
 	float x0, x1, top, bottom;
 	float cx, cy, r, omega;
 	int slots;           // round: slots cut into the rim, evenly spaced, the first turned by ang from the top
+	float bevel;         // box: how far in from each end its top starts to slope down, 45 degrees
 	float dx, dy;        // how far it went this frame
 	// Tilted box (tilt): centre (cx, cy), half sizes, turned by ang (radians,
 	// clockwise), of which dang this frame. x0..bottom are its bounds. Solid.

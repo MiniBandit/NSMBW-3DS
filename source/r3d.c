@@ -857,6 +857,12 @@ void r3d_ball(R3DModel *r, const char *tex)
 		r->pose[k].keyed = false;
 }
 
+void r3d_own_bones(R3DModel *r)
+{
+	for (int i = 0; r && i < r->m->nbones; i++)
+		r->m->bones[i].own_place = r->m->bones[i].parent > 0;      // not the hips, which carry the motion
+}
+
 float r3d_bone_height(const R3DModel *r, const BrAnim *a, float frame, const char *bone)
 {
 	float w[12];

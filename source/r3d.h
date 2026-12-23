@@ -56,6 +56,7 @@ void r3d_turn(R3DModel *r, const char *bone, int axis, float deg);     // the sa
 // From now on that picture lies over all of it as seen from the front, see-through where it
 // is: one of the skins of a balloon.
 void r3d_ball(R3DModel *m, const char *tex);
+void r3d_own_bones(R3DModel *r);            // for the animations of someone with longer arms and legs
 float r3d_bone_height(const R3DModel *m, const BrAnim *a, float frame, const char *bone);
 void r3d_black(R3DModel *m, const char *material);     // all black from now on
 void r3d_bounds(const R3DModel *m, float lo[2], float hi[2]);

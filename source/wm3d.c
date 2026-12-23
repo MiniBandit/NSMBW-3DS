@@ -29,6 +29,7 @@ static const char (*g_courses)[8];
 static int g_ncourses;
 static R3DModel *g_map;
 static R3DModel *g_extra[MAX_EXTRA];
+static float g_extra_at[MAX_EXTRA][3];     // World 7's moving clouds stand on marks of the map
 static int g_nextra;
 static R3DModel *g_mb, *g_mh;
 static R3DModel *g_disc;                   // what marks a course
@@ -57,6 +58,12 @@ static bool g_arrived;
 static bool g_onward;                      // just over from the other half: keeps walking
 static float g_yaw;
 static float g_anim_t, g_scene_t;
+static WgCam g_cam;
+static float g_cam_at[WG_MAX_POINTS][3];   // where the camera looks from each stop
+static float g_look[3], g_ahead;           // now, and how much further up the map
+static bool g_cam_set;
+
+static void mario_pos(float out[3], float *yaw, float *hop);
 
 static void set_err(const char *m) { snprintf(g_err, sizeof g_err, "%s", m); }
 const char *wm3d_error(void) { return g_err; }
@@ -173,6 +180,37 @@ static void draw_buildings(const float tint[4])
 	}
 }
 
+// Each map has marks for its camera: its name says how the first one moves, and the
+// second is "end" (0x800f0fc0, 0x800f1160).
+static void find_camera(int start)
+{
+	static const struct { const char *name; int axis; bool climbs; } KINDS[] = {
+		{ "startPan", 0, false }, { "startTilt", 2, false }, { "startFix", -1, false }, { "startW8", 2, true },
+	};
+	g_cam_set = false;
+	g_cam = (WgCam){ .axis = -1 };
+	memcpy(g_cam.from, g_g.p[start].pos, sizeof g_cam.from);
+	for (unsigned i = 0; i < sizeof KINDS / sizeof *KINDS; i++)
+		if (r3d_bone_pos(g_map, KINDS[i].name, g_cam.from)) {
+			g_cam.axis = KINDS[i].axis;
+			g_cam.climbs = KINDS[i].climbs;
+			break;
+		}
+	if (!r3d_bone_pos(g_map, "end", g_cam.to))
+		memcpy(g_cam.to, g_cam.from, sizeof g_cam.to);
+	wg_cam_places(&g_g, &g_cam, start, g_cam_at);
+	demo_log("camera: axis %d, %.0f %.0f %.0f to %.0f %.0f %.0f", g_cam.axis,
+	         (double)g_cam.from[0], (double)g_cam.from[1], (double)g_cam.from[2],
+	         (double)g_cam.to[0], (double)g_cam.to[1], (double)g_cam.to[2]);
+	for (int i = 0; i < g_g.np; i++) {
+		const WgPoint *p = &g_g.p[i];
+		float dx = p->pos[0] - g_cam_at[i][0], dy = p->pos[1] - g_cam_at[i][1], dz = p->pos[2] - g_cam_at[i][2];
+		float up = dy * 0.883f - dz * 0.469f;
+		if (wg_is_stop(&g_g, i) && p->has_pos && (fabsf(dx) > 330 || fabsf(up) > 200))
+			demo_log("camera %s: he is %.0f across, %.0f up, flags %d", p->name, (double)dx, (double)up, p->cam);
+	}
+}
+
 static bool open_section(int world, char sec, const char (*courses)[8], int ncourses)
 {
 	u64 t0 = svcGetSystemTick();
@@ -203,12 +241,16 @@ static bool open_section(int world, char sec, const char (*courses)[8], int ncou
 	r3d_layers(g_map);
 	// (CS_Wn_Palm is left out: the game places it from its code, not from the map)
 	static const char *const extras[] = { "CS_W%d_Ibara", "CS_W%daCloud", "CS_W%d_Cloud",
-	                                      "CS_W%d_MoveCloud01", "CS_W%d_MoveCloud02" };
+	                                      "CS_W%d_MoveCloud01", "CS_W%d_MoveCloud02", "CS_W%d_MoveCloud03" };
 	for (unsigned i = 0; i < sizeof extras / sizeof *extras && g_nextra < MAX_EXTRA; i++) {
 		snprintf(nm, sizeof nm, extras[i], world);
 		R3DModel *m = r3d_load_beside(g_map, nm);
-		if (m)
-			g_extra[g_nextra++] = m;
+		if (!m)
+			continue;
+		float *at = g_extra_at[g_nextra];
+		if (!r3d_bone_pos(g_map, nm + 6, at))       // "MoveCloud01"
+			at[0] = at[1] = at[2] = 0;
+		g_extra[g_nextra++] = m;
 	}
 
 	char disc[96];
@@ -275,6 +317,7 @@ static bool open_section(int world, char sec, const char (*courses)[8], int ncou
 		snprintf(disc, sizeof disc, "%s/cobBoard.arc", MAP_DIR);
 		g_board = r3d_load_path(disc, "model.brres", "cobBoard");
 	}
+	find_camera(start);
 	g_ready = true;
 	demo_log("map %d%c loaded in %d ms", world, sec, (int)((svcGetSystemTick() - t0) / CPU_TICKS_PER_MSEC));
 	return true;
@@ -374,6 +417,48 @@ static void state(const u8 *progress, bool *open, bool *avail)
 	}
 }
 
+#define LENS  11.0f           // the game's is 16 degrees: too small on this screen
+#define DOWN  (28.0f * 3.14159265f / 180.0f)
+#define AHEAD 300.0f          // at Bowser's castle
+// The lens shows less than the game's: he may be this far from the middle, and what that
+// moves it by the game would have shown too.
+#define ROOM_X 180.0f
+#define ROOM_Y 80.0f
+
+static void aim_camera(float out[3])
+{
+	float mp[3], hop, yaw = 0;
+	mario_pos(mp, &yaw, &hop);
+	mp[1] -= hop;
+	if (g_walking)
+		wg_cam_on_way(&g_g, &g_cam, (const float (*)[3])g_cam_at, g_cur, g_way.dest, mp, out);
+	else
+		memcpy(out, g_cam_at[g_cur], sizeof g_look);
+	out[0] = fmaxf(mp[0] - ROOM_X, fminf(mp[0] + ROOM_X, out[0]));
+	float s = sinf(DOWN), c = cosf(DOWN);
+	float up = (mp[1] - out[1]) * c - (mp[2] - out[2]) * s;        // on the screen
+	float over = up - fmaxf(-ROOM_Y, fminf(ROOM_Y, up));
+	out[2] -= over / s;
+}
+
+static void move_camera(float dt)
+{
+	float to[3];
+	aim_camera(to);
+	float ahead = g_g.p[g_walking ? g_way.dest : g_cur].cam & WG_CAM_TILT ? AHEAD * LENS / 16 : 0;
+	if (!g_cam_set) {
+		g_cam_set = true;
+		memcpy(g_look, to, sizeof g_look);
+		g_ahead = ahead;
+		return;
+	}
+	for (int k = 0; k < 3; k++)
+		g_look[k] += (to[k] - g_look[k]) * (1 - powf(0.7f, dt));       // the game's 0.3 a frame
+	// a tenth of the rest a frame, 1 to 3 units
+	float d = ahead - g_ahead, step = fmaxf(1, fminf(3, fabsf(d) * 0.1f)) * dt;
+	g_ahead = fabsf(d) <= step ? ahead : g_ahead + (d < 0 ? -step : step);
+}
+
 #define MARIO 1.9f           // his size on the map, as in the game
 #define WALK_SPEED 8.0f      // map units per 1/60 s
 
@@ -390,6 +475,7 @@ void wm3d_update(int dx, int dy, const u8 *progress)
 		dt = 1.0f;               // just back from somewhere else
 	g_anim_t += dt;
 	g_scene_t += dt;
+	move_camera(dt);
 	if (g_enter >= 0) {
 		g_enter += dt;
 		return;
@@ -566,18 +652,22 @@ void wm3d_draw(const u8 *progress)
 	float hop;
 	mario_pos(mp, &g_yaw, &hop);
 
-	// the camera looks at Mario wherever he is, but does not hop with him
-	const float at[3] = { mp[0], mp[1] - hop, mp[2] };
+	if (!g_cam_set)
+		move_camera(0);
+	const float at[3] = { g_look[0], g_look[1], g_look[2] - g_ahead };
 	// the game's own camera: this far away, looking down by 28 degrees, through a long lens
-	const float FAR = 2400.0f, DOWN = 28.0f * 3.14159265f / 180.0f;
+	const float FAR = 2400.0f;
 	const float eye[3] = { at[0], at[1] + FAR * sinf(DOWN), at[2] + FAR * cosf(DOWN) };
 
 	static const float white[4] = { 1, 1, 1, 1 };
-	r3d_begin_world(400, 240, eye, at, 16.0f, 1000.0f, 40000.0f);
+	r3d_begin_world(400, 240, eye, at, LENS, 1000.0f, 40000.0f);
 	r3d_layers_at(g_map, g_scene_t);
 	r3d_draw_static(g_map, white);
 	for (int i = 0; i < g_nextra; i++)
-		r3d_draw_static(g_extra[i], white);
+		if (g_extra_at[i][0] || g_extra_at[i][2])
+			r3d_draw_world(g_extra[i], NULL, 0, g_extra_at[i], 0, 1, white);
+		else
+			r3d_draw_static(g_extra[i], white);
 	draw_discs(progress);
 	draw_buildings(white);
 	draw_boards(progress);

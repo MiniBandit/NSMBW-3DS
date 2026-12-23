@@ -22,6 +22,23 @@ typedef enum {
 	WG_START, WG_PEACH, WG_FORK, WG_WAY, WG_OTHER
 } WgKind;
 
+// What a stop's flags say of the map's camera; the first four count on a road whose two
+// ends both have them.
+enum {
+	WG_CAM_SCROLL = 1,             // it also goes along the axis it otherwise keeps to
+	WG_CAM_SCROLL_Y = 2,           // it climbs with him
+	WG_CAM_SCROLL_A = 4,           // as the first
+	WG_CAM_STOP = 8,               // it stays where it is
+	WG_CAM_TILT = 16,              // it looks further up the map
+};
+
+// The camera of a map: between two marks it goes with him along one axis.
+typedef struct {
+	int axis;                      // 0 across, 2 up and down the map, -1 it never moves
+	bool climbs;                   // always, as in World 8
+	float from[3], to[3];          // the marks
+} WgCam;
+
 typedef struct {
 	char name[8];
 	WgKind kind;
@@ -34,6 +51,7 @@ typedef struct {
 	int nopens2;
 	int unlock[WG_MAX_OPENS];      // points made available when the course is cleared
 	int nunlock;
+	int cam;                       // WG_CAM_*: what the camera does here
 } WgPoint;
 
 // A stretch of road between two stopping points (anything but a waypoint),
@@ -76,6 +94,11 @@ int wg_last_course(int w);
 void wg_add_routes(WgGraph *g, const char *text, int len);
 // Add the text of a pointWn.csv: per point the routes and points a clear opens.
 void wg_add_points(WgGraph *g, const char *text, int len);
+// Where the camera looks when he stands at each point.
+void wg_cam_places(const WgGraph *g, const WgCam *c, int start, float (*at)[3]);
+// ... and when he is at `pos` on the way from a to b.
+void wg_cam_on_way(const WgGraph *g, const WgCam *c, const float (*at)[3], int a, int b,
+                   const float pos[3], float out[3]);
 int wg_find(const WgGraph *g, const char *name);
 
 // Kind of a point from its name, and the course number it runs (-1 if none).

@@ -32,6 +32,7 @@ typedef struct {
 	u8 pipes;            // pipes around the rim (0, 1 or 8)
 	int ent;             // entrance id the pipes lead into
 	int hp;              // bosses
+	Nod nod;             // mushrooms: the spring of the cap
 	Fall fall;           // knocked out, falling off the screen
 	bool frozen;         // in a block of ice (ice.c)
 } Obj;

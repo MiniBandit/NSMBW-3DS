@@ -725,8 +725,18 @@ void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 				o->y = fminf(fmaxf(o->y, o->oy - o->range), o->oy);
 			}
 		}
-		add_mover(s, p, &(Mover){ .x0 = o->x, .x1 = o->x + o->w, .top = o->y, .bottom = o->y + 12.0f,
-		                         .dx = o->x - px, .dy = o->y - py });
+		Mover v = { .x0 = o->x, .x1 = o->x + o->w, .top = o->y, .bottom = o->y + 12.0f, .dx = o->x - px, .dy = o->y - py };
+		if (o->type == O_MUSHROOM) {             // its ends slope down (0x80942220)
+			bool thick = o->state & 1, on = false;
+			float out = 4.0f * 1.5f, in = (thick ? 16.0f : 8.0f) * 1.5f;
+			v.x0 -= out;
+			v.x1 += out;
+			v.bevel = out + in;
+			float in_at = fminf(p->x - v.x0, v.x1 - p->x);
+			on = !p->dead && p->on_ground && in_at >= -PLAYER_HALF_W && fabsf(p->y - (o->y + fmaxf(0, v.bevel - fmaxf(in_at, 0)))) < 12.0f;
+			nod_step(&o->nod, on, thick);
+		}
+		add_mover(s, p, &v);
 	}
 	// carry and push the player; everything else asks for itself when it moves
 	CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
@@ -1933,6 +1943,7 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 			bool thick = o->state & 1;
 			float piece = thick ? 48.0f : 24.0f;
 			int n = o->pipes + 2;
+			y += nod_dip(&o->nod, thick);
 			// (the stems under fixed mushrooms are part of the course tiles)
 			for (int k = 0; k < n; k++) {
 				int c = k == 0 ? (thick ? SPR_MUSH_T_L : SPR_MUSH_S_L) :

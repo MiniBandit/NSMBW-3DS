@@ -537,7 +537,9 @@ bool act3d_toad(float x, float y, int tick)
 	const BrAnim *a = body ? r3d_anim(g_pa, "wait") : NULL;
 	if (!a)
 		return false;
-	// The pose is Mario's, whose legs are longer: a Toad's ankles are 2.5 units up when he stands.
+	// The animation is Mario's, who is longer everywhere: a Toad turns his joints like him, but
+	// keeps his own arms, legs and neck. His ankles are 2.5 units up when he stands.
+	r3d_own_bones(body);
 	float f = fmodf((float)tick, frames_of(a)), ankle = r3d_bone_height(body, a, f, "ankle_l1");
 	R3DPlace pl = { .x = x, .y = y, .scale = 1.5f, .dy = (ankle - 2.5f) * 1.5f, .yaw = 0, .tint = { 1, 1, 1, 1 }, .lit = true };
 	r3d_begin(400, 240);

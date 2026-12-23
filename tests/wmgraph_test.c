@@ -135,6 +135,39 @@ int main(void)
 		pr[1] = pr[4] = 1;
 		assert(wg_world_open(names, 5, pr, 2) && wg_world_open(names, 5, pr, 5) && !wg_world_open(names, 5, pr, 3));
 	}
+	// the map's camera
+	{
+		static const char R[] = "RW1S0W101," WALK ",\r\nRW101W102," WALK ",\r\nRW102W103," WALK ",\r\nRW103W104," WALK ",\r\n";
+		static const char P[] = "0,W1S0,,\"\",,,\"\",,\r\n1,W101,\"camstop,scroll\",\"\",,,\"\",,\r\n"
+			"2,W102,camstop,\"\",,,\"\",,\r\n3,W103,scrollY,\"\",,,\"\",,\r\n4,W104,\"scrollY,scrollA,tilt\",\"\",,,\"\",,\r\n";
+		static const float AT[5][3] = { { 0, 0, 0 }, { 200, 0, 50 }, { 300, 40, 50 }, { 500, 40, 90 }, { 900, 100, 90 } };
+		static WgGraph h;
+		wg_init(&h, 1);
+		wg_add_routes(&h, R, (int)strlen(R));
+		wg_add_points(&h, P, (int)strlen(P));
+		int id[5];
+		static const char *const NM[5] = { "W1S0", "W101", "W102", "W103", "W104" };
+		for (int i = 0; i < 5; i++) {
+			id[i] = wg_find(&h, NM[i]);
+			memcpy(h.p[id[i]].pos, AT[i], sizeof AT[i]);
+			h.p[id[i]].has_pos = true;
+		}
+		assert(h.p[id[1]].cam == (WG_CAM_STOP | WG_CAM_SCROLL) && (h.p[id[4]].cam & WG_CAM_TILT));
+		WgCam c = { .axis = 0, .from = { 100, 0, -20 }, .to = { 800, 0, -20 } };
+		float at[WG_MAX_POINTS][3], v[3];
+		wg_cam_places(&h, &c, id[0], at);
+		assert(at[id[0]][0] == 100 && at[id[0]][2] == -20);        // not before the first mark
+		assert(at[id[1]][0] == 200 && at[id[1]][2] == -20);        // with him, but only across
+		assert(at[id[2]][0] == 200);                               // held between two camstops
+		assert(at[id[3]][1] == 0 && at[id[4]][1] == 60);           // climbs where both ends say so
+		assert(at[id[4]][0] <= 800);                               // not past the last mark
+		const float half[3] = { 100, 0, 25 };
+		wg_cam_on_way(&h, &c, (const float (*)[3])at, id[0], id[1], half, v);
+		assert(v[0] == 100 && v[1] == 0 && v[2] == -20);
+		c.axis = -1;
+		wg_cam_places(&h, &c, id[0], at);
+		assert(at[id[3]][0] == 100 && at[id[4]][1] == 0);          // a fixed one never moves
+	}
 	// buildings: the bone's name less its number is the model
 	char b[32];
 	float yaw = -1;
