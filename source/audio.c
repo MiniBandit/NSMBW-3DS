@@ -243,6 +243,8 @@ void audio_sfx(int id)
 	if (((id >= SFX_STOMP_1 && id <= SFX_BONES) || id == SFX_PIPE_PLANT_DOWN || id == SFX_BOSS_HIT || id == SFX_BOSS_LAST ||
 	     id == SFX_MECHA) && id < SFX_COUNT && !g_sfx[id])
 		id = SFX_STOMP;               // game data built before there were these
+	if (id >= SFX_SPRING_HIGH && id <= SFX_BLOCK_BOUNCE_HIGH && !g_sfx[id])
+		id = SFX_SPRING;
 	if (id >= 0 && id < SFX_COUNT)
 		demo_log("sound %s%s", sfx_files[id], !g_ok ? ": no sound chip" : g_sfx[id] ? "" : ": not there");
 	if (g_ok && id >= 0 && id < SFX_COUNT && g_sfx[id])

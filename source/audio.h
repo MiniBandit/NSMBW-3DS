@@ -344,7 +344,10 @@ void audio_volume(int music, int sound);   // 0 to 10 each
 	X(BROOZER, "SE_EMY_CRASHER_PUNCH") \
 	X(BIG_BOO_DOWN, "SE_EMY_BIG_TERESA_DEAD") \
 	X(EGG_THROW, "SE_OBJ_PAIPO") \
-	X(EGG_HATCH, "SE_OBJ_PAIPO_TO_TOGEZO")
+	X(EGG_HATCH, "SE_OBJ_PAIPO_TO_TOGEZO") \
+	X(SPRING_HIGH, "SE_PLY_JUMPDAI_HIGH") \
+	X(BLOCK_BOUNCE, "SE_OBJ_BOUND_BLOCK_JUMP") \
+	X(BLOCK_BOUNCE_HIGH, "SE_OBJ_BOUND_BLOCK_JUMP_HIGH")
 #define X(id, name) SFX_##id,
 enum { SFX_LIST(X) SFX_COUNT };
 #define SFX_BOSSES SFX_FENCE_HIT      // from here on only loaded where they are needed: the Toad houses', the bosses'

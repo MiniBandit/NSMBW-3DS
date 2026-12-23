@@ -272,6 +272,7 @@ void objects_add_spring(Objects *s, int tx, int ty)
 		return;
 	Obj *o = &s->o[s->count++];
 	*o = (Obj){ .type = O_SPRING, .alive = true, .ent = -1 };
+	audio_need(SFX_SPRING_HIGH, SFX_SPRING_HIGH);
 	o->x = o->ox = (float)(tx * LV_TILE);
 	o->y = o->oy = (float)((ty - 1) * LV_TILE);
 }
@@ -414,6 +415,10 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 		o->ent = -1;
 		o->alive = true;
 		o->x = o->ox = sp->x;
+		if (type == O_SPRING)
+			audio_need(SFX_SPRING_HIGH, SFX_SPRING_HIGH);
+		if (type == O_SPRING_BLOCK)
+			audio_need(SFX_BLOCK_BOUNCE, SFX_BLOCK_BOUNCE_HIGH);
 		o->y = o->oy = sp->y + (sp->type == O_COIN_FLOOR ? 12 : 0);
 		switch (type) {
 		case O_PLATFORM_H:
@@ -421,13 +426,15 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			int w = nyb(sp->settings, 12);
 			o->w = (float)((w ? w : 1) + 1) * LV_TILE;
 			o->range = (float)nyb(sp->settings, 10) * LV_TILE;
-			float sp_ = nyb(sp->settings, 6) ? 0.5f : 1.0f;
+			float sp_ = nyb(sp->settings, 6) & 1 ? 0.5f : 1.0f;
 			o->state = nyb(sp->settings, 7) & 1;   // 0 gold, 1 silver
-			bool rev = nyb(sp->settings, 8) == 1;
-			if (type == O_PLATFORM_H)
-				o->vx = rev ? -sp_ : sp_;
-			else
-				o->vy = rev ? sp_ : -sp_;
+			bool rev = nyb(sp->settings, 8) & 1;     // to the left, or down
+			float at = type == O_PLATFORM_H ? o->x : o->y;
+			bool back = (type == O_PLATFORM_V) != rev;
+			o->cx = back ? at - o->range : at;       // from here to there
+			o->cy = back ? at : at + o->range;
+			o->r = sp_;
+			o->hp = back ? -1 : 1;
 			break;
 		}
 		case O_EXIT:
@@ -516,7 +523,7 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 		case O_FIREBAR: {
 			int len = nyb(sp->settings, 12);
 			o->hp = len ? len + 1 : 5;               // fireballs in the bar
-			o->omega = (nyb(sp->settings, 10) ? 0.035f : 0.018f) *
+			o->omega = (nyb(sp->settings, 10) & 1 ? 256 : 192) * 6.2831853f / 65536.0f *
 			           (nyb(sp->settings, 9) ? 1.0f : -1.0f);
 			o->pipes = nyb(sp->settings, 11) ? 2 : 1;   // double bar
 			o->cx = sp->x + (nyb(sp->settings, 7) ? 24.0f : 12.0f);
@@ -528,6 +535,10 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			if (o->hp < 2)
 				o->hp = 2;
 			o->state = 1;
+			break;
+		case O_BOO:
+			o->hp = nyb(sp->settings, 11) > 1;       // the fast kind
+			o->vx = -1;
 			break;
 		case O_LAUNCHER:
 			o->hp = 2 + nyb(sp->settings, 11);       // height in tiles
@@ -692,11 +703,14 @@ void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 		float px = o->x, py = o->y;
 		if (o->range <= 0) {
 			;                        // stays where it is
-		} else if (o->type == O_PLATFORM_H) {
-			o->x += o->vx;
-			if (o->x > o->ox + o->range || o->x < o->ox) {
-				o->vx = -o->vx;
-				o->x = fminf(fmaxf(o->x, o->ox), o->ox + o->range);
+		} else if (o->type == O_PLATFORM_H || o->type == O_PLATFORM_V) {
+			// slower towards both ends (0x800c0260)
+			float *at = o->type == O_PLATFORM_H ? &o->x : &o->y;
+			float v = fminf(fminf((*at - o->cx) / 1.5f, (o->cy - *at) / 1.5f) / 16.0f + 0.125f, o->r);
+			*at += v * 1.5f * (float)o->hp;
+			if (*at >= o->cy || *at <= o->cx) {
+				*at = fminf(fmaxf(*at, o->cx), o->cy);
+				o->hp = *at >= o->cy ? -1 : 1;
 			}
 		} else if (o->type == O_MUSHROOM_V && o->vy > 0) {   // starts going down
 			o->y += o->vy;
@@ -871,6 +885,137 @@ static float door_x(const Obj *o)
 	return o->x + (o->type == O_DOOR_TOWER || o->type == O_DOOR_CASTLE ? 36.0f : 24.0f);
 }
 
+// Something to bounce on is under his feet
+static bool lands_on(const Obj *o, const Player *p, float prev_y, float top)
+{
+	return !p->dead && p->vy >= 0 && p->x + PLAYER_HALF_W > o->x && p->x - PLAYER_HALF_W < o->x + 24 &&
+	       prev_y <= top + 4 && p->y >= top;
+}
+
+// The spring (0x80bd6dc0): it gives, and throws him 11 frames after he landed. With
+// the button pressed in time he leaves slower but keeps rising for much longer; that
+// also works up to five frames late.
+#define SPRING_T     17
+#define SPRING_GO    6
+#define SPRING_FREE  6.0f
+static const float SPRING_LATE[32] = {   // by how high he is by then
+	4.43f, 4.43f, 4.43f, 4.43f, 4.40f, 4.38f, 4.37f, 4.37f, 4.36f, 4.36f, 4.35f, 4.35f, 4.34f, 4.33f, 4.31f, 4.30f,
+	4.29f, 4.28f, 4.26f, 4.24f, 4.23f, 4.22f, 4.21f, 4.20f, 4.18f, 4.16f, 4.15f, 4.13f, 4.11f, 4.09f, 4.08f, 4.06f,
+};
+enum { SPRING_IDLE, SPRING_JUMP, SPRING_THROWN, SPRING_DONE };
+
+// how far it is pressed down, pixels
+static float spring_give(const Obj *o)
+{
+	if (o->type == O_SPRING_BLOCK)
+		return o->range;
+	return o->timer > SPRING_GO ? 12.0f * sinf((float)(SPRING_T - o->timer) / (SPRING_T - SPRING_GO) * 3.14159f) : 0;
+}
+
+// A Boo flies towards him, faster and faster, and needs a moment to turn round
+// (0x80c4d700, numbers at 0x80c71e90). cx and cy are its speed, units a frame, y up.
+static void boo_step(Obj *o, float dx, float dy)
+{
+	const bool fast = o->hp != 0;
+	const float most = fast ? 1.0f : 0.625f, ax = fast ? 0.03125f : 0.0078125f, ay = fast ? 0.5f : 0.0078125f;
+	bool left = dx < 0;
+	if (o->timer > 0) {
+		o->timer--;
+	} else if (left != (o->vx < 0)) {
+		o->timer = 16;
+		o->vx = left ? -1 : 1;           // the way it looks
+	} else {
+		o->cx = left ? fmaxf(o->cx - ax, -most) : fminf(o->cx + ax, most);
+		if (fabsf(dy) < 4.0f)
+			o->cy = 0;
+		else
+			o->cy = dy < 0 ? fmaxf(o->cy - ay, -most) : fminf(o->cy + ay, most);
+	}
+	o->x += o->cx * 1.5f;
+	o->y -= o->cy * 1.5f;
+}
+
+static void spring_step(Obj *o, Player *p, float prev_y, bool pressed)
+{
+	if (o->timer > 0)
+		o->timer--;
+	if (o->timer == 0) {
+		o->state = SPRING_IDLE;
+		if (!lands_on(o, p, prev_y, o->y))
+			return;
+		o->timer = SPRING_T;
+	}
+	if (p->dead)
+		return;
+	if (o->timer > SPRING_GO) {
+		if (pressed)
+			o->state = SPRING_JUMP;
+		p->y = o->y + spring_give(o);
+		p->vx = p->vy = 0;
+	} else if (o->timer == SPRING_GO) {
+		p->y = o->y;
+		bool jump = pressed || o->state == SPRING_JUMP;
+		player_spring(p, jump ? SPRING_LATE[0] : SPRING_FREE, jump ? SPRUNG_JUMP : SPRUNG_FREE);
+		o->state = jump ? SPRING_DONE : SPRING_THROWN;
+		audio_sfx(jump ? SFX_SPRING_HIGH : SFX_SPRING);
+	} else if (o->state == SPRING_THROWN && pressed) {
+		int up = (int)((o->y - p->y) / 1.5f);
+		player_spring(p, up < 0 ? SPRING_LATE[0] : up < 32 ? SPRING_LATE[up] : SPRING_FREE, SPRUNG_JUMP);
+		o->state = SPRING_DONE;
+		audio_sfx(SFX_SPRING_HIGH);
+	}
+}
+
+// The white block (0x80c668f0): it sinks at 4.5 units a frame, .64 less each frame, and
+// throws him when it turns round. `range` is how far down it is, `vy` its speed.
+#define BOUNCE_LATE_T 8
+static float bounce_speed(const Obj *o, bool mini)
+{
+	static const float BIG[16] = { 4.1f, 4.1f, 4.1f, 4.1f, 4.1f, 4.1f, 4.1f, 4.2f, 4.2f, 4.2f, 4.3f, 4.3f, 4.4f, 4.4f, 4.4f, 4.4f };
+	int deep = (int)(o->range / 1.5f);
+	deep = deep < 0 ? 0 : deep > 15 ? 15 : deep;
+	return mini ? 3.9f + 0.1f * (float)(deep / 4) : BIG[deep];
+}
+
+static void bounce_block_step(Obj *o, Player *p, float prev_y, bool pressed)
+{
+	bool mini = player_mini(p);
+	if (o->state == SPRING_IDLE || o->state == SPRING_DONE) {
+		if (lands_on(o, p, prev_y, o->y + o->range) && o->range <= 0) {
+			o->state = SPRING_JUMP;          // going down with him on it
+			o->vy = 4.5f;
+			o->timer = 0;
+			o->hp = 0;                       // he pressed the button
+		}
+	}
+	if (o->state == SPRING_IDLE)
+		return;
+	o->vy = fmaxf(o->vy - 0.64f, -4.5f);
+	o->range = fmaxf(o->range + o->vy * 1.5f, 0);
+	if (o->state == SPRING_JUMP && !p->dead) {
+		o->hp |= pressed;
+		p->y = o->y + o->range;
+		p->vy = 0;
+		if (o->vy <= 0) {
+			player_spring(p, o->hp ? bounce_speed(o, mini) : mini ? 3.8f : 5.2f, o->hp ? SPRUNG_JUMP : SPRUNG_FREE);
+			o->state = o->hp ? SPRING_DONE : SPRING_THROWN;
+			o->timer = BOUNCE_LATE_T;
+			audio_sfx(o->hp ? SFX_BLOCK_BOUNCE_HIGH : SFX_BLOCK_BOUNCE);
+		}
+	} else if (o->state == SPRING_THROWN && o->timer > 0) {
+		o->timer--;
+		if (pressed && !p->dead) {
+			player_spring(p, bounce_speed(o, mini), SPRUNG_JUMP);
+			o->state = SPRING_DONE;
+			audio_sfx(SFX_BLOCK_BOUNCE_HIGH);
+		}
+	}
+	if (o->range <= 0 && o->vy < 0) {
+		o->state = SPRING_IDLE;
+		o->vy = 0;
+	}
+}
+
 void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
                     ObjEvents *ev)
 {
@@ -879,6 +1024,8 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 	GimEvents ge;
 	gimmick_update(&s->gim, p, &(CollMap){ s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv }, &ge);
 	s->look_x = p->x - 12;
+	bool pressed = p->jump_btn && !s->jump_was;
+	s->jump_was = p->jump_btn;
 	for (int i = 0; i < s->gim.nfire; i++) {     // what the launchers shot
 		float x = s->gim.fire[i].x, y = s->gim.fire[i].y;
 		spawn_proj(s, O_BULLET, x, y, s->gim.fire[i].vx, s->gim.fire[i].vy);
@@ -1130,8 +1277,10 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO: case O_ICEBRO: {
 			CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
 			float fx = o->x + 12, fy = o->y + 24;   // feet
+			int bro = o->type == O_FIREBRO || o->type == O_ICEBRO ? 1 : o->type == O_BOOMBRO ? 2 : 0;
 			// pace back and forth around where it started
-			fx += o->vx;
+			if (bro || !o->pipes)            // he stands still to throw
+				fx += o->vx;
 			if (fx > o->ox + 12 + 24 || fx < o->ox + 12 - 24)
 				o->vx = -o->vx;
 			// hop now and then
@@ -1139,8 +1288,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			static const s16 HOP[3][4] = { { 90, 110, 90, 100 }, { 76, 108, 140, 124 }, { 270, 330, 360, 300 } };
 			if (o->tex)
 				o->tex--;
-			int bro = o->type == O_FIREBRO || o->type == O_ICEBRO ? 1 : o->type == O_BOOMBRO ? 2 : 0;
-			if (++o->anim >= HOP[bro][o->hp & 3] && o->vy == 0) {
+			if ((bro || !o->pipes) && ++o->anim >= HOP[bro][o->hp & 3] && o->vy == 0) {
 				o->vy = bro == 1 ? (o->hp % 7 == 6 ? -5.25f : -3.75f) : o->hp & 1 ? -9.0f : -4.5f;
 				o->hp++;
 				o->anim = 0;
@@ -1170,10 +1318,24 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 					}
 				}
 				o->tex = 20;                 // the arm is still out
-			} else if (o->timer <= 0) {
-				o->timer = 70;
-				float d = p->x < fx ? -1.0f : 1.0f;
-				spawn_proj(s, O_PROJ_HAMMER, fx + d * 8, fy - 40, d * 1.8f, -6.0f);
+			} else if (!bro && !o->pipes && o->timer <= 0 && o->vy == 0) {
+				// one hammer or three (0x80c6da38); .pipes are to go, .state is the frame
+				static const u8 THROWS[8] = { 3, 1, 3, 3, 1, 3, 1, 3 };
+				o->pipes = THROWS[o->ent++ & 7];
+				o->state = 0;
+				o->range = o->pipes == 1 ? 1.3f : 1.5f;     // how fast he does it
+			}
+			if (!bro && o->pipes) {
+				float was = (float)o->state * o->range, now = (float)++o->state * o->range;
+				if (was < 30 && now >= 30) {     // it leaves his hand (0x80baf8c0, 0x809f9cb0)
+					float d = p->x < fx ? -1.0f : 1.0f;
+					spawn_proj(s, O_PROJ_HAMMER, fx + d * 8, fy - 40, d * 1.5f * 1.5f, -3.0f * 1.5f);
+				}
+				if (now >= 54) {
+					o->state = 0;
+					if (!--o->pipes)
+						o->timer = 45;
+				}
 			}
 			if (!p->dead && player_overlaps(p, fx - 10, fy - 36, fx + 10, fy)) {
 				if (p->vy > 0.5f && p->y < fy - 20) {
@@ -1191,9 +1353,9 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			o->ang += o->omega;
 			for (int k = 0; k < o->hp; k++) {
 				for (int side = 0; side < o->pipes; side++) {
-					float a = o->ang + side * 3.14159f, r = k * 12.0f;
+					float a = o->ang + side * 3.14159f, r = (float)(k + 1) * 18.0f;
 					float bx = o->cx + cosf(a) * r, by = o->cy + sinf(a) * r;
-					if (!p->dead && player_overlaps(p, bx - 5, by - 5, bx + 5, by + 5))
+					if (!p->dead && player_overlaps(p, bx - 6, by - 6, bx + 6, by + 6))
 						ev->hurt = true;
 				}
 			}
@@ -1235,10 +1397,9 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				shout(SFX_BOO_STOP, -1, 0, cx, cy);
 			o->state = behind ? 0 : 1;
 			if (behind) {
-				float dx = p->x - cx, dy = (p->y - p->height / 2) - cy;
-				float d = sqrtf(dx * dx + dy * dy);
-				if (d > 1 && d < 400) { o->x += dx / d * 1.05f; o->y += dy / d * 1.05f; }
-				o->vx = dx;
+				boo_step(o, (p->x - cx) / 1.5f, (cy - (p->y - p->height / 2)) / 1.5f);
+			} else {
+				o->cx = o->cy = 0;
 			}
 			if (!p->dead && player_overlaps(p, cx - 14, cy - 14, cx + 14, cy + 14))
 				ev->hurt = true;
@@ -1326,7 +1487,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			o->x += o->vx;
 			o->y += o->vy;
 			if (o->type == O_PROJ_HAMMER)
-				o->vy += 0.25f;
+				o->vy = fminf(o->vy + 0.125f * 1.5f, 6.0f * 1.5f);
 			if (--o->timer <= 0 || o->y > s->lv->h * LV_TILE)
 				o->alive = false;
 			else if (!p->dead && player_overlaps(p, o->x - 6, o->y - 6, o->x + 6, o->y + 6))
@@ -1337,25 +1498,11 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				ev->hurt = true;
 			break;
 		case O_SPRING:
-		case O_SPRING_BLOCK: {
-			// land on it: bounce, higher with A held
-			float top = o->y + (o->type == O_SPRING ? 6.0f : 0.0f);
-			bool over = p->x + PLAYER_HALF_W > o->x && p->x - PLAYER_HALF_W < o->x + 24;
-			if (!p->dead && over && p->vy >= 0 && prev_y <= top + 4 && p->y >= top) {
-				o->timer = 15;   // it gives for 5 frames, then throws him
-			}
-			if (o->timer > 10) {
-				p->y = top;
-				p->vy = 0;
-				if (--o->timer == 10) {
-					p->vy = -1.5f * (held & (KEY_A | KEY_X) ? 4.628f : 4.428f);
-					p->on_ground = false;
-					ev->spring = true;
-				}
-			} else if (o->timer > 0)
-				o->timer--;
+			spring_step(o, p, prev_y, pressed);
 			break;
-		}
+		case O_SPRING_BLOCK:
+			bounce_block_step(o, p, prev_y, pressed);
+			break;
 		case O_POW: {
 			int tx = (int)(o->x / LV_TILE), ty = (int)(o->y / LV_TILE);
 			if (o->state > 0 && p->bump_timer == 8 && p->bumped_tx == tx && p->bumped_ty == ty) {
@@ -1697,11 +1844,11 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 			break;
 		}
 		case O_HAMMERBRO:
-			if (act3d_prop(o->timer > 60 ? A3_HAMMERBRO_THROW : A3_HAMMERBRO, x + 12, y + 24,
-			               o->vx < 0, o->timer > 60 ? o->timer - 60 : (int)frame))
+			if (act3d_prop(o->pipes ? A3_HAMMERBRO_THROW : A3_HAMMERBRO, x + 12, y + 24,
+			               s->look_x < o->x, o->pipes ? (int)((float)o->state * o->range) : (int)frame))
 				break;
-			if (o->timer > 60)
-				spr_draw(SPR_HAMMERBRO_THROW, x + 12, y + 24, o->vx < 0);
+			if (o->pipes)
+				spr_draw(SPR_HAMMERBRO_THROW, x + 12, y + 24, s->look_x < o->x);
 			else
 				spr_draw(SPR_HAMMERBRO + (frame / 10) % SPR_HAMMERBRO_N, x + 12, y + 24, false);
 			break;
@@ -1712,7 +1859,7 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 		case O_FIREBAR:
 			for (int k = 0; k < o->hp; k++)
 				for (int side = 0; side < o->pipes; side++) {
-					float a = o->ang + side * 3.14159f, r = k * 12.0f;
+					float a = o->ang + side * 3.14159f, r = (float)(k + 1) * 18.0f;
 					float bx = o->cx - cam_x + cosf(a) * r, by = o->cy - cam_y + sinf(a) * r;
 					if (bits_fire(FIRE_BAR, bx + cam_x, by + cam_y))
 						continue;
@@ -1760,10 +1907,10 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 			C2D_DrawCircleSolid(x, y, 0, 3.0f, C2D_Color32(0xFF, 0xD0, 0x40, 0xFF));
 			break;
 		case O_SPRING:
-			spr_draw(SPR_SPRING, x + 12, y + 24 + (o->timer ? 2 : 0), false);
+			spr_draw(SPR_SPRING, x + 12, y + 24 + spring_give(o), false);
 			break;
 		case O_SPRING_BLOCK:
-			spr_draw(SPR_SPRING_BLOCK, x + 12, y + 24 + (o->timer ? 2 : 0), false);
+			spr_draw(SPR_SPRING_BLOCK, x + 12, y + 24 + spring_give(o), false);
 			break;
 		case O_POW:
 			spr_draw(SPR_POW, x + 12, y + 24 - (o->timer > 6 ? 12 - o->timer : o->timer), false);

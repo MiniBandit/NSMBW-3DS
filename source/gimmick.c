@@ -1,5 +1,6 @@
 // NSMBW-3DS - course machinery, see gimmick.h.
 
+#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include <citro2d.h>
@@ -779,9 +780,21 @@ static void line_cube_step(Gimmicks *s, Gim *g, const Player *p)
 static void sink_step(Gim *g, const Player *p, float floor_y)
 {
 	bool on = stood_on(g, p);
-	if (g->type != G_FALL) {             // down under a weight, up again without
-		float v = on ? 0.5f : g->y > g->oy ? -0.5f : 0;
-		g->y = fmaxf(g->y + v * U, g->oy);
+	if (g->type != G_FALL) {             // off once he stands on it (0x80042b40 to 0x80042e80)
+		static const signed char WAY[4][2] = { { 1, 0 }, { -1, 0 }, { 0, -1 }, { 0, 1 } };
+		const signed char *way = WAY[nyb(g->set, 7) & 3];
+		float v = (float)(nyb(g->set, 8) + 1) * 0.125f * U;
+		bool back = nyb(g->set, 10) & 1;     // this kind returns when he is gone
+		if (on || (g->state && !back)) {
+			g->state = 1;
+			g->x += (float)way[0] * v;
+			g->y += (float)way[1] * v;
+			if (g->y > floor_y + 200)
+				g->gone = true;
+		} else if (back) {
+			g->x += fmaxf(fminf(g->ox - g->x, 0.25f * U), -0.25f * U);
+			g->y += fmaxf(fminf(g->oy - g->y, 0.25f * U), -0.25f * U);
+		}
 		return;
 	}
 	bool gently = nyb(g->set, 11) != 0;
@@ -790,11 +803,12 @@ static void sink_step(Gim *g, const Player *p, float floor_y)
 		g->timer = 0;
 	}
 	if (g->state == 1) {                 // shakes, or just gives way
-		if (gently || ++g->timer > 24) {
+		if (gently || ++g->timer > 50) {
 			g->state = 2;
 			g->x = g->ox;
 		} else {
-			g->x = g->ox + ((g->timer / 3) & 1 ? 1.5f : -1.5f);
+			if (g->timer % 3 == 1)       // somewhere else every three frames
+				g->x = g->ox + (float)(rand() % 31 - 15) * 0.1f;
 		}
 	} else if (g->state == 2) {
 		g->speed = fminf(g->speed + (gently ? 0.02f : 0.125f), gently ? 0.7f : 4.0f);

@@ -754,7 +754,18 @@ static void take_off(Player *p, float speed)
 	p->prop = PROP_NONE;
 	p->on_ground = false;
 	p->jumped = true;
+	p->thrown = SPRUNG_NONE;
 	p->skid = false;
+}
+
+void player_spring(Player *p, float speed, int how)
+{
+	take_off(p, speed);
+	p->vy = -speed * U;
+	p->thrown = (u8)how;
+	p->chain = 0;
+	p->wall_dir = 0;
+	p->wall_lock = false;
 }
 
 void player_bounce(Player *p)
@@ -1214,7 +1225,10 @@ static u32 step(Player *p, CollMap *m, u32 held, u32 down)
 		float target = btn ? -SWIM_SINK_HELD : -SWIM_SINK;
 		up = chase(up, target, up >= 0 ? 0.0429688f : up >= target ? 0.0273438f : 0.09375f);
 	} else {
-		up += gravity(up, (btn || p->spin) && !p->on_ground, mini, p->ride) * (p->wet ? 0.3f : 1.0f);
+		if (p->on_ground)
+			p->thrown = SPRUNG_NONE;
+		bool light = p->thrown ? p->thrown == SPRUNG_JUMP : btn || p->spin;
+		up += gravity(up, light && !p->on_ground, mini, p->ride) * (p->wet ? 0.3f : 1.0f);
 		if (p->wet)
 			up = fmaxf(up, -SWIM_SINK);
 		up = fmaxf(up, p->wall_dir ? mini ? -MINI_SLIDE : -SLIDE_MAX : mini ? -MINI_FALL : -FALL_MAX);

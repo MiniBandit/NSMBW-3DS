@@ -66,6 +66,7 @@ typedef struct {
 	bool jump_held;      // rising from a jump with the button still held
 	bool jump_btn;       // the button is down
 	bool jumped;         // in the air because of a jump
+	u8 thrown;           // by a spring: SPRUNG_* until he lands
 	bool skid;           // turning round at speed
 	int chain, chain_timer;   // jumps in a row, frames left to go on
 	int bumped_mover;    // Mover.id of what his head hit this frame, 0 none
@@ -135,6 +136,8 @@ enum { CLIMB_NONE = 0, CLIMB_NET, CLIMB_VINE };
 
 void player_init(Player *p, float x, float y);
 // Off the top of an enemy, higher while jump is held.
+enum { SPRUNG_NONE, SPRUNG_JUMP, SPRUNG_FREE };   // rises as if the button were held, or not
+void player_spring(Player *p, float speed, int how);   // units a frame
 void player_bounce(Player *p);
 void player_set_big(Player *p, bool big);     // big keeps what he already wears
 void player_set_form(Player *p, int form);

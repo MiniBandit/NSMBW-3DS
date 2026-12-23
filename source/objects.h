@@ -53,6 +53,7 @@ typedef struct {
 	RailRider coin_rail; // of the one star coin that travels
 	float look_x;        // where the player is, for those who face him
 	Gimmicks gim;        // switches, turning and sliding lifts, the scrolling camera
+	bool jump_was;       // the jump button, a frame ago
 	bool crushed;        // the player is squeezed between a block and a wall
 	// coins that only exist while a P-switch runs
 	struct { u16 x, y; bool taken; } blue[MAX_BLUE];

@@ -417,14 +417,15 @@ static void step(Critters *s, Critter *c, CollMap *m, Player *p, Sprites *spr)
 				shout(SFX_SWOOP, -1, 0, c->x, c->y);
 			}
 		} else if (c->state == 1) {      // drops to just above him
-			c->vy = fminf(c->vy + GRAVITY, FALL_MAX);
+			c->vy = fminf(c->vy + GRAVITY, 2 * U);
 			c->y += c->vy;
 			if (c->y > p->y - 40 * U || coll_ground(m, c->x, c->y, c->y + 56 * U) >= 0) {
 				c->state = 2;
+				c->vy = 2 * U;
 				c->left = p->x < c->x;
 			}
 		} else {
-			c->vy *= 0.9f;
+			c->vy = fmaxf(c->vy - .08f * U, 0);      // (0x80b4c160)
 			c->y += c->vy;
 			c->vx += c->left ? -.03125f * U : .03125f * U;
 			c->vx = fmaxf(-speed, fminf(speed, c->vx));
