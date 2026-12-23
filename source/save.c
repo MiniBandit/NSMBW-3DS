@@ -57,7 +57,7 @@ static bool read_slot(int file, u8 *prog, SaveStats *st)
 			else if (!strcmp(name, STAT[1])) st->coins = v;
 			else if (!strcmp(name, STAT[2])) st->continues = v;
 			else if (!strcmp(name, STAT[3])) st->score = st->score << 8 | v;
-			else if (!strcmp(name, STAT[4])) st->power = v > 2 ? 0 : v;
+			else if (!strcmp(name, STAT[4])) st->power = v > 6 ? 0 : v;      // FORM_*
 			else if (!strcmp(name, STAT[5]) && item < 7) st->items[item++] = v;
 			continue;
 		}

@@ -295,6 +295,16 @@ static bool solid_at(const Level *lv, int tx, int ty)
 	return t != C_EMPTY && t != C_COIN && t != C_FENCE && t != C_RAIL;
 }
 
+void objects_add_spring(Objects *s, int tx, int ty)
+{
+	if (s->count >= MAX_OBJECTS)
+		return;
+	Obj *o = &s->o[s->count++];
+	*o = (Obj){ .type = O_SPRING, .alive = true, .ent = -1 };
+	o->x = o->ox = (float)(tx * LV_TILE);
+	o->y = o->oy = (float)((ty - 1) * LV_TILE);
+}
+
 void objects_add_pswitch(Objects *s, int tx, int ty)
 {
 	if (s->count >= MAX_OBJECTS)
@@ -406,8 +416,7 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 			if (tx < 0 || ty < 0 || tx >= lv->w || ty >= lv->h)
 				continue;
 			int c = nyb(sp->settings, 12);
-			int item = (c == 0 || c == 1 || c == 10) ? 0 :
-			           c == 11 ? BLOCK_1UP : (c == 7 || c == 8) ? BLOCK_STAR : BLOCK_POWERUP;
+			int item = c <= 1 ? 0 : BLOCK_SPRITE + c;
 			int k = ty * lv->w + tx;
 			if (type == O_QBLOCK) {
 				lv->coll[k] = C_QBLOCK | (item << 8);
@@ -657,6 +666,7 @@ void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 	} else {
 		p->in_water = p->at_surface = false;
 	}
+	p->glide_y = ball < 0 && !p->in_water ? s->water_y : 0;
 	for (int i = 0; i < s->count; i++) {
 		Obj *o = &s->o[i];
 		if (is_hill(o->type)) {
@@ -785,7 +795,7 @@ static bool hit_at(Objects *s, float x, float y, float r, int *star)
 {
 	for (int i = 0; i < s->count; i++) {
 		Obj *o = &s->o[i];
-		if (!o->alive || o->fall.on)
+		if (!o->alive || o->fall.on || o->frozen)
 			continue;
 		float cx, cy, half;
 		switch (o->type) {
@@ -828,6 +838,43 @@ static bool hit_at(Objects *s, float x, float y, float r, int *star)
 }
 
 bool objects_hit(Objects *s, float x, float y, float r) { return hit_at(s, x, y, r, NULL); }
+int objects_freeze(Objects *s, float x, float y, float r, FrozenBox *box)
+{
+	for (int i = 0; i < s->count; i++) {
+		Obj *o = &s->o[i];
+		if (!o->alive || o->fall.on || o->frozen)
+			continue;
+		float cx, cy, hw = 15, h = 30;
+		bool fixed = true;
+		switch (o->type) {
+		case O_CHEEP: case O_CHEEP_BIG: case O_CHEEP_SPINY:
+			cx = o->x + 12; cy = o->y + 12; break;
+		case O_HAMMERBRO: case O_FIREBRO: case O_BOOMBRO:
+			cx = o->x + 12; cy = o->y + 1.5f; h = 45; hw = 18; fixed = false; break;
+		case O_PIRANHA_PIPE: case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT:
+		case O_PIRANHA_LEFT: case O_VENUS_UP:
+			if (o->w < 0.6f) continue;
+			piranha_centre(o, o->w, &cx, &cy); hw = 18; h = 42; break;
+		case O_PIRANHA_GROUND:
+			cx = o->x + 12; cy = o->y + 3; hw = 18; h = 42; break;
+		case O_THWOMP: case O_THWOMP_BIG:
+			cx = o->x + (o->type == O_THWOMP ? 24 : 48); cy = cx - o->x + o->y;
+			if (fabsf(x - cx) < cx - o->x + r && fabsf(y - cy) < cx - o->x + r)
+				return FREEZE_NOTHING;
+			continue;
+		default:
+			if (is_boss(o->type) && o->state == 0 && fabsf(x - (o->x + 12)) < 18 + r && y > o->y - 20 && y < o->y + 24 + r)
+				return FREEZE_NOTHING;
+			continue;
+		}
+		if (fabsf(x - cx) >= hw + r || fabsf(y - cy) >= h / 2 + r)
+			continue;
+		*box = (FrozenBox){ cx, cy + h / 2, o->x, o->y, hw, h, fixed };
+		return i;
+	}
+	return FREEZE_MISS;
+}
+
 void objects_star(Objects *s, float x, float y, float r, int *row) { hit_at(s, x, y, r, row); }
 
 // The middle of a door: two tiles wide, or three in forts and castles.
@@ -863,6 +910,8 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 				o->alive = false;
 			continue;
 		}
+		if (o->frozen)
+			continue;
 		o->anim++;
 		if (o->x < cam_x - 200 || o->x > cam_x + 600) {
 			if (o->type != O_PLATFORM_H && o->type != O_PLATFORM_V && !is_hill(o->type) &&

@@ -558,6 +558,8 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 				fall_step(&c->fall, &c->x, &c->y, (float)(m->h * TILE_PX + 120));
 			continue;
 		}
+		if (c->frozen)
+			continue;
 		int how = K[c->kind].how, flags = K[c->kind].flags;
 		if (!c->active) {
 			if (how != K_PILLAR && (c->x > cam_x + 400 + 96 || c->x < cam_x - 96))
@@ -605,6 +607,10 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 			c->vy = -2 * U;
 			c->grace = 20;
 			shout(SFX_SHELL_KICK, FX_HIT, 0, c->x, c->y - 8);
+		} else if (!(flags & SPIKY) && p->vy > 0.5f && p->y < y0 + (y1 - y0) * 0.6f && player_mini(p) && p->pound != POUND_FALL) {
+			player_bounce(p);                       // too light: he only bounces off
+			p->on_ground = false;
+			shout(SFX_STOMP_MINI, -1, 0, c->x, c->y);
 		} else if (!(flags & SPIKY) && p->vy > 0.5f && p->y < y0 + (y1 - y0) * 0.6f) {
 			if (p->pound != POUND_FALL)
 				player_bounce(p);
@@ -624,11 +630,31 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 	return ev;
 }
 
+int critters_freeze(Critters *s, float x, float y, float r, FrozenBox *box)
+{
+	for (int i = 0; i < s->n; i++) {
+		Critter *c = &s->c[i];
+		int how = K[c->kind].how;
+		if (!c->alive || !c->active || c->frozen || (how == K_ICICLE && c->state >= 3))
+			continue;
+		float x0, y0, x1, y1;
+		box_of(c, &x0, &y0, &x1, &y1);
+		if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1)
+			continue;
+		if ((K[c->kind].flags & HAZARD) || how == K_FUZZY || (how == K_BOMB && c->state == 2) || y1 - y0 > 80)
+			return FREEZE_NOTHING;
+		*box = (FrozenBox){ (x0 + x1) / 2, y1, c->x, c->y, fmaxf((x1 - x0) / 2 + 3, 15), fmaxf(y1 - y0 + 6, 30),
+		                    how == K_STILL || how == K_PIRANHA_WALK || how == K_URCHIN };
+		return i;
+	}
+	return FREEZE_MISS;
+}
+
 bool critters_hit(Critters *s, float x, float y, float r)
 {
 	for (int i = 0; i < s->n; i++) {
 		Critter *c = &s->c[i];
-		if (!c->alive || !c->active || (K[c->kind].how == K_ICICLE && c->state >= 3))
+		if (!c->alive || !c->active || c->frozen || (K[c->kind].how == K_ICICLE && c->state >= 3))
 			continue;
 		float x0, y0, x1, y1;
 		box_of(c, &x0, &y0, &x1, &y1);

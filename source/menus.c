@@ -394,19 +394,22 @@ static void map_go(int state)
 }
 
 // An item from the stock, for the next course. False: there is none, or no use for it.
-// (The propeller, ice, penguin and mini forms are not in the port yet: those are kept.)
-static bool item_works(int i) { return i == OWN_MUSHROOM || i == OWN_FIRE || i == OWN_STAR; }
+static int own_form(int i)
+{
+	return i == OWN_MUSHROOM ? FORM_BIG : i == OWN_FIRE ? FORM_FIRE : i == OWN_PROPELLER ? FORM_PROPELLER :
+	       i == OWN_ICE ? FORM_ICE : i == OWN_PENGUIN ? FORM_PENGUIN : i == OWN_MINI ? FORM_MINI : -1;
+}
 
 static bool item_use(int i)
 {
 	SaveStats *st = save_stats();
-	if (st->items[i] <= 0 || !item_works(i) || (i == OWN_MUSHROOM && st->power > 0) || (i == OWN_FIRE && st->power == 2) ||
-	    (i == OWN_STAR && st->star))
+	if (st->items[i] <= 0 || (i == OWN_STAR ? st->star : own_form(i) < 0 || own_form(i) == st->power) ||
+	    (i == OWN_MUSHROOM && st->power != FORM_SMALL && st->power != FORM_MINI))
 		return false;
 	if (i == OWN_STAR)
 		st->star = true;
 	else
-		st->power = i == OWN_FIRE ? 2 : 1;
+		st->power = own_form(i);
 	st->items[i]--;
 	return true;
 }
@@ -981,7 +984,7 @@ static void top_course(const MenuData *d)
 		return;
 	}
 	if (g_map == MAP_ITEMS) {
-		stock_draw(save_stats()->items, g_sel, g_map_t, g_map_sel_t, g_map_hit, item_works(g_sel));
+		stock_draw(save_stats()->items, g_sel, g_map_t, g_map_sel_t, g_map_hit, true);
 		return;
 	}
 	mapui_draw(&(MapUi){ .lives = g_map == MAP_CONTINUE ? 0 : d->lives, .world = wm3d_world(), .course = name,

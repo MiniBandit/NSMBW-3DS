@@ -31,7 +31,9 @@ COURSE = ["Wm_" + n for n in (
     "mg_panelopen mg_itemget_kn mg_itemget_mm mg_itemget_fl mg_itemget_if mg_itemget_pn mg_itemget_pr mg_itemget_st "
     "mg_panelmiss mg_panelmiss02 mg_panelperfect mg_balloonburst ob_treasurebox "
     "mr_fireball_a mr_fireball_b en_firebar en_firebros_fire_a en_firebros_fire_b "
-    "ig_magicattack la_magicattack lu_magicattack mo_magicattack ro_magicattack ka_magicattack ko_fireattack jr_fireattack").split()]
+    "ig_magicattack la_magicattack lu_magicattack mo_magicattack ro_magicattack ka_magicattack ko_fireattack jr_fireattack "
+    "mr_iceball_a mr_iceball_b ob_icehit ob_icemisshit ob_icebreak ob_icethaw mr_spindepart "
+    "ob_eggbreak_gr").split()]
 BOSSES = ["iggy", "larry", "ludwig", "morton", "roy", "kameck", "koopa", "jr"]     # a file for each of these
 LOOPS = {n for n in COURSE if n.endswith("attack") and "vship" not in n}
 LOOP = 44                # frames after which a shot looks the same again

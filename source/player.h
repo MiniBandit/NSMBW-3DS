@@ -52,6 +52,9 @@ typedef struct Mover {
 	int id;              // whose it is: 1 + the index in Gimmicks, 0 nobody asks
 } Mover;
 
+// What he is, numbered as in the game's program. Everything but small and mini is big.
+enum { FORM_SMALL, FORM_BIG, FORM_FIRE, FORM_MINI, FORM_PROPELLER, FORM_PENGUIN, FORM_ICE, FORM_COUNT };
+
 enum { GOAL_NONE, GOAL_POSE, GOAL_HOP, GOAL_LANDED, GOAL_FRONT, GOAL_CAP, GOAL_WALK };
 
 typedef struct {
@@ -74,6 +77,15 @@ typedef struct {
 	bool dead;
 	bool big;            // after a mushroom: taller, survives one hit
 	bool fire;           // after a fire flower (implies big): throws fireballs
+	u8 form;             // FORM_*, which big and fire follow (player_set_form)
+	int prop;            // PROP_*: the propeller suit's flight
+	int prop_t;          // frames it still lifts him, and coming down since he last spun
+	bool prop_air;       // it started in the air
+	bool prop_used;      // once until he has stood on something
+	bool belly;          // the penguin slides
+	int belly_t;         // frames before that slows down
+	float glide_y;       // set by the caller: water he can slide or run across, 0 none
+	bool on_water;       // he does
 	float height;        // current hitbox height
 	int invuln;          // frames of flashing invulnerability after a hit
 	bool in_water;       // set by the caller each frame: swim physics
@@ -104,6 +116,7 @@ typedef struct {
 } Player;
 
 enum { POUND_NONE = 0, POUND_UP, POUND_HANG, POUND_FALL, POUND_DOWN, POUND_RISE };
+enum { PROP_NONE = 0, PROP_UP, PROP_DOWN, PROP_DRILL };
 enum { SLIDE_NONE = 0, SLIDE_GO, SLIDE_STAND, SLIDE_STOOP };
 #define PUNCH_T   30         // the pose's length
 #define PUNCH_HIT 8          // the fist is out
@@ -112,7 +125,11 @@ enum { CLIMB_NONE = 0, CLIMB_NET, CLIMB_VINE };
 void player_init(Player *p, float x, float y);
 // Off the top of an enemy, higher while jump is held.
 void player_bounce(Player *p);
-void player_set_big(Player *p, bool big);
+void player_set_big(Player *p, bool big);     // big keeps what he already wears
+void player_set_form(Player *p, int form);
+static inline bool player_mini(const Player *p) { return p->form == FORM_MINI; }
+// Who throws ice.
+static inline bool player_icy(const Player *p) { return p->form == FORM_ICE || p->form == FORM_PENGUIN; }
 // Runs one 60 Hz step. Returns a bitmask of PLAYER_EV_* events.
 int player_ground(const Player *p, const CollMap *m);   // GROUND_*, 0 ordinary
 u32 player_update(Player *p, CollMap *m, u32 held, u32 down);
@@ -134,6 +151,9 @@ bool player_leap_in(Player *p);
 #define PLAYER_EV_LAND   4096 // and lands it
 #define PLAYER_EV_SPIN   8192 // a spin jump
 #define PLAYER_EV_TWIRL 16384 // a spin in mid-air
+#define PLAYER_EV_PROP  32768 // the propeller lifts him off
+#define PLAYER_EV_RESPIN 65536 // and is spun again on the way down
+#define PLAYER_EV_BELLY 131072 // the penguin drops on his belly
 #define PLAYER_EV_JUMP  512  // left the ground with a jump (sound)
 // 8 and 16 are used by enemies.h
 
@@ -141,6 +161,8 @@ bool player_leap_in(Player *p);
 #define PLAYER_HALF_W 8.0f
 #define PLAYER_HEIGHT 24.0f       // small: 16 of the game's units
 #define PLAYER_HEIGHT_BIG 40.5f   // 27
+#define PLAYER_HEIGHT_MINI 18.0f  // 12
+#define PLAYER_CROUCH_MINI 13.5f  // 9
 #define PLAYER_CROUCH 19.5f       // 13, and 21 when big
 #define PLAYER_CROUCH_BIG 31.5f
 

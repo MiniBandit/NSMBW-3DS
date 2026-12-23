@@ -6,10 +6,13 @@
 
 #define MAX_ITEMS 8
 
-enum { ITEM_MUSHROOM, ITEM_FIRE, ITEM_1UP, ITEM_STAR };
+enum { ITEM_MUSHROOM, ITEM_FIRE, ITEM_1UP, ITEM_STAR, ITEM_PROPELLER, ITEM_ICE, ITEM_PENGUIN, ITEM_MINI, ITEM_EGG,
+       ITEM_COIN, ITEM_COINS, ITEM_VINE, ITEM_SPRING };     // these don't come out as an item
 
-// what a ? block holds (high byte of its collision value); smaller values
-// come from the tilesets and give a power-up
+// What a ? block holds (high byte of its collision value). 1 to 9 come from the tilesets,
+// BLOCK_SPRITE + 0 to 15 is the setting of a block that is a sprite.
+#define BLOCK_SPRITE  224
+#define BLOCK_COINS   239      // + coins left in one with ten of them, 1 to 9
 #define BLOCK_PSWITCH 249
 #define BLOCK_1UP     250
 #define BLOCK_STAR    251
@@ -18,6 +21,8 @@ enum { ITEM_MUSHROOM, ITEM_FIRE, ITEM_1UP, ITEM_STAR };
 typedef struct {
 	float x, y;        // feet centre, pixels
 	float vx, vy;
+	bool right;
+	int flutter;       // the propeller mushroom: frames in the air, 0 it is another
 	int rise;          // frames left rising out of the block
 	bool alive;
 	int kind;          // ITEM_*
@@ -25,7 +30,12 @@ typedef struct {
 
 typedef struct {
 	Item it[MAX_ITEMS];
+	int got;           // what PLAYER_EV_POWERUP is about
 } Items;
+
+// What comes out for him: most power-ups are a mushroom while he is small.
+int block_item(int code, const Player *p);
+int items_form(int kind);  // the FORM_* it gives, -1 none
 
 void items_init(Items *s);
 // Spawn a power-up from the block at tile (tx, ty).
@@ -34,7 +44,7 @@ void items_spawn(Items *s, int tx, int ty, bool moving_right, int kind);
 u32 items_update(Items *s, CollMap *m, Player *p);
 void items_draw(const Items *s, float cam_x, float cam_y);
 
-#define PLAYER_EV_POWERUP 32   // mushroom
-#define PLAYER_EV_FIRE    64   // fire flower
+#define PLAYER_EV_POWERUP 32   // anything that changes what he is: Items.got
+#define PLAYER_EV_THREW   64   // put down or threw a block of ice
 #define PLAYER_EV_1UP     128
 #define PLAYER_EV_STAR    256

@@ -32,6 +32,7 @@ typedef struct {
 	int ent;             // entrance id the pipes lead into
 	int hp;              // bosses
 	Fall fall;           // knocked out, falling off the screen
+	bool frozen;         // in a block of ice (ice.c)
 } Obj;
 
 typedef struct {
@@ -88,10 +89,12 @@ typedef struct {
 // past_midway: the midway flag is already taken.
 void objects_init(Objects *s, Level *lv, int star_have, bool past_midway);
 // A star or a slide at (x, y): out goes what it touches. row: how many so far.
+int objects_freeze(Objects *s, float x, float y, float r, FrozenBox *box);        // as sprites_freeze
 void objects_star(Objects *s, float x, float y, float r, int *row);
 void objects_exit(void);   // frees the cached rolling hill textures
 // A P-switch comes out of the block at tile (tx, ty).
 void objects_add_pswitch(Objects *s, int tx, int ty);
+void objects_add_spring(Objects *s, int tx, int ty);
 // Before player_update: move platforms (and the player standing on one).
 void objects_move(Objects *s, Player *p, float cam_x, float cam_y);
 void objects_arrive(Objects *s, int ent);   // through entrance ent: turns a hill's slot to it

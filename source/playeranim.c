@@ -55,6 +55,10 @@ const PlayerAnimDef PLAYER_ANIMS[PA_COUNT] = {
 	[PA_CARRY]      = { "carry_wait",    false, 0.5f,  3 },
 	[PA_CARRY_WALK] = { "carry_walk",    false, 1.0f,  3 },
 	[PA_THROW]      = { "carry_throw",   true,  1.0f,  1 },
+	[PA_PROP_DOWN]  = { "spin_jump3",    false, 1.0f, 30 },
+	[PA_BELLY]      = { "P_slip",        false, 1.0f, 30 },
+	[PA_BELLY_JUMP] = { "P_slip_jump",   true,  0.7f,  0 },
+	[PA_BELLY_FALL] = { "P_slip_jump2",  true,  0.1f, 40 },
 	[PA_DEAD]       = { "dead",          true,  1.5f,  0 },
 };
 
@@ -163,6 +167,20 @@ void player_anim_step(PlayerAnim *m, const Player *p, const float frames[PA_COUN
 			m->rate = (fast ? 1.875f : 1.5f) * (p->vy > 0 ? -1.0f : 1.0f);
 	} else if (p->wall_dir) {
 		set(m, PA_WALL);
+	} else if (p->belly) {
+		if (!air)
+			set(m, PA_BELLY);
+		else if (!m->air)
+			set(m, p->jumped ? PA_BELLY_JUMP : PA_BELLY_FALL);
+		else if (m->id == PA_BELLY || (m->id == PA_BELLY_JUMP && ended(m, frames)))
+			set(m, PA_BELLY_FALL);
+	} else if (p->prop && p->prop != PROP_DRILL) {
+		// round and round, slower once it only lets him down
+		set(m, p->prop == PROP_DOWN && p->prop_t >= 100 ? PA_PROP_DOWN : PA_SPIN);
+		m->yaw += p->prop == PROP_UP ? 65.9f : p->prop_t < 100 ? 65.9f - 0.6f * (float)p->prop_t : 5.5f;
+		if (m->yaw > 360.0f)
+			m->yaw -= 360.0f;
+		want = m->yaw;
 	} else if (p->pound) {
 		set(m, PA_POUND_UP + p->pound - (p->pound > POUND_HANG ? POUND_HANG : POUND_UP));
 	} else if (p->slide) {

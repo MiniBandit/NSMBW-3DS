@@ -7,9 +7,8 @@
 #include "stereo.h"
 #include "r3d.h"
 
-enum { SZ_SMALL, SZ_BIG, SZ_FIRE };
 
-static R3DModel *g_body[3], *g_head[3];
+static R3DModel *g_body[FORM_COUNT], *g_head[FORM_COUNT];
 bool act3d_headless;
 static R3DAnims *g_pa;               // player animations (P_rcha)
 static R3DModel *g_goomba;
@@ -38,13 +37,56 @@ static BrLive g_mario_pose;
 static const R3DModel *g_mario_body;     // whose pose that is
 static const BrAnim *g_mario_anim[PA_COUNT];
 static float g_mario_frames[PA_COUNT], g_mario_w = 1.0f;
+static int g_form, g_anim_set = -1;      // what he wears, and whose animations those are
 
 static R3DModel *g_bg[2][3];         // [0] bgA, [1] bgB; one per different model id
 static unsigned g_bg_groups[2];      // which Scroll parts they have
 static LvBg g_bg_def[2];
 static bool g_bg_set;
 
-static const float PLAYER_SCALE[3] = { 0.9f, 1.2f, 1.2f };
+// What he wears, by FORM_*. The mini's scale is not confirmed: 0.6 of small Mario's, as his effects are.
+static const struct { const char *body, *head; char variant; float scale; } LOOK[FORM_COUNT] = {
+	[FORM_SMALL]     = { "SMB_model",  "SMH_model",  0,   0.9f },
+	[FORM_BIG]       = { "MB_model",   "MH_model",   0,   1.2f },
+	[FORM_FIRE]      = { "MB_model",   "MH_model",   '1', 1.2f },
+	[FORM_MINI]      = { "SMB_model",  "SMH_model",  0,   0.54f },
+	[FORM_PROPELLER] = { "PLMB_model", "PLMH_model", 0,   1.2f },
+	[FORM_PENGUIN]   = { "PMB_model",  "PMH_model",  0,   1.2f },
+	[FORM_ICE]       = { "MB_model",   "MH_model",   '2', 1.2f },
+};
+static bool g_look_tried[FORM_COUNT];
+
+// The mini is the small one drawn smaller.
+static int look_of(int form) { return form == FORM_MINI ? FORM_SMALL : form; }
+
+static void load_look(int form)
+{
+	int i = look_of(form);
+	if (g_look_tried[i])
+		return;
+	g_look_tried[i] = true;
+	g_body[i] = r3d_load("Mario", "model.brres", LOOK[i].body);
+	g_head[i] = r3d_load("Mario", "model.brres", LOOK[i].head);
+	r3d_hide_named(g_head[i], "mat_player_hair", true);   // the full hair is for when the cap is off
+	if (LOOK[i].variant) {
+		r3d_set_variant(g_body[i], LOOK[i].variant, "player_");
+		r3d_set_variant(g_head[i], LOOK[i].variant, "player_");
+	}
+}
+
+static void free_look(int i)
+{
+	r3d_free(g_body[i]);
+	r3d_free(g_head[i]);
+	g_body[i] = g_head[i] = NULL;
+	g_look_tried[i] = false;
+}
+
+void act3d_form_preload(int form)
+{
+	if (g_loaded && form >= 0 && form < FORM_COUNT)
+		load_look(form);
+}
 
 void act3d_init(void)
 {
@@ -52,17 +94,9 @@ void act3d_init(void)
 		snprintf(g_status, sizeof g_status, "3D: shader failed");
 		return;
 	}
-	static const char *const bodies[3] = { "SMB_model", "MB_model", "MB_model" };
-	static const char *const heads[3] = { "SMH_model", "MH_model", "MH_model" };
 	int ok = 0;
-	for (int i = 0; i < 3; i++) {
-		g_body[i] = r3d_load("Mario", "model.brres", bodies[i]);
-		g_head[i] = r3d_load("Mario", "model.brres", heads[i]);
-		r3d_hide_named(g_head[i], "mat_player_hair", true);   // the full hair is for when the cap is off
-		if (i == SZ_FIRE) {
-			r3d_set_variant(g_body[i], '1', "player_");
-			r3d_set_variant(g_head[i], '1', "player_");
-		}
+	for (int i = FORM_SMALL; i <= FORM_FIRE; i++) {     // the rest when it is put on
+		load_look(i);
 		ok += g_body[i] != NULL;
 	}
 	g_pa = r3d_anims_load("P_rcha", "model.brres");
@@ -75,11 +109,8 @@ void act3d_init(void)
 
 void act3d_exit(void)
 {
-	for (int i = 0; i < 3; i++) {
-		r3d_free(g_body[i]);
-		r3d_free(g_head[i]);
-		g_body[i] = g_head[i] = NULL;
-	}
+	for (int i = 0; i < FORM_COUNT; i++)
+		free_look(i);
 	act3d_set_background(NULL);
 	act3d_release_props();
 	r3d_free(g_goomba);
@@ -95,6 +126,9 @@ void act3d_exit(void)
 
 void act3d_release_props(void)
 {
+	for (int i = FORM_MINI; i < FORM_COUNT; i++)
+		if (i != g_form)
+			free_look(i);
 	for (int i = 0; i < g_nmodels; i++)
 		r3d_free(g_models[i].m);
 	for (int i = 0; i < g_nanims; i++)
@@ -128,11 +162,20 @@ void act3d_player_step(const Player *p, bool threw)
 {
 	if (!g_pa)
 		return;
-	if (!g_mario_anim[PA_WAIT])
+	g_form = p->form;
+	// the suits have some of their own
+	int suit = g_form == FORM_PENGUIN ? 1 : g_form == FORM_PROPELLER ? 2 : 0;
+	if (!g_mario_anim[PA_WAIT] || suit != g_anim_set) {
+		g_anim_set = suit;
 		for (int i = 0; i < PA_COUNT; i++) {
-			g_mario_anim[i] = r3d_anim(g_pa, PLAYER_ANIMS[i].name);
+			char own[40];
+			snprintf(own, sizeof own, "%s%s", suit == 1 ? "P_" : "PL_", PLAYER_ANIMS[i].name);
+			g_mario_anim[i] = suit ? r3d_anim(g_pa, own) : NULL;
+			if (!g_mario_anim[i])
+				g_mario_anim[i] = r3d_anim(g_pa, PLAYER_ANIMS[i].name);
 			g_mario_frames[i] = frames_of(g_mario_anim[i]);
 		}
+	}
 	player_anim_step(&g_mario, p, g_mario_frames, threw);
 	g_mario_w = g_mario.blend > 0 ? 1.0f / (g_mario.blend + 1.0f) : 1.0f;
 	g_mario.blend = fmaxf(g_mario.blend - 1.0f, 0);
@@ -151,16 +194,25 @@ int act3d_step(const Player *p)
 	return now;
 }
 
+static float g_rotor;
+
 bool act3d_player(const Player *p, float x, float y)
 {
 	if (!act3d_ok())
 		return false;
-	int set = p->fire ? SZ_FIRE : p->big ? SZ_BIG : SZ_SMALL;
+	int set = look_of(p->form);
+	load_look(set);
+	if (!g_body[set])
+		set = p->big ? FORM_BIG : FORM_SMALL;
 	R3DModel *body = g_body[set], *head = act3d_headless ? NULL : g_head[set];
+	if (set == FORM_PROPELLER && p->prop && p->prop != PROP_DRILL)     // the thing on his helmet
+		g_rotor = fmodf(g_rotor + (p->prop == PROP_UP ? 67.0f : p->prop_t < 100 ? 27.0f : 5.5f), 360.0f);
+	if (set == FORM_PROPELLER)
+		r3d_turn(head, "player_plp", 1, g_rotor);
 	const BrAnim *a = g_mario_anim[g_mario.id];
 	if (!body || !g_pa || !a)
 		return false;
-	float frame = g_mario.frame, yaw = g_mario.yaw, sc = PLAYER_SCALE[set];
+	float frame = g_mario.frame, yaw = g_mario.yaw, sc = LOOK[p->form].scale;
 	if (p->dead)
 		sc *= 0.75f;
 	if (g_mario_body != body) {              // the sizes have different bones
@@ -351,6 +403,15 @@ bool act3d_copies(const char *arc, const char *model, const char *anim, const fl
 
 void act3d_stretch(float k) { g_stretch = k; }
 
+void act3d_hide(const char *arc, const char *model, const char *material, bool hide)
+{
+	char brres[40];
+	snprintf(brres, sizeof brres, "%.30s.brres", arc);
+	R3DModel *m = act3d_ok() ? get_model(arc, brres, model, 0, "") : NULL;
+	if (m)
+		r3d_hide_named(m, material, hide);
+}
+
 void act3d_aim(const char *arc, const char *model, const char *bone, float deg)
 {
 	char brres[40];
@@ -464,6 +525,11 @@ static const PropDef PROPS[A3_BOSS] = {
 	[A3_MUSHROOM]      = { "I_kinoko", "I_kinoko", { 0 }, 1.5f, 0, 0, 0, NULL },
 	[A3_1UP]           = { "I_kinoko", "I_kinoko", { 0 }, 1.5f, 0, 0, 0, "I_kinoko" },
 	[A3_FIRE]          = { "I_fireflower", "I_fireflower", { 0 }, 1.5f, 0, 0, 0, NULL },
+	[A3_PROPELLER]     = { "I_propeller", "I_propeller_model", { "wait" }, 1.5f, 0, 0, 0, NULL },
+	[A3_ICE]           = { "I_iceflower", "I_iceflower", { 0 }, 1.5f, 0, 0, 0, NULL },
+	[A3_PENGUIN]       = { "I_penguin", "I_penguin", { 0 }, 1.5f, 0, 0, 0, NULL },
+	[A3_MINI]          = { "I_kinoko", "I_kinoko", { 0 }, 0.75f, 0, 0, 0, ",I_kinoko=2" },
+	[A3_EGG]           = { "I_yoshi_egg", "I_yoshi_egg", { 0 }, 1.5f, 0, 0, 0, NULL },
 	[A3_STAR]          = { "I_star", "I_star", { 0 }, 1.5f, 0, 0, F_SWAY, NULL },
 	[A3_SHELL]         = { "nokonokoA", "nokonoko_shell", { 0 }, 1.5f, 0, 20.0f, 0, NULL },
 	[A3_BUZZY_SHELL]   = { "met", "met_shell", { 0 }, 1.5f, 0, 20.0f, 0, NULL },

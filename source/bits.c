@@ -114,9 +114,9 @@ void bits_break(int tx, int ty)
 bool bits_fire(FireKind kind, float x, float y)
 {
 	static const u8 BALL[] = { FX_FIREBALL, FX_FIREBAR, FX_FOE_FIRE, FX_MAGIC_IGGY, FX_MAGIC_LARRY, FX_MAGIC_LUDWIG,
-	                           FX_MAGIC_MORTON, FX_MAGIC_ROY, FX_MAGIC_KAMEK, FX_FLAME, FX_FLAME_JR };
-	int tail = kind == FIRE_MARIO ? FX_FIREBALL_TAIL : kind == FIRE_FOE ? FX_FOE_FIRE_TAIL : 0;
-	if (!g_open || g_scene_only || filmfx_count() < FX_COUNT)
+	                           FX_MAGIC_MORTON, FX_MAGIC_ROY, FX_MAGIC_KAMEK, FX_FLAME, FX_FLAME_JR, FX_ICEBALL };
+	int tail = kind == FIRE_MARIO ? FX_FIREBALL_TAIL : kind == FIRE_FOE ? FX_FOE_FIRE_TAIL : kind == FIRE_ICE ? FX_ICEBALL_TAIL : 0;
+	if (!g_open || g_scene_only || filmfx_count() <= BALL[kind])
 		return false;
 	if (g_nfire < MAX_FIRE) {
 		g_fire[g_nfire].x = x;

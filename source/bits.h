@@ -12,6 +12,9 @@ typedef enum {
 	FX_PANEL_OPEN, FX_PAIR, FX_PANEL_BAD = FX_PAIR + 7, FX_PANEL_LOST, FX_PANELS_ALL, FX_BALLOON, FX_CHEST,
 	FX_FIREBALL, FX_FIREBALL_TAIL, FX_FIREBAR, FX_FOE_FIRE, FX_FOE_FIRE_TAIL,
 	FX_MAGIC_IGGY, FX_MAGIC_LARRY, FX_MAGIC_LUDWIG, FX_MAGIC_MORTON, FX_MAGIC_ROY, FX_MAGIC_KAMEK, FX_FLAME, FX_FLAME_JR,
+	// (since 0.4: older data has none of these)
+	FX_ICEBALL, FX_ICEBALL_TAIL, FX_ICE_HIT, FX_ICE_MISS, FX_ICE_BREAK, FX_ICE_THAW, FX_PROP,
+	FX_EGG,
 	FX_COUNT
 } BitFx;
 
@@ -32,7 +35,8 @@ bool bits_bump_at(int i, int *tx, int *ty);            // the i-th, false: there
 // False: this game's data has no picture for it.
 typedef enum {
 	FIRE_MARIO, FIRE_BAR, FIRE_FOE,
-	FIRE_IGGY, FIRE_LARRY, FIRE_LUDWIG, FIRE_MORTON, FIRE_ROY, FIRE_KAMEK, FIRE_BOWSER, FIRE_JR     // their shots
+	FIRE_IGGY, FIRE_LARRY, FIRE_LUDWIG, FIRE_MORTON, FIRE_ROY, FIRE_KAMEK, FIRE_BOWSER, FIRE_JR,    // their shots
+	FIRE_ICE
 } FireKind;
 bool bits_fire(FireKind kind, float x, float y);
 

@@ -1279,7 +1279,7 @@ void gimmick_update(Gimmicks *s, Player *p, const CollMap *cm, GimEvents *ev)
 			if (g->state) {
 				ev->bump = true;
 			} else if (g->type == G_QBLOCK || c) {
-				g->state = 1;
+				g->state = c != 10 || ++g->timer >= 10;      // ten coins in that one
 				ev->bump = true;
 				ev->item = c;
 				ev->item_x = g->x;

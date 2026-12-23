@@ -52,6 +52,7 @@ typedef struct {
 void r3d_backdrop(R3DModel *r, const R3DBackdrop *p);
 
 void r3d_aim(R3DModel *m, const char *bone, float deg);     // turns that bone about z from now on
+void r3d_turn(R3DModel *r, const char *bone, int axis, float deg);     // the same about x, y or z (0 to 2)
 // From now on that picture lies over all of it as seen from the front, see-through where it
 // is: one of the skins of a balloon.
 void r3d_ball(R3DModel *m, const char *tex);
@@ -78,6 +79,7 @@ void r3d_new_frame(void);
 // pixels above its origin. 0, 0: no more.
 void r3d_tumble(float pitch, float mid);
 // Start a 3D pass on the current target (w x h pixels), end it before more 2D.
+void r3d_one_side(bool on);      // only what faces the viewer, as the Wii draws things you see into (ice)
 void r3d_behind(float px);         // the r3d_begin passes from here on are this much further back
 void r3d_begin(int w, int h);
 void r3d_end(void);

@@ -56,6 +56,7 @@ typedef struct {
 	int hop_wait;      // and frames it walks before the next
 	int grace;         // frames a just-kicked shell can't hurt the player
 	bool held;         // in Mario's hands
+	bool frozen;       // in a block of ice (ice.c), which moves it
 	int sleep;         // a shell: frames until whoever is inside comes out, 0 never
 	int down;          // dry bones: frames left lying in a heap
 } Enemy;
@@ -84,6 +85,11 @@ void sprites_spawn_goomba(Sprites *s, float x, float y, float vx);
 int sprites_pow(Sprites *s, float cam_x);
 // A fireball at (x, y): knocks out the first enemy within r. Returns true on a hit.
 bool sprites_hit(Sprites *s, float x, float y, float r);
+
+// An ice ball at (x, y): which enemy it freezes, and the size of the ice round it.
+typedef struct { float x, foot, own_x, own_y, hw, h; bool fixed; } FrozenBox;
+enum { FREEZE_MISS = -1, FREEZE_NOTHING = -2 };      // the second: hit one that can't be frozen
+int sprites_freeze(Sprites *s, float x, float y, float r, FrozenBox *box);
 
 #define PLAYER_EV_HURT  8
 #define PLAYER_EV_STOMP 16

@@ -21,6 +21,7 @@
 #include "bits.h"
 #include "house.h"
 #include "housedraw.h"
+#include "ice.h"
 #include "items.h"
 #include "spr.h"
 #include "objects.h"
@@ -111,7 +112,7 @@ static char g_msg[64];      // shown on the bottom screen (load errors etc.)
 static u32 g_anim_frame;   // advances once per frame, drives tile animations
 
 #define MAX_FIREBALLS 2
-typedef struct { float x, y, vx, vy; int life; bool alive; } Fireball;
+typedef struct { float x, y, vx, vy; int life; bool alive, ice, bounced; } Fireball;
 static Fireball g_fb[MAX_FIREBALLS];
 
 
@@ -171,11 +172,13 @@ typedef struct {
 	Items its;
 	Objects objs;
 	Extras ext;
+	Ice ice;
 	int stars;               // star coins this course (bit per coin)
 	bool cp_set;             // midway flag taken: respawn there
 	int cp_area;
 	float cp_x, cp_y;
 	float camX, camY;
+	bool vine_grows;         // out of a block just now
 	bool new_area;           // models to load before the next draw
 	bool new_course;         // and the old course's to drop first
 	int zone;                // current_zone(): last zone the player was in
@@ -231,7 +234,7 @@ static void keep_stats(void)
 // What he is stays with him from one course to the next.
 static void keep_power(void)
 {
-	save_stats()->power = G.pl.dead ? 0 : G.pl.fire ? 2 : G.pl.big ? 1 : 0;
+	save_stats()->power = G.pl.dead ? FORM_SMALL : G.pl.form;
 }
 
 static void take_stats(void)
@@ -264,7 +267,8 @@ static float console_tilt(void)
 
 static void place_at_entrance(const LvEntrance *e, bool keep_big)
 {
-	bool big = G.pl.big, fire = keep_big && G.pl.fire;
+	bool big = G.pl.big;
+	int form = keep_big ? G.pl.form : FORM_SMALL;
 	int star = keep_big ? G.pl.star : 0;
 	float x = e ? e->x + 24.0f : 48.0f;
 	float y = e ? e->y : 0.0f;
@@ -311,9 +315,7 @@ static void place_at_entrance(const LvEntrance *e, bool keep_big)
 		objects_arrive(&G.objs, e->id);
 	player_init(&G.pl, x, y);
 	act3d_player_reset();
-	if (keep_big && big)
-		player_set_big(&G.pl, true);
-	G.pl.fire = fire;
+	player_set_form(&G.pl, form);
 	G.pl.star = star;
 	// out of the pipe by itself: start inside it
 	G.come_t = 0;
@@ -457,6 +459,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	G.area = area;
 	G.zone = -1;
 	G.cm = (CollMap){ G.lv.coll, G.lv.heights, G.lv.w, G.lv.h, NULL, 0 };
+	G.vine_grows = false;
 	sprites_init(&G.spr, (const unsigned short *)G.lv.spr, G.lv.nspr,
 	             sizeof(LvSprite) / 2);
 	critters_init(&G.crit, &G.lv);
@@ -464,6 +467,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	memset(g_fb, 0, sizeof g_fb);
 	objects_init(&G.objs, &G.lv, G.stars, G.cp_set && G.cp_area == area);
 	extras_init(&G.ext, &G.lv);
+	ice_init(&G.ice, &G.spr, &G.crit, &G.objs);
 	house_open(&g_house, &G.lv, (int)(svcGetSystemTick() % 6));
 	house_preload(&g_house);
 	house_view();
@@ -559,8 +563,7 @@ static bool start_course(const char *course, bool fresh)
 	}
 	if (strcmp(course, TITLE_COURSE) && !staff_on()) {
 		SaveStats *st = save_stats();
-		player_set_big(&G.pl, st->power > 0);
-		G.pl.fire = st->power == 2;
+		player_set_form(&G.pl, st->power);
 		if (st->star) {
 			G.pl.star = 600;
 			st->star = false;
@@ -625,14 +628,17 @@ static bool g_threw;         // a fireball left this step
 
 static void update_fireballs(Player *pl, u32 down)
 {
-	if (pl->fire && !pl->dead && !pl->carry && (down & (KEY_B | KEY_Y))) {
+	bool ice = player_icy(pl);
+	if ((pl->fire || ice) && !pl->dead && !pl->carry && !pl->belly && (down & (KEY_B | KEY_Y))) {
 		for (int i = 0; i < MAX_FIREBALLS; i++) {
 			Fireball *f = &g_fb[i];
 			if (f->alive)
 				continue;
 			float d = pl->facing_left ? -1.0f : 1.0f;
-			*f = (Fireball){ pl->x + d * 10.0f, pl->y - 22.0f, d * 5.4375f, 4.5f, 150, true };
-			audio_sfx(SFX_FIRE);
+			*f = (Fireball){ pl->x + d * 10.0f, pl->y - 22.0f, d * 5.4375f, 4.5f, 150, true, ice };
+			if (ice)                  // down in front of him (0x801240b0)
+				f->vx = d * 3.6f * 1.5f, f->vy = 3.0f * 1.5f;
+			audio_sfx(ice ? SFX_THROW_ICE : SFX_FIRE);
 			g_threw = true;
 			break;
 		}
@@ -641,19 +647,46 @@ static void update_fireballs(Player *pl, u32 down)
 		Fireball *f = &g_fb[i];
 		if (!f->alive)
 			continue;
-		if (--f->life <= 0) { f->alive = false; continue; }
+		if (--f->life <= 0) {
+			f->alive = false;
+			if (f->ice)
+				bits_fx(FX_ICE_MISS, f->x, f->y - 5.0f);
+			continue;
+		}
 		float nx = f->x + f->vx;
 		if (coll_box_wall(&G.cm, nx, f->y, 4.0f, 8.0f) && coll_box_wall(&G.cm, nx, f->y - 6.0f, 4.0f, 8.0f)) {
 			f->alive = false;
+			if (f->ice) {
+				bits_fx(FX_ICE_MISS, f->x, f->y - 5.0f);
+				audio_sfx(SFX_ICE_MISS);
+			}
 			continue;
 		}
 		f->x = nx;
-		f->vy += 0.65625f;            // the game's 0.4375, falling at most 4
-		if (f->vy > 6.0f) f->vy = 6.0f;
+		if (f->bounced) {
+			float slow = f->vx < 0 ? -1.5f * 1.5f : 1.5f * 1.5f;
+			f->vx += clampf(slow - f->vx, -0.06f, 0.06f);
+			f->vy = fminf(f->vy + 0.15f * 1.5f, 4.5f);
+		} else {
+			f->vy = fminf(f->vy + 0.65625f, 6.0f);     // the game's 0.4375, falling at most 4
+		}
 		float g = coll_ground(&G.cm, f->x, f->y, f->y + f->vy + 2.0f);
 		if (g >= 0 && f->vy > 0) {   // bounce along the ground
 			f->y = g;
 			f->vy = -6.0f;
+			if (f->ice && f->bounced) {
+				f->alive = false;
+				bits_fx(FX_ICE_MISS, f->x, f->y - 5.0f);
+				audio_sfx(SFX_ICE_MISS);
+				continue;
+			}
+			if (f->ice) {              // once, in a high arch, slower and slower (0x80124250)
+				float d = f->vx < 0 ? -1.0f : 1.0f, run = pl->vx * d / 1.5f;
+				run = run < -0.75f ? -0.7875f + 0.6f * (run + 0.75f) : 1.05f * fminf(run, 0.75f) + 0.6f * fmaxf(run - 0.75f, 0);
+				f->vx = d * 1.5f * (3.0f + run);
+				f->vy = -3.7f * 1.5f;
+				f->bounced = true;
+			}
 		} else {
 			f->y += f->vy;
 		}
@@ -661,7 +694,15 @@ static void update_fireballs(Player *pl, u32 down)
 			f->alive = false;
 			continue;
 		}
-		if (sprites_hit(&G.spr, f->x, f->y - 5.0f, 6.0f) ||
+		if (f->ice) {
+			if (ice_ball(&G.ice, f->x, f->y - 5.0f, 6.0f) || extras_hit(&G.ext, f->x, f->y - 5.0f, 6.0f)) {
+				f->alive = false;
+				bits_fx(FX_ICE_MISS, f->x, f->y - 5.0f);
+			}
+			continue;
+		}
+		if (ice_fire(&G.ice, f->x, f->y - 5.0f, 6.0f) ||
+		    sprites_hit(&G.spr, f->x, f->y - 5.0f, 6.0f) ||
 		    critters_hit(&G.crit, f->x, f->y - 5.0f, 6.0f) ||
 		    objects_hit(&G.objs, f->x, f->y - 5.0f, 6.0f) ||
 		    extras_hit(&G.ext, f->x, f->y - 5.0f, 6.0f)) {
@@ -673,6 +714,15 @@ static void update_fireballs(Player *pl, u32 down)
 	}
 }
 
+// Of triangles: citro2d's own circles come out square between the 3D passes.
+static void disc(float x, float y, float r, u32 c)
+{
+	for (int i = 0; i < 10; i++) {
+		float a = (float)i * 0.6283185f, b = a + 0.6283185f;
+		C2D_DrawTriangle(x, y, c, x + r * cosf(a), y + r * sinf(a), c, x + r * cosf(b), y + r * sinf(b), c, 0);
+	}
+}
+
 static void draw_fireballs(float camX, float camY)
 {
 	for (int i = 0; i < MAX_FIREBALLS; i++) {
@@ -680,12 +730,81 @@ static void draw_fireballs(float camX, float camY)
 		if (!f->alive)
 			continue;
 		float x = f->x - camX, y = f->y - 5.0f - camY;
-		if (bits_fire(FIRE_MARIO, f->x, f->y - 5.0f))
+		if (bits_fire(f->ice ? FIRE_ICE : FIRE_MARIO, f->x, f->y - 5.0f))
 			continue;
 		float t = (f->life & 7) * 0.785f;
-		C2D_DrawCircleSolid(x, y, 0, 6.0f, C2D_Color32(0xE8, 0x40, 0x10, 0xFF));
-		C2D_DrawCircleSolid(x + cosf(t) * 1.5f, y + sinf(t) * 1.5f, 0, 3.5f, C2D_Color32(0xFF, 0xD0, 0x40, 0xFF));
+		disc(x, y, 6.0f, f->ice ? C2D_Color32(0x40, 0xA0, 0xF0, 0xFF) : C2D_Color32(0xE8, 0x40, 0x10, 0xFF));
+		disc(x + cosf(t) * 1.5f, y + sinf(t) * 1.5f, 3.5f, f->ice ? C2D_Color32(0xE0, 0xF8, 0xFF, 0xFF) : C2D_Color32(0xFF, 0xD0, 0x40, 0xFF));
 	}
+}
+
+// What comes out of the block at that tile.
+static void block_gives(int kind, int tx, int ty)
+{
+	Player *pl = &G.pl;
+	if (kind == ITEM_COIN || kind == ITEM_COINS) {
+		audio_sfx(SFX_COIN);
+		bits_coin(tx, ty);
+		G.coins++;
+		G.score += 200;
+	} else if (kind == ITEM_VINE) {     // grows until something is in its way
+		G.cm.vine_x = (float)tx * LV_TILE + 12;
+		G.cm.vine_top = G.cm.vine_bottom = (float)ty * LV_TILE;
+		G.vine_grows = true;
+		audio_sfx(SFX_ITEM);
+	} else if (kind == ITEM_SPRING) {
+		objects_add_spring(&G.objs, tx, ty);
+		audio_sfx(SFX_ITEM);
+	} else {
+		items_spawn(&G.its, tx, ty, !pl->facing_left, kind);
+		audio_sfx(kind == ITEM_PROPELLER ? SFX_ITEM_PROP : SFX_ITEM);
+	}
+}
+
+static void vine_step(void)
+{
+	if (!G.vine_grows)
+		return;
+	G.cm.vine_top -= 3.0f;
+	int tx = (int)(G.cm.vine_x / LV_TILE), ty = (int)(G.cm.vine_top / LV_TILE) - 1;
+	const LvZone *z = level_zone_at(&G.lv, G.cm.vine_x, G.cm.vine_bottom);
+	int t = ty < 0 ? C_SOLID : tx < G.lv.w ? G.lv.coll[ty * G.lv.w + tx] & 0x0F : C_EMPTY;
+	if (t == C_SOLID || t == C_BRICK || t == C_QBLOCK || (z && G.cm.vine_top < z->y))
+		G.vine_grows = false;
+}
+
+// The models of what the area's blocks hold, before he needs them.
+static void blocks_preload(void)
+{
+	bool form[FORM_COUNT] = { false };
+	const Player big = { .big = true };
+	for (int i = 0; i < G.lv.w * G.lv.h; i++)
+		if ((G.lv.coll[i] & 0x0F) == C_QBLOCK && G.lv.coll[i] != POW_TILE) {
+			int f = items_form(block_item(G.lv.coll[i] >> 8, &big));
+			if (f >= 0)
+				form[f] = true;
+		}
+	for (int i = FORM_MINI; i < FORM_COUNT; i++)
+		if (form[i] || G.pl.form == i)
+			act3d_form_preload(i);
+	if (form[FORM_PROPELLER]) act3d_prop_preload(A3_PROPELLER);
+	if (form[FORM_ICE]) act3d_prop_preload(A3_ICE);
+	if (form[FORM_PENGUIN]) act3d_prop_preload(A3_PENGUIN);
+	if (form[FORM_MINI]) act3d_prop_preload(A3_MINI);
+}
+
+// He takes something to wear. A mushroom is only of use to the small ones.
+static void take_form(int form)
+{
+	Player *pl = &G.pl;
+	if (form < 0)
+		return;
+	if (form == pl->form || (form == FORM_BIG && pl->big)) {
+		audio_sfx(SFX_GOT_AGAIN);
+		return;
+	}
+	player_set_form(pl, form);
+	audio_sfx(form == FORM_MINI ? SFX_CHANGE_MINI : form == FORM_PROPELLER ? SFX_CHANGE_PROP : form == FORM_PENGUIN ? SFX_CHANGE_PENGUIN : SFX_GROW);
 }
 
 // ------------------------------------------------------------ one frame
@@ -1000,6 +1119,7 @@ static void update_play(u32 held, u32 down)
 	}
 
 	int before = pl->coins;
+	vine_step();
 	G.objs.gim.tilt = console_tilt();
 	objects_move(&G.objs, pl, G.camX, G.camY);
 	G.cm.mv = G.objs.mv;
@@ -1009,6 +1129,7 @@ static void update_play(u32 held, u32 down)
 	if (staff_on())
 		G.cm.nmv = G.objs.nmv = staff_movers(pl, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	G.cm.nmv = G.objs.nmv = house_movers(&g_house, G.objs.mv, G.objs.nmv, MAX_MOVERS);
+	G.cm.nmv = G.objs.nmv = ice_movers(&G.ice, G.objs.mv, G.objs.nmv, MAX_MOVERS);
 	float prev_y = pl->y;
 	bool off_wall = !pl->on_ground && pl->wall_dir != 0, swam = pl->in_water;
 	if (house_carries(&g_house))
@@ -1032,6 +1153,7 @@ static void update_play(u32 held, u32 down)
 	ev |= sprites_update(&G.spr, &G.cm, pl, G.camX);
 	G.crit.water_y = G.objs.water_y;
 	ev |= critters_update(&G.crit, &G.spr, &G.cm, pl, G.camX);
+	ice_update(&G.ice, &G.cm, pl, held, down, G.camX);
 	ObjEvents oe;
 	objects_update(&G.objs, pl, prev_y, G.camX, held, &oe);
 	if (oe.enter_ent >= 0) {   // into a rolling hill's pipe
@@ -1074,16 +1196,7 @@ static void update_play(u32 held, u32 down)
 	if (oe.broke || oe.bump)
 		audio_sfx(oe.broke ? SFX_BREAK : SFX_BUMP);
 	if (oe.item >= 0) {   // out of a block that turns
-		int c = oe.item;
-		if (c == 0 || c == 1 || c == 10) {
-			audio_sfx(SFX_COIN);
-			G.coins++;
-			G.score += 200;
-		} else {
-			int kind = c == 11 ? ITEM_1UP : c == 7 || c == 8 ? ITEM_STAR : pl->big ? ITEM_FIRE : ITEM_MUSHROOM;
-			items_spawn(&G.its, (int)(oe.item_x / LV_TILE), (int)(oe.item_y / LV_TILE), !pl->facing_left, kind);
-			audio_sfx(SFX_ITEM);
-		}
+		block_gives(block_item(BLOCK_SPRITE + (oe.item & 15), pl), (int)(oe.item_x / LV_TILE), (int)(oe.item_y / LV_TILE));
 	}
 	if (oe.reward) {   // all red coins: grow, or an extra life if already big
 		if (pl->big)
@@ -1142,11 +1255,25 @@ static void update_play(u32 held, u32 down)
 		audio_sfx(SFX_SPIN_JUMP);
 	if (ev & PLAYER_EV_TWIRL)
 		audio_sfx(SFX_TWIRL);
+	if (ev & PLAYER_EV_PROP) {
+		audio_sfx(SFX_PROP_UP);
+		audio_sfx(SFX_PROP_VOICE);
+		bits_fx(FX_PROP, pl->x, pl->y);
+	}
+	if (ev & PLAYER_EV_RESPIN)
+		audio_sfx(SFX_PROP_SPIN);
+	if ((ev & PLAYER_EV_POUND) && pl->prop == PROP_DRILL)
+		audio_sfx(SFX_PROP_DRILL);
+	audio_sfx_while(SFX_PROP_FLY, pl->prop == PROP_UP || pl->prop == PROP_DOWN);
+	audio_sfx_while(SFX_BELLY, pl->belly && pl->on_ground && !pl->on_water);
+	audio_sfx_while(SFX_BELLY_WATER, pl->belly && pl->on_water);
+	if (pl->belly && pl->on_ground && !pl->on_water && (G.time_tick & 3) == 0)
+		bits_fx(FX_BRAKE, pl->x, pl->y);
 	if (ev & PLAYER_EV_JUMP) {
 		// the second and third jump in a row have their own sounds, and his voice
 		static const int JUMPS[3][2] = { { SFX_JUMP_SMALL, SFX_JUMP }, { SFX_JUMP_2_SMALL, SFX_JUMP_2 }, { SFX_JUMP_3_SMALL, SFX_JUMP_3 } };
 		int nth = swam || off_wall || pl->chain < 0 || pl->chain > 2 ? 0 : pl->chain;
-		audio_sfx(swam ? SFX_SWIM : off_wall ? SFX_WALL_KICK : JUMPS[nth][pl->big]);
+		audio_sfx(swam ? pl->form == FORM_PENGUIN ? SFX_PENGUIN_SWIM : SFX_SWIM : pl->belly ? SFX_BELLY_JUMP : off_wall ? SFX_WALL_KICK : JUMPS[nth][pl->big]);
 		if (off_wall)
 			audio_sfx(SFX_VOICE_WALL);
 		if (nth)
@@ -1166,12 +1293,10 @@ static void update_play(u32 held, u32 down)
 		}
 	}
 	ev |= items_update(&G.its, &G.cm, pl);
-	if (ev & (PLAYER_EV_POWERUP | PLAYER_EV_FIRE))
-		audio_sfx(SFX_GROW);
 	if (ev & PLAYER_EV_POWERUP) {
 		G.score += 1000;
 		points_add(pl->x, pl->y - pl->height, 1000);
-		player_set_big(pl, true);
+		take_form(items_form(G.its.got));
 	}
 	if (ev & PLAYER_EV_1UP) {
 		G.lives++;
@@ -1184,19 +1309,10 @@ static void update_play(u32 held, u32 down)
 		pl->star = 600;
 		audio_sfx(SFX_VOICE_STAR);
 	}
-	if (ev & PLAYER_EV_FIRE) {
-		G.score += 1000;
-		points_add(pl->x, pl->y - pl->height, 1000);
-		player_set_big(pl, true);
-		pl->fire = true;
-	}
 	if (pl->star > 0)
 		ev &= ~PLAYER_EV_HURT;
 	if ((ev & PLAYER_EV_HURT) && pl->big && !(ev & PLAYER_EV_FELL)) {
-		if (pl->fire)
-			pl->fire = false;         // fire -> big
-		else
-			player_set_big(pl, false);   // big -> small instead of dying
+		player_set_form(pl, pl->form == FORM_BIG ? FORM_SMALL : FORM_BIG);   // the suit first
 		audio_sfx(SFX_SHRINK);
 		pl->invuln = 120;
 		ev &= ~PLAYER_EV_HURT;
@@ -1267,25 +1383,22 @@ static void update_play(u32 held, u32 down)
 			G.score += 10;
 		} else if (i >= 0 && i < MW * MH && (lv->coll[i] & 0x0F) == C_QBLOCK &&
 		           lv->coll[i] != POW_TILE) {
-			if (lv->coll[i] >> 8 == BLOCK_PSWITCH) {
+			int code = lv->coll[i] >> 8, left = 0;
+			if (code == BLOCK_PSWITCH) {
 				objects_add_pswitch(&G.objs, pl->bumped_tx, pl->bumped_ty);
-			} else if (lv->coll[i] >> 8) {   // holds an item: out comes a power-up
-				// small: a mushroom; already big: a fire flower
-				int code = lv->coll[i] >> 8;
-				int kind = code == BLOCK_1UP ? ITEM_1UP : code == BLOCK_STAR ? ITEM_STAR :
-				           pl->big ? ITEM_FIRE : ITEM_MUSHROOM;
-				items_spawn(&G.its, pl->bumped_tx, pl->bumped_ty, !pl->facing_left, kind);
-				audio_sfx(SFX_ITEM);
 			} else {
-				audio_sfx(SFX_COIN);
-				bits_coin(pl->bumped_tx, pl->bumped_ty);
-				pl->coins++;
-				G.coins++;
-				G.score += 200;
+				int kind = block_item(code, pl);
+				if (kind == ITEM_COINS)
+					left = code > BLOCK_COINS ? code - BLOCK_COINS - 1 : 9;
+				block_gives(kind, pl->bumped_tx, pl->bumped_ty);
 			}
-			lv->coll[i] = C_SOLID;   // then it's a used, solid block
-			if (lv->used_block_cell >= 0)
-				lv->map[i] = (u16)lv->used_block_cell;
+			if (left) {              // more coins in it
+				lv->coll[i] = (u16)(C_QBLOCK | (BLOCK_COINS + left) << 8);
+			} else {
+				lv->coll[i] = C_SOLID;   // then it's a used, solid block
+				if (lv->used_block_cell >= 0)
+					lv->map[i] = (u16)lv->used_block_cell;
+			}
 			bits_bump(pl->bumped_tx, pl->bumped_ty, pl->pound != 0);
 			audio_sfx(SFX_BUMP);
 		} else {
@@ -1357,6 +1470,7 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	if (G.new_area) {
 		sprites_preload(&G.spr);
 		critters_preload(&G.crit);
+		blocks_preload();
 		PROF(11, "preload", objects_preload(&G.objs));
 	}
 	G.new_course = G.new_area = false;
@@ -1424,16 +1538,36 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 			at[n][0] = G.cm.vine_x - icx;
 			at[n][1] = y - icy;
 		}
-		act3d_copies("block_tsuta", "block_tsuta", NULL, at, n, 0, 0);
+		// out of a block, the rest of it is not to be seen under that
+		float low = G.cm.vine_bottom - icy;
+		bool cut = low < 240;
+		C2D_Flush();
+		if (cut && low > 0)
+			C3D_SetScissor(GPU_SCISSOR_NORMAL, 240 - (u32)low, 0, 240, 400);
+		if (low > 0)
+			act3d_copies("block_tsuta", "block_tsuta", NULL, at, n, 0, 0);
+		C2D_Flush();
+		if (cut)
+			C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	}
 	objects_draw(&G.objs, (float)icx, (float)icy, g_anim_frame);
 	r3d_behind(0.0f);
 
 	if (staff_on())
 		staff_draw((float)icx, (float)icy);
+	r3d_behind(150.0f);
+	r3d_one_side(true);
+	ice_draw(&G.ice, (float)icx, (float)icy, true);
+	r3d_one_side(false);
+	r3d_behind(0.0f);
 	critters_draw(&G.crit, (float)icx, (float)icy);
 	sprites_draw(&G.spr, (float)icx, (float)icy);
 	extras_draw(&G.ext, (float)icx, (float)icy);
+	r3d_behind(-60.0f);         // the front of the ice is in front of who is in it
+	r3d_one_side(true);
+	ice_draw(&G.ice, (float)icx, (float)icy, false);
+	r3d_one_side(false);
+	r3d_behind(0.0f);
 	house_draw_back(&g_house, (float)icx, (float)icy);
 	house_draw_toads(lv, (float)icx, (float)icy, (int)g_anim_frame);
 	// once through the fort's door the player is out of sight
@@ -2067,9 +2201,8 @@ int main(void)
 		case DEMO_SEEK:
 			movie_seek(strtof(darg, NULL));
 			break;
-		case DEMO_SIZE:              // 0 small, 1 big, 2 fire
-			player_set_big(&G.pl, atoi(darg) > 0);
-			G.pl.fire = atoi(darg) == 2;
+		case DEMO_SIZE:              // FORM_*
+			player_set_form(&G.pl, atoi(darg));
 			break;
 		case DEMO_MATCH: {     // hangs him before the next panel to hit; b: Bowser's
 			bool bad = darg[0] == 'b';

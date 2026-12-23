@@ -200,6 +200,8 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 				e->squash--;
 			continue;
 		}
+		if (e->frozen)
+			continue;
 		if (!e->active) {
 			if (e->x < cam_x + WAKE_DIST && e->x > cam_x - 48.0f)
 				e->active = true;
@@ -285,6 +287,12 @@ u32 sprites_update(Sprites *s, CollMap *m, Player *p, float cam_x)
 			continue;
 		}
 		bool stomp = p->vy > 0.5f && p->y < e->y - H * 0.4f;
+		if (stomp && player_mini(p) && p->pound != POUND_FALL && e->kind != EK_SPINY) {   // too light: he only bounces off
+			player_bounce(p);
+			p->on_ground = false;
+			shout(SFX_STOMP_MINI, -1, 0, e->x, e->y);
+			continue;
+		}
 		if (stomp) {
 			if (p->pound != POUND_FALL)       // a ground pound goes straight on down
 				player_bounce(p);
@@ -431,7 +439,7 @@ bool sprites_hit(Sprites *s, float x, float y, float r)
 {
 	for (int i = 0; i < s->count; i++) {
 		Enemy *e = &s->e[i];
-		if (!e->alive || !e->active)
+		if (!e->alive || !e->active || e->frozen)
 			continue;
 		float h = height_of(e);
 		if (fabsf(e->x - x) < E_HALF_W + r && y > e->y - h - r && y < e->y + r) {
@@ -479,4 +487,17 @@ bool sprites_handles(int t)
 {
 	return t == TYPE_GOAL || t == TYPE_GOOMBA || t == TYPE_KOOPA || t == TYPE_PARATROOPA ||
 	       t == TYPE_DRYBONES || t == TYPE_PARAGOOMBA || t == TYPE_BUZZY || t == TYPE_SPINY;
+}
+
+int sprites_freeze(Sprites *s, float x, float y, float r, FrozenBox *box)
+{
+	for (int i = 0; i < s->count; i++) {
+		Enemy *e = &s->e[i];
+		float h = height_of(e);
+		if (!e->alive || !e->active || e->frozen || e->held || fabsf(e->x - x) >= E_HALF_W + r || y <= e->y - h - r || y >= e->y + r)
+			continue;
+		*box = (FrozenBox){ e->x, e->y, e->x, e->y, 15.0f, e->kind == EK_KOOPA || e->kind == EK_DRYBONES ? 45.0f : 30.0f, false };
+		return i;
+	}
+	return FREEZE_MISS;
 }

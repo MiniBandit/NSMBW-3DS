@@ -65,7 +65,7 @@ typedef struct {
 	float s[3], r[3], t[3];   // bind-pose scale, rotation (degrees), translation
 	float inv[12];            // inverse bind matrix (3x4, row-major)
 	bool own_size;            // the stretch of the bone it hangs from isn't passed on to it
-	bool aimed;               // r[2] holds whatever the animation says (r3d_aim)
+	unsigned char aimed;              // 1 + which of r holds whatever the animation says (r3d_aim), 0 none
 } BrBone;
 
 typedef struct {

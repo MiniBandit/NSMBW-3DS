@@ -20,6 +20,7 @@ extern bool act3d_headless;         // Mario without his head (lockscreen.h)
 const char *act3d_player_pose(void);      // the name of the animation he is in
 void act3d_player_step(const Player *p, bool threw);
 // Player at world feet (x, y) minus the camera.
+void act3d_form_preload(int form);       // FORM_*: reads that suit now, not when it is put on
 bool act3d_player(const Player *p, float x, float y);
 // Goomba; squashed shows the flattened body.
 bool act3d_goomba(float x, float y, bool facing_left, int anim, bool squashed);
@@ -48,6 +49,7 @@ void act3d_copies_yaw(float deg);
 void act3d_tumble(float pitch, float mid, float yaw);
 int act3d_step(const Player *p);     // a foot comes down now: 1 or 2, else 0
 // The model's bone from now on turned by so many degrees (counter-clockwise, seen from the front).
+void act3d_hide(const char *arc, const char *model, const char *material, bool hide);   // a part of one, from now on
 void act3d_aim(const char *arc, const char *model, const char *bone, float deg);
 bool act3d_balloon(float x, float y, float scale, int number);
 bool act3d_toad(float x, float y, int tick);      // a Toad, waiting
@@ -61,7 +63,7 @@ bool act3d_copies(const char *arc, const char *model, const char *anim, const fl
 // tools/mksprites.py, which renders the fallback sprites from the same files.
 typedef enum {
 	A3_COIN, A3_RED_COIN, A3_STAR_COIN, A3_RED_RING, A3_MIDWAY,
-	A3_MUSHROOM, A3_1UP, A3_FIRE, A3_STAR,
+	A3_MUSHROOM, A3_1UP, A3_FIRE, A3_STAR, A3_PROPELLER, A3_ICE, A3_PENGUIN, A3_MINI, A3_EGG,
 	A3_SHELL, A3_BUZZY_SHELL, A3_DRYBONES_DOWN,
 	A3_PIRANHA, A3_CHEEP, A3_CHEEP_SPINY, A3_THWOMP, A3_THWOMP_BIG,
 	A3_HAMMERBRO, A3_HAMMERBRO_THROW, A3_HAMMER,

@@ -20,6 +20,7 @@ typedef struct {
 	int t, tick;              // frames in this state, and since it woke up
 	int grace;                // frames in which touching it does nothing
 	int down;                 // frames it stays knocked down
+	bool frozen;              // in a block of ice (ice.c)
 	RailRider rail;
 	Fall fall;                // knocked out, falling off the screen
 } Critter;
@@ -37,6 +38,7 @@ void critters_init(Critters *s, const Level *lv);
 // PLAYER_EV_* bits, as sprites_update
 u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_x);
 bool critters_hit(Critters *s, float x, float y, float r);   // a fireball
+int critters_freeze(Critters *s, float x, float y, float r, FrozenBox *box);     // as sprites_freeze
 int critters_pow(Critters *s, float cam_x);
 void critters_preload(const Critters *s);
 void critters_draw(const Critters *s, float cam_x, float cam_y);

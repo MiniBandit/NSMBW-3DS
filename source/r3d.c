@@ -255,6 +255,9 @@ static void uv_set(int unit, const float m[6])
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, g_uuv + unit * 2 + 1, -m[3], m[4], 1.0f - m[4] - m[5], 0);
 }
 
+static bool g_one_side;
+void r3d_one_side(bool on) { g_one_side = on; }
+
 static void begin_common(void)
 {
 	C2D_Flush();
@@ -262,7 +265,7 @@ static void begin_common(void)
 	g_uproj = g_u.proj, g_utint = g_u.tint, g_ulight = g_u.light, g_ushade = g_u.shade;
 	uv_plain();
 	C3D_SetAttrInfo(&g_attr);
-	C3D_CullFace(GPU_CULL_NONE);
+	C3D_CullFace(g_one_side ? GPU_CULL_BACK_CCW : GPU_CULL_NONE);
 	C3D_TexEnv *env = C3D_GetTexEnv(0);
 	C3D_TexEnvInit(env);
 	C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
@@ -806,16 +809,18 @@ void r3d_set_variant(R3DModel *r, char variant, const char *prefix)
 		load_textures(r, NULL, variant, prefix);
 }
 
-void r3d_aim(R3DModel *r, const char *bone, float deg)
+void r3d_turn(R3DModel *r, const char *bone, int axis, float deg)
 {
 	for (int i = 0; r && i < r->m->nbones; i++)
-		if (!strcmp(r->m->bones[i].name, bone) && r->m->bones[i].r[2] != deg) {
-			r->m->bones[i].r[2] = deg;
-			r->m->bones[i].aimed = true;
+		if (!strcmp(r->m->bones[i].name, bone) && r->m->bones[i].r[axis] != deg) {
+			r->m->bones[i].r[axis] = deg;
+			r->m->bones[i].aimed = (u8)(axis + 1);
 			for (int k = 0; k < MAX_POSES; k++)       // the poses kept are not it any more
 				r->pose[k].keyed = false;
 		}
 }
+
+void r3d_aim(R3DModel *r, const char *bone, float deg) { r3d_turn(r, bone, 2, deg); }
 
 void r3d_ball(R3DModel *r, const char *tex)
 {
