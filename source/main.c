@@ -453,6 +453,35 @@ static void leave_course(void)
 	audio_free_music();
 }
 
+// The sounds of the enemies that are here, and of the form he is in
+static int g_form_heard = -1;
+
+static void area_sounds(const Level *lv)
+{
+	for (int i = 0; i < lv->nspr; i++)
+		switch (lv->spr[i].type) {
+		case 95: case 308: audio_need(SFX_HAMMER, SFX_HAMMER); break;
+		case 94:  audio_need(SFX_BOOMERANG, SFX_BOOMERANG); break;
+		case 101: case 269: audio_need(SFX_FUSE, SFX_FUSE); audio_need(SFX_BOMB, SFX_BOMB); break;
+		case 232: audio_need(SFX_MECHA_UP, SFX_MECHA_UP); break;
+		case 118: case 119: audio_need(SFX_BONES_BACK, SFX_BONES_BACK); break;
+		case 272: audio_need(SFX_ICE_THAW, SFX_ICE_THAW); break;
+		}
+}
+
+static void form_sounds(int form)
+{
+	if (form == g_form_heard)
+		return;
+	g_form_heard = form;
+	if (form == FORM_PROPELLER)
+		audio_need(SFX_PROP_UP, SFX_PROP_DRILL_LAND);
+	if (form == FORM_PENGUIN)
+		audio_need(SFX_BELLY, SFX_PENGUIN_SWIM);
+	if (form == FORM_PENGUIN || form == FORM_ICE)
+		audio_need(SFX_ICE_THAW, SFX_ICE_THAW);
+}
+
 static bool enter_area(int area, int ent_id, bool keep_big)
 {
 	screen_retry();
@@ -462,6 +491,8 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	g_vw = SCREEN_W, g_vh = SCREEN_H;
 	bits_clear();
 	drop_area();          // everything of the last area first: the tile sheet needs one big piece of memory
+	audio_new_area();
+	g_form_heard = -1;
 	PROF(9, "level", G.loaded = level_load(&G.lv, name, &err));
 	if (!G.loaded) {
 		snprintf(g_msg, sizeof g_msg, "%s: %s", name, err);
@@ -484,6 +515,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	ice_init(&G.ice, &G.spr, &G.crit, &G.objs);
 	bool ride = keep_big && G.pl.ride && !G.pl.dead;
 	yoshi_init(&G.yoshi, &G.lv, &G.spr, &G.crit, &G.objs, &G.its, ride);
+	area_sounds(&G.lv);
 	house_open(&g_house, &G.lv, (int)(svcGetSystemTick() % 6));
 	house_preload(&g_house);
 	house_view();
@@ -843,6 +875,7 @@ static void player_sounds(const Player *pl, bool swam, u32 ev)
 		audio_sfx(kind == GROUND_SNOW ? SFX_STEP_SNOW : kind == GROUND_QUICKSAND ? SFX_STEP_SAND : step == 1 ? SFX_STEP : SFX_STEP_L);
 	if (pl->on_ground && !ground && !pl->in_water && !(ev & PLAYER_EV_LAND))
 		audio_sfx(SFX_TOUCHDOWN);
+	form_sounds(pl->form);
 	audio_sfx_while(SFX_BRAKE, pl->skid && pl->on_ground);
 	if (pl->in_water != swam) {
 		audio_sfx(pl->in_water ? SFX_SPLASH : SFX_SPLASH_OUT);

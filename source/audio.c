@@ -146,6 +146,7 @@ static const char *const sfx_files[SFX_COUNT] = {
 static s16 *g_sfx[SFX_COUNT];
 static u32 g_sfx_len[SFX_COUNT];
 static float g_sfx_rate[SFX_COUNT];
+static bool g_sfx_tried[SFX_COUNT];
 static ndspWaveBuf g_sfx_buf[SFX_CHANNELS];
 static int g_sfx_next;
 
@@ -177,9 +178,19 @@ static void load_range(int first, int last)
 	for (int i = first; i <= last; i++) {
 		char path[64];
 		snprintf(path, sizeof path, "romfs:/sfx/%s.pcm", sfx_files[i]);
-		if (!g_sfx[i])
+		if (!g_sfx[i] && !g_sfx_tried[i]) {
 			g_sfx[i] = load_pcm(path, &g_sfx_len[i], &g_sfx_rate[i]);
+			g_sfx_tried[i] = true;
+		}
 	}
+}
+
+// The big ones that only some courses or some of his forms need
+static bool seldom(int id)
+{
+	return id >= SFX_BOSSES || (id >= SFX_PROP_UP && id <= SFX_PENGUIN_SWIM) || id == SFX_ICE_THAW ||
+	       id == SFX_CHANGE_MINI || id == SFX_CHANGE_PROP || id == SFX_CHANGE_PENGUIN || id == SFX_HAMMER ||
+	       id == SFX_BOOMERANG || id == SFX_MECHA_UP || id == SFX_FUSE || id == SFX_BOMB || id == SFX_BONES_BACK;
 }
 
 void audio_need(int first, int last)
@@ -198,12 +209,23 @@ void audio_drop(int first, int last)
 			linearFree(g_sfx[i]);
 			g_sfx[i] = NULL;
 		}
+		if (!g_sfx[i])
+			g_sfx_tried[i] = false;
 	}
+}
+
+void audio_new_area(void)
+{
+	for (int i = 0; i < SFX_COUNT; i++)
+		if (seldom(i))
+			audio_drop(i, i);
 }
 
 static void load_sfx(void)
 {
-	load_range(0, SFX_BOSSES - 1);
+	for (int i = 0; i < SFX_BOSSES; i++)
+		if (!seldom(i))
+			load_range(i, i);
 	for (int c = 0; c < SFX_CHANNELS; c++) {
 		int ch = SFX_CH0 + c;
 		ndspChnReset(ch);
@@ -240,6 +262,8 @@ static int play_pcm(s16 *pcm, u32 len, float rate)
 
 void audio_sfx(int id)
 {
+	if (g_ok && id >= 0 && id < SFX_COUNT && !g_sfx[id])
+		load_range(id, id);           // nobody asked for it in time
 	if (((id >= SFX_STOMP_1 && id <= SFX_BONES) || id == SFX_PIPE_PLANT_DOWN || id == SFX_BOSS_HIT || id == SFX_BOSS_LAST ||
 	     id == SFX_MECHA) && id < SFX_COUNT && !g_sfx[id])
 		id = SFX_STOMP;               // game data built before there were these

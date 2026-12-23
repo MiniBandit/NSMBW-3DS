@@ -217,6 +217,20 @@ void level_reset(Level *lv)
 			lv->coll[i] = (u16)((lv->coll[i] & ~0x0F) | C_HIDDEN);
 			lv->map[i] = LV_EMPTY;
 		}
+	const u16 *back = lv->map_src + 2 * cells;
+	for (size_t i = 0; i < cells && !lv->l2_cut && lv->qblock_cell >= 0; i++)
+		if (back[i] == lv->qblock_cell && (lv->l2_cut = malloc(cells * 2))) {
+			memcpy(lv->l2_cut, back, cells * 2);
+			lv->map_l2 = lv->l2_cut;
+		}
+	// ledges nobody sees: game data built before 0.3.6 drew them as ? blocks
+	for (size_t i = 0; i < cells && lv->qblock_cell >= 0; i++) {
+		int t = lv->coll[i] & 0x0F;
+		if (lv->map[i] == lv->qblock_cell && t != C_QBLOCK && t != C_BRICK)
+			lv->map[i] = LV_EMPTY;
+		if (lv->l2_cut && lv->l2_cut[i] == lv->qblock_cell)
+			lv->l2_cut[i] = LV_EMPTY;
+	}
 }
 
 u16 level_anim_cell(const Level *lv, u16 c, u32 frame)

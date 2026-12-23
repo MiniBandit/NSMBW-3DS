@@ -354,6 +354,7 @@ enum { SFX_LIST(X) SFX_COUNT };
 #undef X
 void audio_sfx(int id);
 void audio_drop(int first, int last);   // and lets them go again
+void audio_new_area(void);              // lets go of all that only some areas need
 void audio_need(int first, int last);   // loads these sounds of the bosses
 
 // The story scenes' own sounds (tools/mksfx.py --film), by their number in the game.

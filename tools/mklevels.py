@@ -436,7 +436,8 @@ def build_area(arc, blob, course, area, outdir, pngdir):
     has_event = any(struct.unpack_from(">H", cdata, i)[0] == 191 for i in range(o, o + s - 15, 16))
     for cv in cvs.values():
         m = (cv >= 0x003) & (cv <= 0x00D)
-        cv[m] = 0x031
+        cv[m & (cv != 0x00B) & (cv != 0x00C)] = 0x031
+        cv[(cv == 0x00B) | (cv == 0x00C)] = -1      # ledges nobody sees
 
     used = sorted(set(int(i) for cv in cvs.values() for i in np.unique(cv) if i >= 0))
     if not used:
