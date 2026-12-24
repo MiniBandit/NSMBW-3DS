@@ -2191,7 +2191,7 @@ static bool own_pictures(void)
 		fclose(t);
 		PrintConsole con;
 		consoleInit(GFX_TOP, &con);
-		printf("\n  NSMBW 3DS\n\n  Putting the game's icon on the HOME Menu...\n  The game starts again by itself.\n");
+		printf("\n  NSMBW 3DS\n\n  Swapping the placeholder icon for the real one...\n\n  The game starts again by itself. The real icon\n  is then on the HOME Menu.\n");
 		gfxFlushBuffers();
 		gfxSwapBuffers();
 		gspWaitForVBlank();

@@ -95,7 +95,8 @@ may be put in a release. The first start of a full build copies what the program
 - `DATA_VERSION` in `source/gamefiles.h` goes up when the files made from the disc change
   (levels, sprites, music). An older set is then refused with a message, and the release
   has to say that a full build is needed.
-- The update's own icon and banner are plain. It holds the same program a second time
+- The update's own icon and banner are plain, and say that the real ones come once the game
+  has been opened. It holds the same program a second time
   (`romfs:/again.cia`); at the first start `source/homeart.c` draws the title screen's logo
   from the player's files into that one, and `main.c` installs it. Only the outer one may
   install titles (`am:net`). `icon-tried.txt` on the card stops a second try

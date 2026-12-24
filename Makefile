@@ -230,6 +230,7 @@ $(UPDATE): $(ELF) VERSION tools/titlever.py tools/plainart.py tools/openbanner.p
 	$(PY) -c "import hashlib; print('$(VERSION)', hashlib.sha256(open('$(ELF)', 'rb').read()).hexdigest()[:8])" > $(BUILD)/update/again/update.txt
 	cp $(BUILD)/update/again/update.txt $(BUILD)/update/romfs/
 	$(TOOLS)/smdhtool --create $(NAMES) $(BUILD)/update/icon.png $(BUILD)/update/icon.smdh
+	$(TOOLS)/smdhtool --create "New Super Mario Bros. Wii" "$$(printf 'New Super Mario Bros. Wii\nOpen once to get the real icon')" "MiniBandit" $(BUILD)/update/icon.png $(BUILD)/update/first.smdh
 	$(BANNERTOOL) makebanner -i $(BUILD)/update/banner.png -a $(BUILD)/update/banner.wav -o $(BUILD)/update/banner.bnr
 	$(PY) tools/openbanner.py $(BUILD)/update/banner.bnr $(BUILD)/update/open.bnr
 # the same program again, for the player's own logo to be drawn into (source/homeart.h). It
@@ -244,6 +245,6 @@ $(UPDATE): $(ELF) VERSION tools/titlever.py tools/plainart.py tools/openbanner.p
 	grep -q "am:net" $(BUILD)/update/install.rsf
 	$(MAKEROM) -f cia -target t -exefslogo -elf $(ELF) -rsf $(BUILD)/update/install.rsf \
 		$(shell $(PY) tools/titlever.py update) \
-		-icon $(BUILD)/update/icon.smdh -banner $(BUILD)/update/banner.bnr -DAPP_ROMFS="$(BUILD)/update/romfs" -o $@
+		-icon $(BUILD)/update/first.smdh -banner $(BUILD)/update/banner.bnr -DAPP_ROMFS="$(BUILD)/update/romfs" -o $@
 	$(PY) tools/titlever.py update $@
 	$(PY) tools/checkupdate.py $@ $(ELF) $(GEN)/spr.t3x
