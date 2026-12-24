@@ -1252,9 +1252,9 @@ void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
 	case MN_NONE:    break;
 	}
 	C2D_TargetClear(bot, COL(0, 0, 0, 255));   // but for the title's one button it stays empty
+	C2D_SceneBegin(bot);       // always, or the last picture stays on it
 	if (g_id == MN_TITLE) {
 		Layout *l = screen_layout("corseSelectMenu");
-		C2D_SceneBegin(bot);
 		if (l)
 			layout_text(l, "T_corseSelect_01", "X  Settings", 160, 207, 20, col_white(), 1);
 	}

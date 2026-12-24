@@ -236,7 +236,7 @@ void demo_frame_end(void)
 		fclose(f);
 	free(out);
 	}
-	if (lock_showing()) {              // this one says something on the bottom screen too
+	if (lock_showing() || g_shot[0] == 'b') {   // the bottom screen too, for the lock and shots named b...
 		u16 h, w;
 		const u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &h, &w);
 		char path[96];

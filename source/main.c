@@ -1856,6 +1856,7 @@ static void draw_bottom_play(C3D_RenderTarget *bot, C2D_TextBuf buf)
 {
 	(void)buf;
 	C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 0xFF));
+	C2D_SceneBegin(bot);       // a screen nothing is drawn on isn't sent: it would keep the title's button
 }
 
 // citro2d's tint table only takes hold if a tinted image is drawn before any 3D:
