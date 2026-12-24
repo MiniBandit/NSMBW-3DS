@@ -1234,7 +1234,7 @@ static bool overlay(MenuId id)
 
 bool menu_is_overlay(void) { return overlay(g_id); }
 
-void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
+void menu_draw(C3D_RenderTarget *top, const MenuData *d)
 {
 	C2D_TextBufClear(g_tb[0]);
 	C2D_TextBufClear(g_tb[1]);
@@ -1256,6 +1256,4 @@ void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
 	case MN_SETTINGS: top_settings(); break;
 	case MN_NONE:    break;
 	}
-	C2D_TargetClear(bot, COL(0, 0, 0, 255));   // it stays empty
-	C2D_SceneBegin(bot);       // or the last picture stays on it
 }

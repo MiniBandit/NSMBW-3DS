@@ -27,6 +27,7 @@
 // Not part of a normal build.
 #pragma once
 extern float demo_slider, demo_tilt;
+extern int demo_touch[2];
 #ifdef DEMO
 #include <3ds.h>
 #include <stdbool.h>

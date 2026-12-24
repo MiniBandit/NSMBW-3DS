@@ -53,6 +53,7 @@
 #include "bowser.h"
 #include "airship.h"
 #include "ui2.h"
+#include "lower.h"
 #include "demo.h"
 #include "wm3d.h"
 
@@ -539,6 +540,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	}
 	G.area = area;
 	G.zone = -1;
+	lower_new_area();
 	G.cm = (CollMap){ G.lv.coll, G.lv.heights, G.lv.w, G.lv.h, NULL, 0 };
 	G.vine_grows = G.on_lift_vine = false;
 	sprites_init(&G.spr, (const unsigned short *)G.lv.spr, G.lv.nspr,
@@ -878,6 +880,9 @@ static void blocks_preload(void)
 			if (f >= 0)
 				form[f] = true;
 		}
+	int kept = save_stats()->reserve ? items_form(save_stats()->reserve - 1) : -1;
+	if (kept >= 0)
+		form[kept] = true;
 	for (int i = FORM_MINI; i < FORM_COUNT; i++)
 		if (form[i] || G.pl.form == i)
 			act3d_form_preload(i);
@@ -900,6 +905,21 @@ static void take_form(int form)
 	}
 	player_set_form(pl, form);
 	audio_sfx(form == FORM_MINI ? SFX_CHANGE_MINI : form == FORM_PROPELLER ? SFX_CHANGE_PROP : form == FORM_PENGUIN ? SFX_CHANGE_PENGUIN : SFX_GROW);
+}
+
+// He took an item: what he has no use for goes into the reserve, and so does a suit he
+// changes for another. Like on the DS, a mushroom only goes there while it is empty, and
+// the big Mario's own mushroom is not kept.
+static void fill_reserve(int before, bool was_big, int got)
+{
+	SaveStats *st = save_stats();
+	int form = items_form(got);
+	if (form < 0)
+		return;
+	int keep = form == before || (form == FORM_BIG && was_big) ? got : before == FORM_BIG ? -1 : form_item(before);
+	if (keep < 0 || (keep == ITEM_MUSHROOM && st->reserve))
+		return;
+	st->reserve = keep + 1;
 }
 
 // ------------------------------------------------------------ one frame
@@ -1475,6 +1495,7 @@ static void update_play(u32 held, u32 down)
 			audio_stop_music();
 		}
 	}
+	G.its.top = G.camY;
 	ev |= items_update(&G.its, &G.cm, pl);
 	ev |= yoshi_update(&G.yoshi, &G.cm, pl, G.camX);
 	if (G.yoshi.fire) {
@@ -1486,7 +1507,10 @@ static void update_play(u32 held, u32 down)
 	if (ev & PLAYER_EV_POWERUP) {
 		G.score += 1000;
 		points_add(pl->x, pl->y - pl->height, 1000);
+		int before = pl->form;
+		bool was_big = pl->big;
 		take_form(items_form(G.its.got));
+		fill_reserve(before, was_big, G.its.got);
 	}
 	if (ev & PLAYER_EV_1UP) {
 		G.lives++;
@@ -1902,13 +1926,76 @@ static void build_course_list(void)
 
 // ------------------------------------------------------------ bottom screen
 
-// The bottom screen is left black: the game has one screen, so everything (lives,
-// coins, score, time) is on the top screen.
-static void draw_bottom_play(C3D_RenderTarget *bot, C2D_TextBuf buf)
+static bool no_reserve(void)
 {
-	(void)buf;
-	C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 0xFF));
-	C2D_SceneBegin(bot);       // a screen nothing is drawn on isn't sent: it would keep its last picture
+	return !G.loaded || G.pl.dead || G.dead_timer > 0 || G.clear_timer > 0 || G.leave > 0 || G.come_t > 0 || G.leap || G.fade_in > 0 ||
+	       G.ship.on || staff_on() || roof_on() || in_house();
+}
+
+static void drop_reserve(void)
+{
+	SaveStats *st = save_stats();
+	G.its.top = G.camY;
+	if (!st->reserve || no_reserve() || !items_fall(&G.its, st->reserve - 1))
+		return;
+	st->reserve = 0;
+	audio_need(SFX_STOCK_USE, SFX_STOCK_USE);
+	audio_sfx(SFX_STOCK_USE);
+}
+
+// The Wii game has one screen, and all of it is on the top one. The lower one repeats
+// what helps and adds the reserve.
+static void draw_lower(C3D_RenderTarget *bot, bool playing)
+{
+	const SaveStats *st = save_stats();
+	LowerView v = { .kind = LOWER_BLACK, .flag_x = -1, .mid_x = -1, .reserve = st->reserve };
+	if (movie_playing() || g_title_up || staff_on() || roof_on()) {
+		;
+	} else if (playing && G.loaded) {
+		v.kind = LOWER_COURSE;
+		v.course = G.course;
+		v.world = atoi(G.course);
+		v.lives = G.lives, v.coins = G.coins, v.stars = G.stars;
+		v.lv = &G.lv;
+		v.x = G.pl.x, v.y = G.pl.y;
+		v.zone = level_zone_at(&G.lv, G.pl.x, G.pl.y - 8);
+		for (int i = 0; i < G.spr.ngoal && v.zone; i++) {
+			const LvZone *z = v.zone;
+			float x = G.spr.goal[i].x, y = G.spr.goal[i].y;
+			if (!G.spr.goal[i].secret && x >= z->x && x < z->x + z->w && y >= z->y && y <= z->y + z->h)
+				v.flag_x = x, v.flag_y = y;
+		}
+		v.flag_got = G.goal >= 0 && G.pl.pole > POLE_HOLD + 60;
+		v.flag_got |= G.goal >= 0 && G.pl.goal != 0;
+		for (int i = 0; i < G.lv.nspr && v.zone; i++)
+			if (G.lv.spr[i].type == MIDWAY_SPRITE && G.lv.spr[i].zone == v.zone->id)
+				v.mid_x = (float)G.lv.spr[i].x + 12, v.mid_y = (float)G.lv.spr[i].y + 24;
+		v.mid_got = G.cp_set && G.cp_area == G.area;
+	} else if (menu_current() == MN_COURSE && wm3d_world() > 0) {
+		v.kind = LOWER_MAP;
+		v.world = wm3d_world();
+		v.lives = G.lives, v.coins = G.coins;
+		const u8 *p = save_progress();
+		for (int i = 0; i < g_ncourses; i++)
+			v.stars += (p[i] >> 1 & 1) + (p[i] >> 2 & 1) + (p[i] >> 3 & 1);
+		v.items = st->items;
+	}
+	lower_draw(bot, &v);
+}
+
+// Where the lower screen was touched just now.
+static bool tapped(u32 down, int *x, int *y)
+{
+	if (!(down & KEY_TOUCH))
+		return false;
+#ifdef DEMO
+	*x = demo_touch[0], *y = demo_touch[1];
+#else
+	touchPosition t;
+	hidTouchRead(&t);
+	*x = t.px, *y = t.py;
+#endif
+	return true;
 }
 
 // citro2d's tint table only takes hold if a tinted image is drawn before any 3D:
@@ -2300,7 +2387,6 @@ int main(void)
 	C3D_RenderTarget *top = screen_left(true), *right = screen_right();
 	C3D_RenderTarget *bot = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
 	C2D_TextBuf tbuf = C2D_TextBufNew(512);
-	C2D_TextBuf bbuf = C2D_TextBufNew(512);
 
 	if (!spr_init())
 		snprintf(g_msg, sizeof g_msg, "character sprites failed to load");
@@ -2464,6 +2550,7 @@ int main(void)
 		case DEMO_ITEMS:
 			for (int i = 0; i < 7; i++)
 				save_stats()->items[i] = atoi(darg) * (i != 3);
+			save_stats()->reserve = atoi(darg) ? ITEM_FIRE + 1 : 0;
 			break;
 		case DEMO_TIME: G.time_left = atoi(darg); break;
 		case DEMO_UNDER: {           // on the ground under a block: q, c (with a coin) or b, and which one (b3)
@@ -2530,7 +2617,7 @@ int main(void)
 			r3d_new_frame();
 			EYES(top, right)
 				movie_draw(eye);
-			draw_bottom_play(bot, bbuf);
+			draw_lower(bot, playing);
 			C3D_FrameEnd(0);
 #ifdef DEMO
 			demo_frame_end();
@@ -2604,7 +2691,7 @@ int main(void)
 					if (T.go == GO_CONTINUE) {
 						G.lives = 5;
 						G.coins = G.score = 0;
-						save_stats()->power = 0;
+						save_stats()->power = save_stats()->reserve = 0;
 						G.cp_set = false;
 						save_stats()->continues++;
 						md.continued = true;
@@ -2672,7 +2759,7 @@ int main(void)
 				if (playing || (g_title_up && menu_current() == MN_TITLE))
 					draw_play(eye, tbuf);
 				if (menu_current() != MN_NONE)
-					menu_draw(eye, bot, &md);
+					menu_draw(eye, &md);
 				screen_begin(eye);
 				r3d_state_2d();
 				wipe_draw(T.out, true, T.t);
@@ -2681,7 +2768,7 @@ int main(void)
 				screen_begin(eye);
 			}
 			}
-			draw_bottom_play(bot, bbuf);
+			draw_lower(bot, playing);
 			C3D_FrameEnd(0);
 #ifdef DEMO
 			demo_frame_end();
@@ -2692,6 +2779,9 @@ int main(void)
 			T.phase = T_IDLE;
 
 		if (!playing || menu_current() != MN_NONE) {
+			int tap_x, tap_y;
+			if (menu_current() == MN_COURSE && tapped(down, &tap_x, &tap_y) && lower_hit_stock(tap_x, tap_y))
+				down |= KEY_Y;           // the stock
 			MenuResult r = menu_update(down, held, &md);
 			for (int i = 1, id = menu_current(); i < steps && r.act == MA_NONE && menu_current() == (MenuId)id; i++)
 				r = menu_update(0, held, &md);
@@ -2756,13 +2846,14 @@ int main(void)
 				EYES(top, right) {
 				if ((playing && menu_is_overlay()) || (g_title_up && menu_current() == MN_TITLE))
 					draw_play(eye, tbuf);
-				menu_draw(eye, bot, &md);
+				menu_draw(eye, &md);
 				if (T.phase == T_UNCOVER) {
 					screen_begin(eye);
 					r3d_state_2d();
 					wipe_draw(T.in, false, T.t);
 				}
 				}
+				draw_lower(bot, playing);
 				C3D_FrameEnd(0);
 #ifdef DEMO
 				demo_frame_end();
@@ -2776,6 +2867,9 @@ int main(void)
 			audio_sfx(SFX_PAUSE);
 			continue;
 		}
+		int tap_x, tap_y;
+		if ((down & KEY_SELECT) || (tapped(down, &tap_x, &tap_y) && lower_hit_reserve(tap_x, tap_y)))
+			drop_reserve();
 		if (down & KEY_L) {
 			act3d_toggle();
 			snprintf(g_msg, sizeof g_msg, "%s", act3d_status());
@@ -2809,7 +2903,7 @@ int main(void)
 		r3d_new_frame();
 		EYES(top, right)
 			draw_play(eye, tbuf);
-		draw_bottom_play(bot, bbuf);
+		draw_lower(bot, playing);
 		C3D_FrameEnd(0);
 #ifdef DEMO
 		demo_frame_end();
@@ -2818,6 +2912,7 @@ int main(void)
 done:
 	act3d_exit();
 	hud_exit();
+	lower_exit();
 	menus_exit();
 	audio_exit();
 	if (G.loaded)
@@ -2825,7 +2920,6 @@ done:
 	spr_exit();
 	objects_exit();
 	C2D_TextBufDelete(tbuf);
-	C2D_TextBufDelete(bbuf);
 	C2D_Fini();
 	C3D_Fini();
 	romfsExit();

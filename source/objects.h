@@ -90,6 +90,7 @@ typedef struct {
 // Creates objects from the area's sprites; block sprites are written into the
 // level's working map/collision.
 // star_have: star coins already collected this course (not respawned);
+#define MIDWAY_SPRITE 188
 // past_midway: the midway flag is already taken.
 void objects_init(Objects *s, Level *lv, int star_have, bool past_midway);
 // A star or a slide at (x, y): out goes what it touches. row: how many so far.

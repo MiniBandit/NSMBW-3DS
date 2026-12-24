@@ -16,6 +16,13 @@ Wii (USA) as a disc image (ISO, WBFS, RVZ or NKit).
    card is in the computer; `HOW TO BUILD.txt` says how to see it.
 3. Install `build/nsmbw3ds.cia` with FBI.
 
+## The lower screen
+
+In a course it shows the lives, coins and star coins, and a small map of the course with
+Mario, the midway flag and the goal. In the middle is an item in reserve: touch it or press
+**SELECT** and it comes down from the top of the screen. On the world map it shows your
+items; touch them to use one. The Wii game has no reserve, that part is as on the DS.
+
 ## Quick updates (no rebuilding)
 
 Once you have built 0.3.0 or newer and let its first start copy the game files to the SD

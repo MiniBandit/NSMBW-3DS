@@ -16,6 +16,7 @@
 #define I_GRAVITY 0.28125f
 #define I_FALL_MAX 12.0f
 #define RISE_FRAMES 30
+#define HANG_FRAMES 40        // out of the reserve; estimated, the Wii game has none
 #define EGG_WAIT 40           // not confirmed: how long it lies there,
 #define EGG_OUT  20           // and cracks
 #define PROP_UP_SPEED 1.8f    // the propeller mushroom (0x80c6e420), units a frame
@@ -32,6 +33,14 @@ int items_form(int kind)
 	case ITEM_MINI: return FORM_MINI;
 	default: return -1;
 	}
+}
+
+int form_item(int form)
+{
+	for (int k = 0; k <= ITEM_MINI; k++)
+		if (items_form(k) == form)
+			return k;
+	return -1;
 }
 
 // The settings of the block sprites and the numbers the tiles have (Pa0_jyotyu).
@@ -73,6 +82,18 @@ void items_drop(Items *s, float x, float y, int kind)
 		}
 }
 
+// As in New Super Mario Bros. on the DS: it hangs at the top of the picture, over him, for
+// a moment, and then comes down through whatever is in between.
+bool items_fall(Items *s, int kind)
+{
+	for (int i = 0; i < MAX_ITEMS; i++)
+		if (!s->it[i].alive) {
+			s->it[i] = (Item){ .y = s->top, .right = true, .alive = true, .hangs = HANG_FRAMES, .kind = kind };
+			return true;
+		}
+	return false;
+}
+
 u32 items_take(Items *s, int kind)
 {
 	if (kind != ITEM_1UP && kind != ITEM_STAR)
@@ -88,6 +109,8 @@ void items_spawn(Items *s, int tx, int ty, bool moving_right, int kind)
 			continue;
 		it->alive = true;
 		it->held = false;
+		it->hangs = 0;
+		it->through = 0;
 		it->x = (float)(tx * TILE_PX + TILE_PX / 2);
 		it->y = (float)(ty * TILE_PX + TILE_PX);   // starts inside the block
 		it->vx = moving_right ? I_SPEED : -I_SPEED;
@@ -117,7 +140,22 @@ u32 items_update(Items *s, CollMap *m, Player *p)
 			s->hatch_x = it->x, s->hatch_y = it->y;
 			continue;
 		}
-		if (it->rise > 0) {
+		if (it->hangs > 0) {
+			it->x = p->x;
+			it->y = s->top + 28.0f;
+			if (--it->hangs == 0)
+				it->through = fmaxf(p->y - 2.0f, it->y);
+			continue;
+		}
+		if (it->through > 0) {
+			it->vy = fminf(it->vy + I_GRAVITY, I_FALL_MAX);
+			it->y += it->vy;
+			if (it->y >= it->through) {
+				it->y = it->through;
+				it->through = 0;
+				it->vx = it->kind == ITEM_FIRE || it->kind == ITEM_ICE ? 0 : I_SPEED;
+			}
+		} else if (it->rise > 0) {
 			it->y -= (float)TILE_PX / RISE_FRAMES;
 			it->rise--;
 			if (it->rise == 0 && it->flutter && it->kind != ITEM_EGG)

@@ -42,7 +42,7 @@ static int index_of(const char *name)
 // Reads one slot into prog (indexed like the course list).
 // The stats are stored as "courses" whose names start with '@', a byte each, which
 // earlier builds skip.
-static const char *const STAT[6] = { "@life", "@coin", "@cont", "@scor", "@powr", "@item" };
+static const char *const STAT[7] = { "@life", "@coin", "@cont", "@scor", "@powr", "@item", "@resv" };
 
 static bool read_slot(int file, u8 *prog, SaveStats *st)
 {
@@ -70,6 +70,7 @@ static bool read_slot(int file, u8 *prog, SaveStats *st)
 			else if (!strcmp(name, STAT[3])) st->score = st->score << 8 | v;
 			else if (!strcmp(name, STAT[4])) st->power = v > 6 ? 0 : v;      // FORM_*
 			else if (!strcmp(name, STAT[5]) && item < 7) st->items[item++] = v;
+			else if (!strcmp(name, STAT[6])) st->reserve = v > 8 ? 0 : v;    // a form's item
 			continue;
 		}
 		int i = index_of(name);
@@ -114,7 +115,8 @@ void save_store(void)
 	const struct { int k; u8 v; } st[] = { { 0, (u8)g_stats.lives }, { 1, (u8)g_stats.coins }, { 2, (u8)g_stats.continues },
 	                                       { 3, (u8)(sc >> 24) }, { 3, (u8)(sc >> 16) }, { 3, (u8)(sc >> 8) }, { 3, (u8)sc }, { 4, (u8)g_stats.power },
 	                                       { 5, (u8)g_stats.items[0] }, { 5, (u8)g_stats.items[1] }, { 5, (u8)g_stats.items[2] }, { 5, (u8)g_stats.items[3] },
-	                                       { 5, (u8)g_stats.items[4] }, { 5, (u8)g_stats.items[5] }, { 5, (u8)g_stats.items[6] } };
+	                                       { 5, (u8)g_stats.items[4] }, { 5, (u8)g_stats.items[5] }, { 5, (u8)g_stats.items[6] },
+	                                       { 6, (u8)g_stats.reserve } };
 	for (unsigned i = 0; i < sizeof st / sizeof *st; i++) {
 		fwrite(STAT[st[i].k], 1, 6, f);
 		fwrite(&st[i].v, 1, 1, f);

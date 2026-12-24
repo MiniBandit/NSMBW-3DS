@@ -26,11 +26,14 @@ typedef struct {
 	int flutter;       // the propeller mushroom: frames in the air, 0 it is another
 	int rise;          // frames left rising out of the block
 	bool alive, held;  // held: on Yoshi's tongue
+	int hangs;         // from the reserve: frames left at the top, over him,
+	float through;     // then down through everything as far as this, 0 it is there
 	int kind;          // ITEM_*
 } Item;
 
 typedef struct {
 	Item it[MAX_ITEMS];
+	float top;         // of the picture
 	int got;           // what PLAYER_EV_POWERUP is about
 	bool hatched;      // an egg broke, here
 	float hatch_x, hatch_y;
@@ -46,6 +49,8 @@ void items_spawn(Items *s, int tx, int ty, bool moving_right, int kind);
 // Returns PLAYER_EV_POWERUP if the player picked one up.
 u32 items_update(Items *s, CollMap *m, Player *p);
 void items_drop(Items *s, float x, float y, int kind);     // out of an egg
+bool items_fall(Items *s, int kind);       // from the reserve; false: no room
+int form_item(int form);                                   // what gives it, -1 none
 u32 items_take(Items *s, int kind);                        // what it does for him, as items_update
 void items_draw(const Items *s, float cam_x, float cam_y);
 

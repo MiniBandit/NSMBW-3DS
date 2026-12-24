@@ -56,7 +56,7 @@ void menu_close(void);
 // One frame of input for the open screen.
 MenuResult menu_update(u32 down, u32 held, const MenuData *d);
 // Draw the open screen to the two targets (does the C2D_SceneBegin itself).
-void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d);
+void menu_draw(C3D_RenderTarget *top, const MenuData *d);
 // "World 1-2" / "World 3 Tower" ...
 void course_label(const char *c, char *out, size_t n);
 // True for screens drawn over the frozen course (pause, clear, game over, time up):

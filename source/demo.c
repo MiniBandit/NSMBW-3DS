@@ -21,6 +21,7 @@ int demo_flag;
 float demo_tilt;                 // degrees to the right
 extern int demo_steps;
 float demo_slider;               // stands in for the 3D slider
+int demo_touch[2];               // where "tap x,y" touches the lower screen
 
 void demo_log(const char *fmt, ...)
 {
@@ -126,6 +127,7 @@ void demo_init(void)
 	paint();
 	g_script = fopen(DIR "script.txt", "r");
 	g_log = fopen(DIR "log.txt", "w");
+	gfxSetDoubleBuffering(GFX_BOTTOM, false);
 	gfxSetDoubleBuffering(GFX_TOP, false);   // so the shown frame is the one we read
 	demo_log("start");
 }
@@ -169,6 +171,7 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 		else if (!strcmp(cmd, "slider")) demo_slider = strtof(a, NULL);
 		else if (!strcmp(cmd, "steps")) demo_steps = atoi(a);
 		else if (!strcmp(cmd, "keep")) g_keep = keys_of(a);
+		else if (!strcmp(cmd, "tap") && sscanf(a, "%d,%d", &demo_touch[0], &demo_touch[1]) == 2) g_keys = KEY_TOUCH, g_left = 2;
 		else if (!strcmp(cmd, "press")) g_keys = keys_of(a), g_left = 2;
 		else if (!strcmp(cmd, "shot")) snprintf(g_shot, sizeof g_shot, "%s", a), g_left = 1;
 		else {

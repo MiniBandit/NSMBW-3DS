@@ -64,6 +64,8 @@ seen on a real 3DS.
 - [x] Courses open in the story's order for everyone, unless Settings says otherwise
 - [x] Cogs are round to the touch; mushrooms give under Mario and slope at their ends
 - [x] Every size of Mario has his own proportions and is drawn as big as in the game
+- [x] A lower screen: map of the course with both flags, lives, coins, star coins, and an item
+      in reserve (touch it or press SELECT); the item stock on the world map
 - [x] Quick update: a small CIA with only the program in it (tested in Azahar)
 
 ## Courses
@@ -131,5 +133,6 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 - [ ] Frame rate with 3D on, on both the old and the New 3DS
 - [ ] Depth comfortable at full slider
 - [ ] Walking speed on the map
+- [ ] The lower screen: easy to touch, and no slower with it
 - [ ] Sounds judged by ear
 - [ ] A full playthrough of every world

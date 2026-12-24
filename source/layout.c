@@ -925,7 +925,7 @@ void layout_text(Layout *l, const char *pane, const char *s, float x, float y, f
 	p.w = W;
 	p.h = size * 1.4f;
 	p.origin = 4;
-	p.text_pos = 4;
+	p.text_pos = 3 + align;    // the text's block is as wide as the text
 	p.text_align = align;      // 0 left, 1 centre, 2 right
 	p.fsx = p.fsy = size;
 	p.cspace = 0;
