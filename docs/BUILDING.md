@@ -16,6 +16,8 @@ What it guards against, so that a build either works or says why:
   tried once more, one at a time
 - synced folders, paths Windows tools can't read, little disk space, an old devkitPro,
   missing Python packages: said at the start
+- on Windows, a devkitPro whose installer was cut short and has no `make`: installed first,
+  once you agree
 - a click in the Windows console freezing the build, macOS's `._` files on USB sticks,
   a Python that can't check certificates
 

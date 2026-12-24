@@ -98,6 +98,48 @@ def devkitpro():
     stop("devkitPro is not installed. Get it with its 3DS tools (3ds-dev): https://devkitpro.org/wiki/Getting_Started")
 
 
+def msys(dkp, line):
+    """A command line for the shell devkitPro brings, and its environment. Its programs come
+    first, whatever the computer's own Path says."""
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1", DEVKITPRO="/opt/devkitpro",
+               DEVKITARM="/opt/devkitpro/devkitARM", CHERE_INVOKING="1", MSYSTEM="MSYS")
+    return [os.path.join(dkp, "msys2", "usr", "bin", "bash.exe"), "-lc", "export PATH=/usr/bin:$PATH; " + line], env
+
+
+def has_make(dkp):
+    cmd, env = msys(dkp, "make --version")
+    try:
+        return subprocess.run(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
+def get_make(dkp, ask=input):
+    """devkitPro's Windows installer unpacks an old msys2 and then updates it from the
+    internet. If that is cut short, make can be missing although the 3DS tools are there."""
+    if has_make(dkp):
+        return
+    say("devkitPro is there, but its 'make' program is missing. It can be installed now, with devkitPro's own pacman.")
+    try:
+        ask("Press Enter to install it, or close this window to stop: ")
+        # as it is first; if its lists are too old for that, the update its installer didn't finish
+        lines = ("pacman -S --noconfirm make", "pacman -Syu --noconfirm make", "pacman -Syu --noconfirm make")
+    except EOFError:           # nobody there to agree
+        lines = ()
+    for line in lines:
+        cmd, env = msys(dkp, line)
+        try:
+            subprocess.run(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL)
+        except OSError as e:
+            say(f"pacman could not be started: {e}")
+        if has_make(dkp):
+            say("make is installed")
+            return
+    stop("'make' could not be installed. In the Start menu open devkitPro, right-click MSys2 and run it as "
+         "administrator, type  pacman -Syu make  and press Enter. If that window closes itself, do it once more. "
+         "Then start the builder again.")
+
+
 def check_tools():
     dkp = devkitpro()
     missing = [n for n in NEEDS if not os.path.isfile(os.path.join(dkp, n + EXE))]
@@ -109,6 +151,7 @@ def check_tools():
     if WINDOWS:
         if not os.path.isfile(os.path.join(dkp, "msys2/usr/bin/bash.exe")):
             stop(f"devkitPro in {dkp} lacks its msys2 folder: run its installer again.")
+        get_make(dkp)
     elif not shutil.which("make"):
         stop("'make' is missing. " + ("In a terminal: xcode-select --install" if sys.platform == "darwin"
                                       else "Install it with your package manager."))
@@ -315,9 +358,7 @@ def make_command(dkp, target, jobs):
     if not WINDOWS:
         env["DEVKITPRO"] = dkp
         return args, env
-    env.update(DEVKITPRO="/opt/devkitpro", DEVKITARM="/opt/devkitpro/devkitARM", CHERE_INVOKING="1", MSYSTEM="MSYS")
-    line = " ".join('"' + a.replace('"', '\\"') + '"' for a in args)
-    return [os.path.join(dkp, "msys2", "usr", "bin", "bash.exe"), "-lc", line], env
+    return msys(dkp, " ".join('"' + a.replace('"', '\\"') + '"' for a in args))
 
 
 def run_make(dkp, jobs, every=120):

@@ -210,6 +210,37 @@ class Computer(Folder):
         put(self.root, "libctru/include/3ds/types.h", "#define CTR_ALIGN(n)")
         self.assertFalse(build_cia.outdated(self.root))
 
+    def get_make(self, there):
+        """there: what looking for make finds, time after time. Returns the pacman lines."""
+        ran = []
+        with mock.patch.object(build_cia, "has_make", side_effect=there), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch("subprocess.run", side_effect=lambda cmd, **k: ran.append(cmd[2].split("; ")[1])):
+            try:
+                build_cia.get_make(self.root, lambda _: "")
+            finally:
+                self.ran = ran
+        return ran
+
+    def test_devkitpro_without_make(self):
+        self.assertEqual(self.get_make([True]), [])
+        self.assertEqual(self.get_make([False, True]), ["pacman -S --noconfirm make"])
+        with self.assertRaisesRegex(SystemExit, "pacman -Syu make"):
+            self.get_make([False] * 4)
+        self.assertEqual(len(self.ran), 3)
+
+    @unittest.skipUnless(os.environ.get("NSMBW_TEST_MSYS2"), "needs an MSYS2 that may be changed")
+    def test_make_is_really_installed(self):
+        kit = os.environ["NSMBW_TEST_MSYS2"]
+        cmd, env = build_cia.msys(kit, "pacman -R --noconfirm -dd make; rm -f /usr/bin/make.exe")
+        subprocess.run(cmd, env=env, cwd=ROOT)
+        self.assertFalse(build_cia.has_make(kit))
+        build_cia.get_make(kit, lambda _: "")
+        self.assertTrue(build_cia.has_make(kit))
+        put(self.root, "Makefile", "cia:\n\t@echo made with $(PY)\n")
+        cmd, env = build_cia.make_command(kit, "cia", 2)
+        r = subprocess.run(cmd, env=env, cwd=self.root, capture_output=True, text=True, errors="replace")
+        self.assertIn("made with", r.stdout, r.stderr)
+
     def test_memory(self):
         with mock.patch.object(host, "free_memory", return_value=1 << 30), mock.patch("os.cpu_count", return_value=32):
             self.assertEqual(host.workers(400), 2)

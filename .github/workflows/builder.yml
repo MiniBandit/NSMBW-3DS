@@ -16,6 +16,13 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install -r requirements.txt
       - run: python tests/disc_test.py
+      - name: An MSYS2 where devkitPro has its own
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory C:\kit | Out-Null
+          New-Item -ItemType Junction -Path C:\kit\msys2 -Target C:\msys64 | Out-Null
+          Add-Content $env:GITHUB_ENV 'NSMBW_TEST_MSYS2=C:\kit' -Encoding UTF8
       - run: python tests/builder_test.py
       - run: python -m compileall -q tools
       - name: Windows setup script parses
