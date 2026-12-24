@@ -14,6 +14,7 @@
 #include <3ds.h>
 #include <citro2d.h>
 #include "level.h"
+#include "falsewall.h"
 #include "player.h"
 #include "enemies.h"
 #include "critters.h"
@@ -123,11 +124,37 @@ static Fireball g_fb[MAX_FIREBALLS];
 
 static int g_vw = SCREEN_W, g_vh = SCREEN_H;    // what is seen of the course; more in the credits
 
+// A tile at the rim of the hole in a false wall: in pieces, each corner as see-through
+// as the hole makes it there. dx, dy: from the middle of the hole.
+static void draw_tile_open(const Level *lv, const Tex3DS_SubTexture *s, float px, float py, float dx, float dy, float r, float full)
+{
+	enum { N = 4, P = LV_TILE / N };
+	float a[N + 1][N + 1];
+	for (int j = 0; j <= N; j++)
+		for (int i = 0; i <= N; i++)
+			a[j][i] = falsewall_alpha(hypotf(dx + (float)(i * P), dy + (float)(j * P)), r);
+	for (int j = 0; j < N; j++)
+		for (int i = 0; i < N; i++) {
+			float c[4] = { a[j][i], a[j][i + 1], a[j + 1][i], a[j + 1][i + 1] };
+			if (c[0] + c[1] + c[2] + c[3] < 0.02f)
+				continue;
+			float w = (s->right - s->left) / N, h = (s->bottom - s->top) / N;
+			Tex3DS_SubTexture sub = { P, P, s->left + w * (float)i, s->top + h * (float)j,
+			                          s->left + w * (float)(i + 1), s->top + h * (float)(j + 1) };
+			C2D_ImageTint tint;
+			for (int k = 0; k < 4; k++)
+				tint.corners[k] = (C2D_Tint){ C2D_Color32f(1, 1, 1, c[k]), 0 };
+			C2D_DrawImageAt((C2D_Image){ lv->img.tex, &sub }, px + (float)(i * P), py + (float)(j * P), 0.0f, &tint, full, full);
+		}
+}
+
 // Draw the visible part of one tile layer. With a player, the block it last
 // bumped is drawn raised for a few frames.
 static void draw_layer(const Level *lv, const u16 *map, int coin, int icx, int icy, bool blocks)
 {
 	int tx0 = icx / LV_TILE - 1, ty0 = icy / LV_TILE;      // a tile more at each side for the 3D shift
+	float hx, hy, hr;
+	bool hole = map == lv->map_l0 && falsewall_hole(&hx, &hy, &hr);
 	float full = stereo_zoomed() < 1.0f ? 1.0f + 0.8f / LV_TILE : 1.0f;   // seen from further off, no gaps between them
 	for (int ty = ty0; ty <= ty0 + g_vh / LV_TILE + 1; ty++) {
 		if (ty < 0 || ty >= lv->h)
@@ -146,6 +173,17 @@ static void draw_layer(const Level *lv, const u16 *map, int coin, int icx, int i
 			float up, size;
 			if (blocks && bits_bumped(tx, ty, &up, &size))
 				continue;               // over its neighbours, below
+			if (hole) {
+				float dx = (float)(tx * LV_TILE) - hx, dy = (float)(ty * LV_TILE) - hy;
+				float nx = clampf(0, dx, dx + LV_TILE), ny = clampf(0, dy, dy + LV_TILE);
+				float fx = fmaxf(fabsf(dx), fabsf(dx + LV_TILE)), fy = fmaxf(fabsf(dy), fabsf(dy + LV_TILE));
+				if (falsewall_alpha(hypotf(fx, fy), hr) <= 0)
+					continue;                       // all of it is open
+				if (nx * nx + ny * ny < hr * hr) {
+					draw_tile_open(lv, &lv->subs[cell], px, py, dx, dy, hr, full);
+					continue;
+				}
+			}
 			C2D_Image img = { lv->img.tex, &lv->subs[cell] };
 			C2D_DrawImageAt(img, px, py, 0.0f, NULL, full, full);
 		}
@@ -494,6 +532,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	audio_new_area();
 	g_form_heard = -1;
 	PROF(9, "level", G.loaded = level_load(&G.lv, name, &err));
+	falsewall_enter(G.loaded ? &G.lv : NULL);
 	if (!G.loaded) {
 		snprintf(g_msg, sizeof g_msg, "%s: %s", name, err);
 		return false;
@@ -1043,6 +1082,13 @@ static void course_beaten(void)
 	G.time_bonus = G.time_left * 50;
 	record_clear(false);
 	audio_play_music(atoi(G.course + 3) >= 24 ? MUSIC_CASTLE_CLEAR : MUSIC_TOWER_CLEAR, true);
+}
+
+// The false wall the player is behind opens around him.
+static void update_wall(void)
+{
+	if (G.loaded)
+		falsewall_update(&G.lv, G.zone, G.pl.x, G.pl.y, G.pl.height, G.pl.form == FORM_MINI, G.pl.form == FORM_SMALL);
 }
 
 static void update_play(u32 held, u32 down)
@@ -1748,13 +1794,19 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 	// once through the fort's door the player is out of sight
 	bool inside = G.goal >= 0 && G.goal < G.spr.ngoal && G.pl.goal == GOAL_WALK && G.pl.x > G.spr.goal[G.goal].x + 164.0f &&
 	              (G.clear_timer > 0 || menu_current() == MN_CLEAR || T.phase == T_COVER);
+	bool l0_behind = falsewall_kind(lv, G.zone) == FW_BEHIND;
+	if (l0_behind) {
+		draw_layer(lv, lv->map_l0, G.objs.coin_cell, icx, icy, false);
+		C2D_Flush();
+	}
 	if (!g_title_up && !in_pipe && !inside && !g_house.in && !(G.pl.invuln > 0 && (G.pl.invuln / 3) & 1))
 		draw_player(&G.pl, (float)icx, (float)icy);
 
 	house_draw_front(&g_house, (float)icx, (float)icy);
 
 	stereo_depth(1.0f);
-	draw_layer(lv, lv->map_l0, G.objs.coin_cell, icx, icy, false);
+	if (!l0_behind)
+		draw_layer(lv, lv->map_l0, G.objs.coin_cell, icx, icy, false);
 	objects_draw_coins(&G.objs, lv->map_l0, (float)icx, (float)icy, g_anim_frame);
 	draw_fireballs((float)icx, (float)icy);
 	bits_draw_things(lv, (float)icx, (float)icy);
@@ -2339,6 +2391,7 @@ int main(void)
 					for (int t = 1; t <= 120 && !died; t++) {
 						G.camX = fmaxf(G.pl.x - 200, 0); G.camY = fmaxf(G.pl.y - 150, 0);
 						update_play(0, 0);
+						update_wall();
 						if (G.pl.dead) died = t;
 					}
 					demo_log("arrive %s-%d ent %d type %d %.0f,%.0f -> %.0f,%.0f %s%d", G.course, a, en->id, en->type,
@@ -2731,6 +2784,7 @@ int main(void)
 		for (int i = 0; i < steps && G.loaded && !G.want_menu && (T.phase == T_IDLE || T.phase == T_UNCOVER); i++) {
 			g_threw = false;
 			update_play(held, i ? 0 : down);
+			update_wall();
 			act3d_player_step(&G.pl, g_threw);
 		}
 		act3d_headless = lock_locked() && G.clear_timer > 0 && G.goal >= 0 && G.pl.goal >= GOAL_FRONT;   // as he turns to the front

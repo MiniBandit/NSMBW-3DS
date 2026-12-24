@@ -95,6 +95,10 @@ gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/back
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/playeranim_test" tests/playeranim_test.c source/playeranim.c -lm
 "$OUT/playeranim_test"
 
+# the hole in a false wall
+gcc -Wall -Wextra -Wno-missing-field-initializers -O1 -g -fsanitize=address,undefined -Itests/stub -Isource -o "$OUT/falsewall_test" tests/falsewall_test.c source/falsewall.c -lm
+"$OUT/falsewall_test"
+
 # saves of earlier versions, and of a console whose power went
 gcc -Wall -Wextra -O1 -g -fsanitize=address,undefined -Itests/stub -o "$OUT/save_test" tests/save_test.c source/save.c
 (cd "$OUT" && ./save_test)

@@ -70,7 +70,8 @@ seen on a real 3DS.
 
 - [ ] Every course can be finished from start to goal
 - [ ] Remaining objects: about 80 kinds, most of them in one or two courses each
-- [ ] Areas where the front layer turns see-through around Mario, or he stays in front of it
+- [x] Areas where the front layer turns see-through around Mario, or he stays in front of it
+- [ ] Dark areas lit only around the player (6 courses)
 - [ ] Ice blocks: in place, but they can't be carried, slid or melted yet
 - [ ] Bob-ombs: the explosion's picture and sound, breaking blocks, being carried
 - [ ] Giant fire Piranha Plants, and the bite of the walking ones
