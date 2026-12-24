@@ -113,6 +113,7 @@ Worked out by eye or by reasoning; each needs its place in the program found.
 
 ## Screens, sound and story
 
+- [ ] The title screen's demo after a wait: `Replay/title` has 15 courses played by four players
 - [ ] Continue and game over, time up, copy and erase checked against the game
 - [ ] Hint movies in Peach's castle
 - [ ] The high score of the credits kept in the save file

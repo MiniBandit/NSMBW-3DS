@@ -98,7 +98,8 @@ may be put in a release. The first start of a full build copies what the program
 - The update's own icon and banner are plain. It holds the same program a second time
   (`romfs:/again.cia`); at the first start `source/homeart.c` draws the title screen's logo
   from the player's files into that one, and `main.c` installs it. Only the outer one may
-  install titles (`am:net`). `icon-tried.txt` on the card stops a second try.
+  install titles (`am:net`). `icon-tried.txt` on the card stops a second try
+  of the same build, and goes once the pictures are in.
 - `tools/checkupdate.py` runs at the end and fails if anything but the program and its
   plain icon and banner is inside.
 

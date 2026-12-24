@@ -1856,7 +1856,7 @@ static void draw_bottom_play(C3D_RenderTarget *bot, C2D_TextBuf buf)
 {
 	(void)buf;
 	C2D_TargetClear(bot, C2D_Color32(0, 0, 0, 0xFF));
-	C2D_SceneBegin(bot);       // a screen nothing is drawn on isn't sent: it would keep the title's button
+	C2D_SceneBegin(bot);       // a screen nothing is drawn on isn't sent: it would keep its last picture
 }
 
 // citro2d's tint table only takes hold if a tinted image is drawn before any 3D:
@@ -2160,9 +2160,12 @@ static bool install(const u8 *cia, u32 size)
 static bool own_pictures(void)
 {
 	FILE *f = lock_locked() ? NULL : fopen("romfs:/again.cia", "rb");
-	if (!f)
+	if (!f) {
+		if (!lock_locked())
+			remove(ART_TRIED);         // they are in: the next update may try, even one with the same number
 		return false;
-	char now[16] = "", tried[16] = "";
+	}
+	char now[32] = "", tried[32] = "";     // the version and which build of it (Makefile)
 	FILE *v = fopen("romfs:/update.txt", "r"), *t = fopen(ART_TRIED, "r");
 	if (v && !fgets(now, sizeof now, v))
 		now[0] = 0;

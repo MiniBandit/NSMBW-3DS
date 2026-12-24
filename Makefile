@@ -226,7 +226,8 @@ update: $(UPDATE)
 $(UPDATE): $(ELF) VERSION tools/titlever.py tools/plainart.py tools/openbanner.py tools/checkupdate.py cia/nsmbw3ds.rsf Makefile
 	rm -rf $(BUILD)/update && mkdir -p $(BUILD)/update/romfs $(BUILD)/update/again
 	$(PY) tools/plainart.py $(BUILD)/update
-	echo "$(VERSION)" > $(BUILD)/update/again/update.txt
+# which build this is, not only its number: two with the same number both put the icon in
+	$(PY) -c "import hashlib; print('$(VERSION)', hashlib.sha256(open('$(ELF)', 'rb').read()).hexdigest()[:8])" > $(BUILD)/update/again/update.txt
 	cp $(BUILD)/update/again/update.txt $(BUILD)/update/romfs/
 	$(TOOLS)/smdhtool --create $(NAMES) $(BUILD)/update/icon.png $(BUILD)/update/icon.smdh
 	$(BANNERTOOL) makebanner -i $(BUILD)/update/banner.png -a $(BUILD)/update/banner.wav -o $(BUILD)/update/banner.bnr

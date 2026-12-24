@@ -12,7 +12,7 @@ typedef enum {
 	MN_TITLE, MN_FILE, MN_COURSE, MN_DEBUG, MN_INSPECT,
 	MN_PAUSE, MN_CLEAR, MN_GAMEOVER, MN_TIMEUP,
 	MN_CREDIT,      // the first start: who made this and where it lives
-	MN_SETTINGS,    // the port's own settings (X on the title)
+	MN_SETTINGS,    // the port's own settings (START on the file screen)
 	MN_NONE,        // no screen open: the course is running
 } MenuId;
 

@@ -380,6 +380,8 @@ static MenuResult step_file(u32 down, const MenuData *d)
 			fs_go(FS_PICK);
 	} else if ((down & (KEY_X | KEY_Y)) && (g_slot[0].exists || g_slot[1].exists || g_slot[2].exists)) {
 		fs_go((down & KEY_Y) ? FS_COPY_FROM : FS_ERASE_WHICH);
+	} else if (down & KEY_START) {
+		menu_open(MN_SETTINGS, d);
 	} else if (down & KEY_B) {
 		menu_open(MN_TITLE, d);
 	}
@@ -542,8 +544,6 @@ static MenuResult step_map(u32 down, u32 held, const MenuData *d)
 	return R(MA_NONE, 0);
 }
 
-static const UiBtn SETTINGS_BTN = { 100, 190, 120, 34, "X  Settings", KEY_X, -1 };
-
 static MenuResult step(u32 down, u32 held, const MenuData *d)
 {
 	g_t++;
@@ -559,14 +559,6 @@ static MenuResult step(u32 down, u32 held, const MenuData *d)
 		}
 		if ((down & KEY_B) && !(held & KEY_SELECT))
 			return R(MA_QUIT, 0);
-		if (down & KEY_TOUCH) {
-			touchPosition t;
-			hidTouchRead(&t);
-			if (ui_hit(&SETTINGS_BTN, 1, t.px, t.py) == 0)
-				down |= KEY_X;
-		}
-		if ((down & KEY_X) && !(down & (KEY_START | KEY_A)))
-			menu_open(MN_SETTINGS, d);
 		break;
 
 	case MN_CREDIT:
@@ -601,7 +593,7 @@ static MenuResult step(u32 down, u32 held, const MenuData *d)
 			audio_sfx(SFX_CURSOR);
 		if (down & (KEY_B | KEY_START)) {
 			config_store();
-			menu_open(MN_TITLE, d);
+			menu_open(MN_FILE, d);
 		}
 		break;
 
@@ -917,6 +909,19 @@ static void file_screen(float cx, float cy)
 	}
 	layout_pose_groups(B, n, anims, frames, groups);
 	layout_draw(B, cx, cy, 608 * FS_S, 456 * FS_S);
+	if (!info) {
+		// the port's own settings: the Erase hint once more, level with Back
+		static const char *const rest[] = { "N_titlePos_00", "P_base_00", "NfileSelect_00s", "P_copy_00", "N_back" };
+		char b[48];
+		for (int i = 0; i < 5; i++)
+			layout_set_visible(B, rest[i], false);
+		layout_set_text(B, "T_delete_01", "START  Settings");
+		layout_draw(B, cx, cy + 121 * FS_S, 608 * FS_S, 456 * FS_S);
+		snprintf(b, sizeof b, "X %s", msg_get(233));
+		layout_set_text(B, "T_delete_01", b);
+		for (int i = 0; i < 5; i++)
+			layout_set_visible(B, rest[i], true);
+	}
 	// the three save slots at the game's slot positions
 	for (int i = 0; i < SAVE_FILES; i++) {
 		Layout *D = g_df[i];
@@ -1251,11 +1256,6 @@ void menu_draw(C3D_RenderTarget *top, C3D_RenderTarget *bot, const MenuData *d)
 	case MN_SETTINGS: top_settings(); break;
 	case MN_NONE:    break;
 	}
-	C2D_TargetClear(bot, COL(0, 0, 0, 255));   // but for the title's one button it stays empty
-	C2D_SceneBegin(bot);       // always, or the last picture stays on it
-	if (g_id == MN_TITLE) {
-		Layout *l = screen_layout("corseSelectMenu");
-		if (l)
-			layout_text(l, "T_corseSelect_01", "X  Settings", 160, 207, 20, col_white(), 1);
-	}
+	C2D_TargetClear(bot, COL(0, 0, 0, 255));   // it stays empty
+	C2D_SceneBegin(bot);       // or the last picture stays on it
 }
