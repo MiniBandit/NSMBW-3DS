@@ -18,9 +18,8 @@ Wii (USA) as a disc image (ISO, WBFS, RVZ or NKit).
 
 ## The lower screen
 
-In a course it shows the lives, coins and star coins, and a small map of the course with
-Mario, the midway flag and the goal. In the middle is an item in reserve: touch it or press
-**SELECT** and it comes down from the top of the screen. On the world map it shows your
+In a course it shows the lives, star coins and coins, and in the middle the item in reserve:
+touch it or press **SELECT** and it comes down from the top of the screen. On the world map it shows your
 items; touch them to use one. The Wii game has no reserve, that part is as on the DS.
 
 ## Quick updates (no rebuilding)

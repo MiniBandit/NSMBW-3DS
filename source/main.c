@@ -540,7 +540,6 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	}
 	G.area = area;
 	G.zone = -1;
-	lower_new_area();
 	G.cm = (CollMap){ G.lv.coll, G.lv.heights, G.lv.w, G.lv.h, NULL, 0 };
 	G.vine_grows = G.on_lift_vine = false;
 	sprites_init(&G.spr, (const unsigned short *)G.lv.spr, G.lv.nspr,
@@ -1944,37 +1943,23 @@ static void drop_reserve(void)
 }
 
 // The Wii game has one screen, and all of it is on the top one. The lower one repeats
-// what helps and adds the reserve.
+// what counts, and has the item in reserve (lower.h).
 static void draw_lower(C3D_RenderTarget *bot, bool playing)
 {
 	const SaveStats *st = save_stats();
-	LowerView v = { .kind = LOWER_BLACK, .flag_x = -1, .mid_x = -1, .reserve = st->reserve };
+	LowerView v = { .kind = LOWER_BLACK, .reserve = st->reserve, .lives = G.lives, .coins = G.coins };
 	if (movie_playing() || g_title_up || staff_on() || roof_on()) {
 		;
 	} else if (playing && G.loaded) {
 		v.kind = LOWER_COURSE;
 		v.course = G.course;
 		v.world = atoi(G.course);
-		v.lives = G.lives, v.coins = G.coins, v.stars = G.stars;
-		v.lv = &G.lv;
-		v.x = G.pl.x, v.y = G.pl.y;
-		v.zone = level_zone_at(&G.lv, G.pl.x, G.pl.y - 8);
-		for (int i = 0; i < G.spr.ngoal && v.zone; i++) {
-			const LvZone *z = v.zone;
-			float x = G.spr.goal[i].x, y = G.spr.goal[i].y;
-			if (!G.spr.goal[i].secret && x >= z->x && x < z->x + z->w && y >= z->y && y <= z->y + z->h)
-				v.flag_x = x, v.flag_y = y;
-		}
-		v.flag_got = G.goal >= 0 && G.pl.pole > POLE_HOLD + 60;
-		v.flag_got |= G.goal >= 0 && G.pl.goal != 0;
-		for (int i = 0; i < G.lv.nspr && v.zone; i++)
-			if (G.lv.spr[i].type == MIDWAY_SPRITE && G.lv.spr[i].zone == v.zone->id)
-				v.mid_x = (float)G.lv.spr[i].x + 12, v.mid_y = (float)G.lv.spr[i].y + 24;
-		v.mid_got = G.cp_set && G.cp_area == G.area;
+		v.stars = G.stars;
+		int place = atoi(G.course + 3);
+		v.house = place >= 26 && place <= 36;
 	} else if (menu_current() == MN_COURSE && wm3d_world() > 0) {
 		v.kind = LOWER_MAP;
 		v.world = wm3d_world();
-		v.lives = G.lives, v.coins = G.coins;
 		const u8 *p = save_progress();
 		for (int i = 0; i < g_ncourses; i++)
 			v.stars += (p[i] >> 1 & 1) + (p[i] >> 2 & 1) + (p[i] >> 3 & 1);
@@ -2912,7 +2897,6 @@ int main(void)
 done:
 	act3d_exit();
 	hud_exit();
-	lower_exit();
 	menus_exit();
 	audio_exit();
 	if (G.loaded)
