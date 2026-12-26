@@ -614,12 +614,26 @@ def build_area(arc, blob, course, area, outdir, pngdir):
         for k in range(first, first + count):
             x, y, sp, acc, wait = struct.unpack_from(">HHffh", cdata, no + 16 * k)
             body += struct.pack("<HHffHH", x * 3 // 2, y * 3 // 2, sp * 1.5, acc * 1.5, max(wait, 0), 0)
+    o, s = blk[9]
+    body += b"VIEW" + bytes(zone_view(cdata[i + 14], cdata[i + 15]) for i in range(o, o + s - 23, 24))
     with open(os.path.join(outdir, tag + ".lvl"), "wb") as f:
         f.write(head + body)
     for model in sorted({bga} | {shown_model(p[0][0]) for p in zbgs}):
         if model != 0xFFFF:
             render_bg_layer("bgA", model, pngdir)
     return (tag, W, H, n, len(sprites), len(ents), names)
+
+
+# How many tiles high the Wii shows a zone to one player: the first height of each camera
+# setting (by mode, then zoom; the others are for several players spread out).
+_FOLLOW = (14, 14, 14, 20, 19, 17, 17, 17, 7, 17, 17)
+_HEIGHTS = (_FOLLOW, _FOLLOW, (14, 14, 14, 19, 19, 19, 17, 17)) + ((14, 19, 24, 28, 17, 20, 16, 28, 7, 10.5),) * 3 + (_FOLLOW, _FOLLOW)
+
+
+def zone_view(mode, zoom):
+    """In half tiles, 0: not known."""
+    row = _HEIGHTS[mode] if mode < len(_HEIGHTS) else ()
+    return int(row[zoom] * 2) if zoom < len(row) else 0
 
 
 def build_course(job):

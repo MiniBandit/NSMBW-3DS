@@ -133,7 +133,7 @@ void extras_update(Extras *x, Player *p, CollMap *cm, float cam_x, ExtraEvents *
 			// Kamek is placed at the corner of his room (32 by 17 tiles): he starts with it
 			bool kamek = e->boss && e->kind == EX_KAMEK;
 			if (kamek ? p->x > e->ox - 12.0f && p->x < e->ox + 756.0f && p->y > e->oy - 24.0f && p->y < e->oy + 408.0f
-			          : e->x > cam_x - 40 && e->x < cam_x + 440)
+			          : e->x > cam_x - 40 && e->x < cam_x + view_w() + 40)
 				e->active = true;
 			else
 				continue;

@@ -17,7 +17,7 @@ typedef struct {
 // layer: 0 bgA, 1 bgB. groups: the parts the layer's models have (bit 0: ScrollA).
 // In game units: dx, from the zone's left edge to the middle of the screen; below,
 // above: how far the screen's bottom and top edge are from the zone's.
-void backdrop_place(const LvBg bg[2], int layer, unsigned groups, float dx, float below, float above, Backdrop *out);
+void backdrop_place(const LvBg bg[2], int layer, unsigned groups, float dx, float below, float above, float high, Backdrop *out);
 
 // Which of the layer's three models is in this row; -1: none.
 int backdrop_model(const LvBg *bg, int row);

@@ -1,7 +1,6 @@
 #include <math.h>
 #include "backdrop.h"
 
-#define UNIT 1.5f                 // pixels per game unit
 #define TILE_W 720.0f
 #define TILE_H 768.0f
 #define EMPTY 0x000A              // the empty model
@@ -30,7 +29,7 @@ int backdrop_model(const LvBg *bg, int row)
 	return some(id[i]) ? i : -1;
 }
 
-void backdrop_place(const LvBg bg[2], int layer, unsigned groups, float dx, float below, float above, Backdrop *out)
+void backdrop_place(const LvBg bg[2], int layer, unsigned groups, float dx, float below, float above, float high, Backdrop *out)
 {
 	const LvBg *me = &bg[layer], *other = &bg[!layer];
 	float rx = me->xrate / 1000.0f, ry = me->yrate / 1000.0f, step_x = 0, step_y = 0;
@@ -45,11 +44,10 @@ void backdrop_place(const LvBg bg[2], int layer, unsigned groups, float dx, floa
 			step_y = 0.5f * ry / (float)n;
 		}
 	}
-	// The layers only follow part of a zoom. This screen shows 160 of the 224 units
-	// the game does, which to the game is a camera that is zoomed in.
-	const float view = 160.0f / 224.0f;
-	float s = view + (1.0f - view) * me->zoom / 1000.0f;
-	out->scale = UNIT * s;
+	// The layers only follow part of a zoom: seen from where 224 units fill the screen they
+	// are at their own size.
+	float zoom = me->zoom / 1000.0f;
+	out->scale = 240.0f / 224.0f * (1.0f - zoom + zoom * 224.0f / high);
 	out->step_x = TILE_W * out->scale;
 	bool top = from_top(me);
 	out->step_y = (top ? TILE_H : -TILE_H) * out->scale;

@@ -14,6 +14,8 @@
 
 #include "enemies.h"
 
+enum { O_SPRING = 148, O_POW = 386, O_BARREL = 388 };    // the rest are in objects.c
+
 typedef struct {
 	u16 type;
 	u8 state;
@@ -35,6 +37,7 @@ typedef struct {
 	Nod nod;             // mushrooms: the spring of the cap
 	Fall fall;           // knocked out, falling off the screen
 	bool frozen;         // in a block of ice (ice.c)
+	u8 hold;             // HOLD_*: in his hands or thrown (carry.h)
 } Obj;
 
 typedef struct {
@@ -54,7 +57,7 @@ typedef struct {
 	RailRider coin_rail; // of the one star coin that travels
 	float look_x;        // where the player is, for those who face him
 	Gimmicks gim;        // switches, turning and sliding lifts, the scrolling camera
-	bool jump_was;       // the jump button, a frame ago
+	bool jump_was, dash_was;   // the jump and the run button, a frame ago
 	bool crushed;        // the player is squeezed between a block and a wall
 	// coins that only exist while a P-switch runs
 	struct { u16 x, y; bool taken; } blue[MAX_BLUE];
@@ -69,7 +72,9 @@ typedef struct {
 	bool hurt;
 	int star;            // bit (1 << coin number) of a star coin just collected
 	bool kill;           // fell into lava / poison
-	bool pow;            // a POW block was hit: knock out enemies on screen
+	bool pow;            // a POW block went off: knock out enemies on screen
+	bool thrown;         // a barrel rolls here: it knocks out what it meets
+	float thrown_x, thrown_y, thrown_r;
 	bool reward;         // all 8 red coins: power-up (or extra life)
 	bool boss_clear;     // the tower / castle boss is beaten
 	bool pswitch;        // a P-switch was just pressed
@@ -122,4 +127,3 @@ bool objects_handles(int type);
 bool objects_hit(Objects *s, float x, float y, float r);
 
 // collision value marking a POW block tile (? block with this item id)
-#define POW_TILE (C_QBLOCK | (255 << 8))

@@ -25,6 +25,7 @@ typedef struct {
 	bool frozen, inside;      // in a block of ice (ice.c) or on Yoshi's tongue; in his mouth
 	RailRider rail;
 	Fall fall;                // knocked out, falling off the screen
+	bool held;                // in his hands
 	short step;               // beasts.c: the part of what it does, frames
 	u8 parts, hits;           // how many it is made of; how often it was hit
 	float a, b;               // what a kind wants to keep

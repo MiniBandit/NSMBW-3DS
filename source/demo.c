@@ -16,6 +16,7 @@
 static FILE *g_script, *g_log;
 static u32 g_keys, g_prev, g_keep;
 static int g_left;               // frames of the current command still to run
+static int g_film;             // film N: every Nth frame of both screens is kept, 0 stops
 static char g_shot[40];
 int demo_flag;
 float demo_tilt;                 // degrees to the right
@@ -169,6 +170,7 @@ DemoAct demo_step(u32 *down, u32 *held, char *arg, int n)
 		else if (!strcmp(cmd, "flag")) demo_flag = atoi(a);
 		else if (!strcmp(cmd, "tilt")) demo_tilt = strtof(a, NULL);
 		else if (!strcmp(cmd, "slider")) demo_slider = strtof(a, NULL);
+		else if (!strcmp(cmd, "film")) g_film = atoi(a);
 		else if (!strcmp(cmd, "steps")) demo_steps = atoi(a);
 		else if (!strcmp(cmd, "keep")) g_keep = keys_of(a);
 		else if (!strcmp(cmd, "tap") && sscanf(a, "%d,%d", &demo_touch[0], &demo_touch[1]) == 2) g_keys = KEY_TOUCH, g_left = 2;
@@ -210,8 +212,36 @@ void demo_prof_log(const char *when)
 	demo_log("%s", line);
 }
 
+// Both screens as they are in memory, one after the other, every g_film-th frame.
+static void film(void)
+{
+	static FILE *f;
+	static int n;
+	if (n++ % g_film)
+		return;
+	if (!f && !(f = fopen(DIR "film.raw", "wb")))
+		return;
+	C3D_FrameSync();
+	for (int i = 0; i < 3; i++)
+		gspWaitForVBlank();
+	for (int s = 0; s < 2; s++) {
+		u16 h, w;
+		const u8 *fb = gfxGetFramebuffer(s ? GFX_BOTTOM : GFX_TOP, GFX_LEFT, &h, &w);
+		GSPGPU_InvalidateDataCache(fb, (u32)w * h * 3);
+		static u8 row[240 * 3];              // not straight from the picture: it may be in the GPU's own memory
+		for (int x = 0; x < w; x++) {
+			for (int i = 0; i < (int)sizeof row; i++)
+				row[i] = fb[x * (int)sizeof row + i];
+			fwrite(row, 1, sizeof row, f);
+		}
+	}
+	fflush(f);
+}
+
 void demo_frame_end(void)
 {
+	if (g_film > 0)
+		film();
 	if (!g_shot[0])
 		return;
 	C3D_FrameSync();

@@ -583,6 +583,23 @@ static void stomped(Critters *s, Critter *c, Sprites *spr)
 	}
 }
 
+// In his hands, until he lets go of the button (as the shells, enemies.c).
+static void carried(Critter *c, Player *p)
+{
+	player_hands(p, &c->x, &c->y);
+	c->vx = c->vy = 0;
+	c->grace = 20;
+	c->left = p->facing_left;
+	if (p->dead || p->in_water || p->climb) {
+		c->held = p->carry = false;
+	} else if (p->throw_t >= THROW_LEAVES) {
+		float dir = p->facing_left ? -1.0f : 1.0f;
+		c->held = p->carry = false;
+		c->vx = dir * 2.5f * U + (p->vx * dir > 0 ? 0.35f * p->vx : 0);
+		c->vy = -0.2f * U;
+	}
+}
+
 u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_x)
 {
 	u32 ev = 0;
@@ -600,13 +617,15 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 			continue;
 		int how = K[c->kind].how, flags = K[c->kind].flags;
 		if (!c->active) {
-			if (how != K_PILLAR && (c->x > cam_x + 400 + 96 || c->x < cam_x - 96))
+			if (how != K_PILLAR && (c->x > cam_x + view_w() + 96 || c->x < cam_x - 96))
 				continue;
 			c->active = true;
 		}
 		c->tick++;
 		if (c->grace > 0)
 			c->grace--;
+		if (c->held)
+			carried(c, p);
 		if (how >= K_MOLE)
 			ev |= beast_step(s, c, spr, m, p, cam_x);
 		else
@@ -628,7 +647,9 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 				break;
 			}
 		}
-		if (!c->alive || p->dead || c->grace > 0 || c->down > 0)
+		if (c->held && (!c->alive || c->state != 1))   // it went off, or walks again
+			c->held = p->carry = false;
+		if (!c->alive || p->dead || c->grace > 0 || c->down > 0 || c->held)
 			continue;
 		if (how == K_BOMB && c->state == 2) {      // going off
 			float dx = p->x - c->x, dy = p->y - p->height / 2 - (c->y - 8 * U);
@@ -643,7 +664,10 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 			shout_nth(SFX_DOWN_1, spr->knocks++, FX_HIT, c->x, (y0 + y1) / 2);
 			continue;
 		}
-		if ((how == K_BOMB || how == K_MECHA) && c->state == 1) {   // lying there: he kicks it
+		if ((how == K_BOMB || how == K_MECHA) && c->state == 1 && p->dash && !p->carry && !p->throw_t && !p->in_water &&
+		    !p->climb && !p->pound && !player_mini(p)) {
+			c->held = p->carry = true;              // running: picks it up
+		} else if ((how == K_BOMB || how == K_MECHA) && c->state == 1) {   // lying there: he kicks it
 			c->vx = -side_of(c, p) * 2.5f * U;
 			c->vy = -2 * U;
 			c->grace = 20;
@@ -667,7 +691,7 @@ u32 critters_update(Critters *s, Sprites *spr, CollMap *m, Player *p, float cam_
 	}
 	bool fuse = false;
 	for (int i = 0; i < s->n; i++)
-		fuse |= s->c[i].alive && K[s->c[i].kind].how == K_BOMB && s->c[i].state == 1 && fabsf(s->c[i].x - cam_x - 200) < 260;
+		fuse |= s->c[i].alive && K[s->c[i].kind].how == K_BOMB && s->c[i].state == 1 && fabsf(s->c[i].x - cam_x - view_w() / 2) < view_w() / 2 + 60;
 	audio_sfx_while(SFX_FUSE, fuse);
 	return ev | beasts_shots(s, spr, m, p, cam_x);
 }
@@ -728,7 +752,7 @@ int critters_pow(Critters *s, float cam_x)
 	int n = 0;
 	for (int i = 0; i < s->n; i++) {
 		Critter *c = &s->c[i];
-		if (!c->alive || !c->active || (K[c->kind].flags & HAZARD) || c->x < cam_x - 24 || c->x > cam_x + 424)
+		if (!c->alive || !c->active || (K[c->kind].flags & HAZARD) || c->x < cam_x - 24 || c->x > cam_x + view_w() + 24)
 			continue;
 		knock(c, c->left ? 1.0f : -1.0f);
 		shout(SFX_DOWN, FX_HIT, 0, c->x, c->y - 10);

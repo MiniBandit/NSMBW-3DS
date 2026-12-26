@@ -1,5 +1,6 @@
 #include <math.h>
 #include <string.h>
+#include "stereo.h"
 #include "yoshi.h"
 #include "act3d.h"
 #include "audio.h"
@@ -349,7 +350,7 @@ u32 yoshi_update(Yoshi *s, const CollMap *m, Player *p, float cam_x)
 		s->items->hatched = false;
 		float x = s->items->hatch_x, y = s->items->hatch_y;
 		shout(SFX_YOSHI_HATCH, FX_EGG, 0, x, y - 14);
-		bool seen = s->state && fabsf(s->x - cam_x - 200) < 260;
+		bool seen = s->state && fabsf(s->x - cam_x - view_w() / 2) < view_w() / 2 + 60;
 		if (seen) {                              // there is one already
 			items_drop(s->items, x, y, block_item(BLOCK_POWERUP, p));
 		} else {

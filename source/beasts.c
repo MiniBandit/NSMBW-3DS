@@ -1274,7 +1274,7 @@ void beast_draw(const Critters *s, const Critter *c, float cam_x, float cam_y)
 		for (int i = c->parts - 1; i >= 0; i--) {
 			float px = i ? c->seg[i - 1][0] : c->x;
 			act3d_actor(body, body, walk, c->seg[i][0] - cam_x, c->seg[i][1] - cam_y, scale,
-			            fabsf(px - c->seg[i][0]) < 6 ? yaw : px < c->seg[i][0] ? -45 : 45, 0, c->state == WG_HIT ? 0 : f + 4 * (float)(i + 1), false);
+			            fabsf(px - c->seg[i][0]) < 6 ? yaw : px < c->seg[i][0] ? -45 : 45, 0, c->state == WG_HIT ? 0 : 2 * floorf(f / 2) + 4 * (float)(i + 1), false);     // each pose serves twice
 		}
 		anim = walk;
 		if (c->state == WG_HIT)

@@ -84,6 +84,7 @@ typedef struct {
 	const LvSprite *spr; int nspr;
 	const LvEntrance *ent; int nent;
 	const LvZone *zone; int nzone;
+	const u8 *view;         // per zone: how many half tiles high the Wii shows it; NULL in older files
 	const LvBg (*zone_bg)[2]; // per zone: bgA (near), bgB (far); NULL in old packages
 	const LvLoc *loc; int nloc;
 	u16 event_cell[5];          // tiles for blocks an event brings (0xFFFF none)
@@ -113,6 +114,8 @@ void level_cut(Level *lv, int cell);
 // Cell to draw for map cell c (animated tiles step with frame).
 u16 level_anim_cell(const Level *lv, u16 c, u32 frame);
 const LvEntrance *level_entrance(const Level *lv, int id);
+// How much of the course is seen in a zone, from top to bottom, pixels.
+int level_view(const Level *lv, int zone);
 // Zone containing the point, or NULL.
 const LvLoc *level_loc(const Level *lv, int id);
 const LvPath *level_path(const Level *lv, int id);

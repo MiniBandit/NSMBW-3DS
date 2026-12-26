@@ -1454,14 +1454,9 @@ static void upload_pose(R3DModel *r, BrVert *dst)
 	for (int i = 0; i < m->nparts; i++) {
 		const BrPart *pt = &m->parts[i];
 		for (int k = pt->first; k < pt->first + pt->count; k++) {
-			dst[k].x = r->tmp[k].x;
-			dst[k].y = r->tmp[k].y;
-			dst[k].z = r->tmp[k].z;
+			dst[k] = r->tmp[k];
 			// GX v runs down the image, the GPU's up (see c3d_swizzle_rgba8)
-			dst[k].u = r->tmp[k].u;
 			dst[k].v = 1.0f - r->tmp[k].v;
-			memcpy(dst[k].n, r->tmp[k].n, sizeof dst[k].n);
-			memcpy(dst[k].c, r->tmp[k].c, sizeof dst[k].c);
 		}
 	}
 	GSPGPU_FlushDataCache(dst, (size_t)m->nverts * sizeof(BrVert));

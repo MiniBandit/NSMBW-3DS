@@ -18,7 +18,7 @@ void act3d_enemy_preload(int k) { (void)k; }
 void act3d_prop_preload(int k) { (void)k; }
 void act3d_tumble(float p, float m, float y) { (void)p; (void)m; (void)y; }
 void audio_sfx_while(int id, bool on) { (void)id; (void)on; }
-float stereo_zoomed(void) { return 1; }
+int g_vw = 400, g_vh = 240;
 void spr_draw(int id, float x, float y, bool f) { (void)id; (void)x; (void)y; (void)f; }
 void act3d_stretch(float k) { (void)k; }
 bool act3d_actor(const char *a, const char *m, const char *n, float x, float y, float s, float yaw, float r, float f, bool o)
@@ -53,6 +53,7 @@ const LvPath *level_path(const Level *lv, int id)
 }
 u16 level_anim_cell(const Level *lv, u16 c, u32 f) { (void)lv; (void)f; return c; }
 const LvLoc *level_loc(const Level *lv, int id) { (void)lv; (void)id; return NULL; }
+int level_view(const Level *lv, int zone) { (void)lv; (void)zone; return 336; }
 
 static void put(int type, int x, int y, u8 a, u8 b, u8 c, u8 d)
 {
@@ -120,6 +121,28 @@ int main(void)
 	assert(C.c[0].x > x + 20);
 	run(200);
 	assert(!C.c[0].alive);
+
+	// running into one that lies there picks it up; letting go throws it
+	for (int k = 0; k < 2; k++) {
+		put(k ? 232 : 101, 480, 696, 0, 0, 0, 0);
+		p.x = 200;
+		run(20);
+		C.c[0].state = 1;
+		C.c[0].t = 0;
+		p.x = C.c[0].x - 14; p.y = 720; p.dash = true;
+		run(1);
+		assert(C.c[0].held && p.carry);
+		p.x += 30;
+		run(1);
+		float hx, hy;
+		player_hands(&p, &hx, &hy);
+		assert(C.c[0].held && fabsf(C.c[0].x - hx) < 1);
+		p.throw_t = THROW_LEAVES;
+		run(1);
+		assert(!C.c[0].held && !p.carry && C.c[0].vx > 3);
+		p.throw_t = 0;
+		p.dash = false;
+	}
 
 	// going off beside a Buzzy Beetle, Dry Bones and another Bob-omb
 	put(101, 480, 696, 0, 0, 0, 0);

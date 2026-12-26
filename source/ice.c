@@ -4,6 +4,8 @@
 #include "act3d.h"
 #include "audio.h"
 #include "bits.h"
+#include "carry.h"
+#include "stereo.h"
 
 #define U 1.5f
 #define ICE_TIME    480          // not confirmed: how long it lasts,
@@ -147,13 +149,7 @@ int ice_movers(const Ice *s, Mover *mv, int n, int max)
 static bool takes(const IceBlock *b, const Player *p, u32 held, u32 down)
 {
 	const u32 GRAB = KEY_B | KEY_Y;
-	if (b->fixed || b->hw > ICE_LIFT || p->carry || p->throw_t || p->in_water || p->climb || p->pound || p->belly || p->prop ||
-	    p->dead || player_mini(p) || !(held & GRAB))
-		return false;
-	float dx = b->x - p->x;
-	bool beside = fabsf(dx) < b->hw + 12.0f + 3.0f && p->y > b->y - b->h + 2.0f && p->y - p->height < b->y && (dx < 0) == p->facing_left;
-	bool on_top = p->on_ground && fabsf(p->y - (b->y - b->h)) < 2.0f && fabsf(dx) < b->hw;
-	return (beside && p->on_ground) || (on_top && (down & GRAB));
+	return !b->fixed && b->hw <= ICE_LIFT && carry_takes(p, b->x, b->y, b->hw, b->h, held & GRAB, down & GRAB);
 }
 
 void ice_update(Ice *s, const CollMap *m, Player *p, u32 held, u32 down, float cam_x)
@@ -244,7 +240,7 @@ void ice_update(Ice *s, const CollMap *m, Player *p, u32 held, u32 down, float c
 			sprites_hit(s->spr, b->x + dir * 4.0f, cy, r * 0.6f);
 			critters_hit(s->crit, b->x + dir * 4.0f, cy, r * 0.6f);
 			objects_hit(s->objs, b->x + dir * 4.0f, cy, r * 0.6f);
-			if (b->x < cam_x - 120 || b->x > cam_x + 520) {
+			if (b->x < cam_x - 120 || b->x > cam_x + view_w() + 120) {
 				owner_free(s, b, true);
 				b->state = ICE_NONE;
 				continue;

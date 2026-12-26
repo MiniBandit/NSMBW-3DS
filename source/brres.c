@@ -174,12 +174,20 @@ static M34 m34_mul(const M34 *a, const M34 *b)
 	}
 	return r;
 }
+// Most bones turn about one axis or two: no need to work out the others.
+static void cos_sin(float rad, float *c, float *s)
+{
+	*c = rad == 0.0f ? 1.0f : cosf(rad);
+	*s = rad == 0.0f ? 0.0f : sinf(rad);
+}
+
 static M34 m34_srt(const float *s, const float *r_deg, const float *t)
 {
 	const float k = 0.017453292519943295f;
-	float cx = cosf(r_deg[0] * k), sx = sinf(r_deg[0] * k);
-	float cy = cosf(r_deg[1] * k), sy = sinf(r_deg[1] * k);
-	float cz = cosf(r_deg[2] * k), sz = sinf(r_deg[2] * k);
+	float cx, sx, cy, sy, cz, sz;
+	cos_sin(r_deg[0] * k, &cx, &sx);
+	cos_sin(r_deg[1] * k, &cy, &sy);
+	cos_sin(r_deg[2] * k, &cz, &sz);
 	// R = Rz * Ry * Rx
 	float R[3][3] = {
 		{ cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx },
@@ -1917,9 +1925,10 @@ bool brtexanim_place(const BrTexAnim *a, const BrMaterial *mt, float frame, floa
 static bool srt_for(const BrBone *bn, const BrAnim *a, float f, float s[3], float r[3], float t[3])
 {
 	const AnimBone *ab = NULL;
+	static int next;                       // they are asked for in order: most often it is the one after the last
 	if (a)
-		for (int i = 0; i < a->nbones; i++)
-			if (!strcmp(a->bones[i].name, bn->name)) { ab = &a->bones[i]; break; }
+		for (int n = 0, i = next < a->nbones ? next : 0; n < a->nbones; n++, i = i + 1 < a->nbones ? i + 1 : 0)
+			if (!strcmp(a->bones[i].name, bn->name)) { ab = &a->bones[i]; next = i + 1; break; }
 	if (!ab) {
 		memcpy(s, bn->s, sizeof(float) * 3);
 		memcpy(r, bn->r, sizeof(float) * 3);
@@ -1959,9 +1968,10 @@ static void keep_size(M34 *m, const float up[3])
 static void quat_of(const float r_deg[3], float q[4])
 {
 	const float k = 0.017453292519943295f * 0.5f;
-	float cx = cosf(r_deg[0] * k), sx = sinf(r_deg[0] * k);
-	float cy = cosf(r_deg[1] * k), sy = sinf(r_deg[1] * k);
-	float cz = cosf(r_deg[2] * k), sz = sinf(r_deg[2] * k);
+	float cx, sx, cy, sy, cz, sz;
+	cos_sin(r_deg[0] * k, &cx, &sx);
+	cos_sin(r_deg[1] * k, &cy, &sy);
+	cos_sin(r_deg[2] * k, &cz, &sz);
 	q[0] = cx * cy * cz + sx * sy * sz;
 	q[1] = sx * cy * cz - cx * sy * sz;
 	q[2] = cx * sy * cz + sx * cy * sz;
@@ -2116,22 +2126,33 @@ static void skin(const BrModel *m, const M34 *W, int nb, BrVert *out)
 			big = fmaxf(big, e[c] * e[c] + e[c + 4] * e[c + 4] + e[c + 8] * e[c + 8]);
 		ns[s] = big > 1e-12f ? 1.0f / sqrtf(big) : 0.0f;
 	}
-	for (int i = 0; i < m->nverts; i++) {
-		const M34 *k = &sk[m->mix[i]];
-		float x = m->src[i * 3], y = m->src[i * 3 + 1], z = m->src[i * 3 + 2];
-		out[i].x = k->m[0] * x + k->m[1] * y + k->m[2] * z + k->m[3];
-		out[i].y = k->m[4] * x + k->m[5] * y + k->m[6] * z + k->m[7];
-		out[i].z = k->m[8] * x + k->m[9] * y + k->m[10] * z + k->m[11];
-		out[i].u = m->uv[i * 2];
-		out[i].v = m->uv[i * 2 + 1];
-		const int8_t *n = &m->nrm[i * 3];
-		float q = ns[m->mix[i]];
-		for (int r = 0; r < 3; r++) {
-			float v = (k->m[r * 4] * n[0] + k->m[r * 4 + 1] * n[1] + k->m[r * 4 + 2] * n[2]) * q;
-			out[i].n[r] = (int8_t)(v > 127 ? 127 : v < -127 ? -127 : v);
+	const float *src = m->src, *uv = m->uv;
+	const int8_t *n = m->nrm;
+	const uint8_t *clr = m->clr;
+	for (int i = 0; i < m->nverts;) {              // the vertices of one bone mostly follow each other
+		int bone = m->mix[i], end = i + 1;
+		while (end < m->nverts && m->mix[end] == bone)
+			end++;
+		const float *k = sk[bone].m, q = ns[bone];
+		const float a0 = k[0], a1 = k[1], a2 = k[2], a3 = k[3], b0 = k[4], b1 = k[5], b2 = k[6], b3 = k[7];
+		const float c0 = k[8], c1 = k[9], c2 = k[10], c3 = k[11];
+		const float e[9] = { a0 * q, a1 * q, a2 * q, b0 * q, b1 * q, b2 * q, c0 * q, c1 * q, c2 * q };
+		for (; i < end; i++, src += 3, uv += 2, n += 3, clr += 4) {
+			BrVert *o = &out[i];
+			float x = src[0], y = src[1], z = src[2];
+			o->x = a0 * x + a1 * y + a2 * z + a3;
+			o->y = b0 * x + b1 * y + b2 * z + b3;
+			o->z = c0 * x + c1 * y + c2 * z + c3;
+			o->u = uv[0];
+			o->v = uv[1];
+			float nx = n[0], ny = n[1], nz = n[2];
+			for (int r = 0; r < 3; r++) {
+				int v = (int)(e[r * 3] * nx + e[r * 3 + 1] * ny + e[r * 3 + 2] * nz);
+				o->n[r] = (int8_t)(v > 127 ? 127 : v < -127 ? -127 : v);
+			}
+			o->n[3] = 0;
+			memcpy(o->c, clr, 4);
 		}
-		out[i].n[3] = 0;
-		memcpy(out[i].c, &m->clr[i * 4], 4);
 	}
 	free(ns);
 	free(sk);

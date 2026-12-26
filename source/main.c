@@ -123,7 +123,7 @@ typedef struct { float x, y, vx, vy; int life; bool alive, ice, bounced; } Fireb
 static Fireball g_fb[MAX_FIREBALLS];
 
 
-static int g_vw = SCREEN_W, g_vh = SCREEN_H;    // what is seen of the course; more in the credits
+static bool g_own_view;       // g_vw, g_vh are a scene's or a room's own, not the zone's
 
 // A tile at the rim of the hole in a false wall: in pieces, each corner as see-through
 // as the hole makes it there. dx, dy: from the middle of the hole.
@@ -400,8 +400,21 @@ static void place_at_entrance(const LvEntrance *e, bool keep_big)
 
 #define POLE_HOLD 36      // goal_start, 18 frames at half speed, before the slide
 
+static int current_zone(void);
+
+// What the Wii shows of the zone he is in.
+static int zone_view(void) { return level_view(&G.lv, current_zone()); }
+
+static void set_view(int h)
+{
+	g_vh = h;
+	g_vw = h * SCREEN_W / SCREEN_H;
+}
+
 static void snap_camera(void)
 {
+	if (!g_own_view)
+		set_view(zone_view());
 	G.camX = G.pl.x - (float)g_vw * 0.45f;
 	G.camY = G.pl.y - (float)g_vh * 0.7f;
 }
@@ -451,7 +464,7 @@ static void update_background(void)
 static void end_roof(void)
 {
 	if (roof_on())
-		g_vw = SCREEN_W, g_vh = SCREEN_H;
+		g_own_view = false;
 	roof_close();
 }
 
@@ -478,11 +491,11 @@ static void house_view(void)
 {
 	if ((g_house.kind != HOUSE_PANELS && g_house.kind != HOUSE_CANNONS) || !G.lv.nzone)
 		return;
-	g_vh = g_house.kind == HOUSE_PANELS ? 480 : 600;
+	g_own_view = true;
+	set_view(g_house.kind == HOUSE_PANELS ? 480 : 600);
 #ifdef DEMO
 	demo_log("room %d x %d", G.lv.zone[0].w, G.lv.zone[0].h);
 #endif
-	g_vw = g_vh * SCREEN_W / SCREEN_H;
 }
 
 static void leave_course(void)
@@ -527,7 +540,7 @@ static bool enter_area(int area, int ent_id, bool keep_big)
 	char name[16];
 	const char *err = NULL;
 	snprintf(name, sizeof name, "%s-%d", G.course, area);
-	g_vw = SCREEN_W, g_vh = SCREEN_H;
+	g_own_view = false;
 	bits_clear();
 	drop_area();          // everything of the last area first: the tile sheet needs one big piece of memory
 	audio_new_area();
@@ -782,7 +795,7 @@ static void update_fireballs(Player *pl, u32 down)
 		} else {
 			f->y += f->vy;
 		}
-		if (f->y > G.lv.h * LV_TILE + 24 || f->x < G.camX - 40 || f->x > G.camX + SCREEN_W + 40) {
+		if (f->y > G.lv.h * LV_TILE + 24 || f->x < G.camX - 40 || f->x > G.camX + (float)g_vw + 40) {
 			f->alive = false;
 			continue;
 		}
@@ -873,7 +886,7 @@ static void blocks_preload(void)
 	bool form[FORM_COUNT] = { false }, egg = false;
 	const Player big = { .big = true };
 	for (int i = 0; i < G.lv.w * G.lv.h; i++)
-		if (((G.lv.coll[i] & 0x0F) == C_QBLOCK || (G.lv.coll[i] & 0x0F) == C_HIDDEN) && G.lv.coll[i] != POW_TILE) {
+		if (((G.lv.coll[i] & 0x0F) == C_QBLOCK || (G.lv.coll[i] & 0x0F) == C_HIDDEN)) {
 			int k = block_item(G.lv.coll[i] >> 8, &big), f = items_form(k);
 			egg |= k == ITEM_EGG;
 			if (f >= 0)
@@ -988,19 +1001,18 @@ static void world_alone(void)
 // its middle, so that the whole fort is in it. On this screen that takes stepping back.
 #define GOAL_VIEW_W 640
 #define GOAL_VIEW_STEPS 60
+static int g_goal_steps;      // to go
 
 static void goal_camera(float gx, float ground)
 {
-	float t = (float)(g_vw - SCREEN_W) / (GOAL_VIEW_W - SCREEN_W), at = (ground - G.camY) / (float)g_vh;
-	if (t < 1.0f) {
-		int w = g_vw + (GOAL_VIEW_W - SCREEN_W) / GOAL_VIEW_STEPS;
-		float left = GOAL_VIEW_STEPS * (1.0f - t);          // steps to go, this one too
-		float to = gx - 48.0f - GOAL_VIEW_W / 2;
-		G.camX += (to - G.camX) / left;
-		g_vw = w;
-		g_vh = w * SCREEN_H / SCREEN_W;
-		G.camY = ground - at * (float)g_vh;
-	}
+	if (g_goal_steps <= 0)
+		return;
+	float at = (ground - G.camY) / (float)g_vh, left = (float)g_goal_steps--;
+	int w = g_vw > GOAL_VIEW_W ? g_vw : GOAL_VIEW_W;
+	G.camX += (gx - 48.0f - (float)w / 2 - G.camX) / left;
+	g_vw += (int)roundf((float)(w - g_vw) / left);
+	g_vh = g_vw * SCREEN_H / SCREEN_W;
+	G.camY = ground - at * (float)g_vh;
 }
 
 // The last two figures of the time alike: so many fireworks over the fort, 28 frames apart,
@@ -1429,6 +1441,11 @@ static void update_play(u32 held, u32 down)
 		G.score += 100 * (sprites_pow(&G.spr, G.camX) + critters_pow(&G.crit, G.camX));
 		audio_sfx(SFX_POW);
 	}
+	if (oe.thrown) {
+		sprites_hit(&G.spr, oe.thrown_x, oe.thrown_y, oe.thrown_r);
+		critters_hit(&G.crit, oe.thrown_x, oe.thrown_y, oe.thrown_r);
+		objects_hit(&G.objs, oe.thrown_x, oe.thrown_y, oe.thrown_r);
+	}
 	if (oe.midway) {
 		audio_sfx(SFX_MIDWAY);
 		bits_fx(FX_MIDWAY, oe.midway_x, oe.midway_y - 48.0f);
@@ -1599,8 +1616,7 @@ static void update_play(u32 held, u32 down)
 			bits_break(pl->bumped_tx, pl->bumped_ty);
 			audio_sfx(SFX_BREAK);
 			G.score += 10;
-		} else if (i >= 0 && i < MW * MH && ((lv->coll[i] & 0x0F) == C_QBLOCK || (lv->coll[i] & 0x0F) == C_HIDDEN) &&
-		           lv->coll[i] != POW_TILE) {
+		} else if (i >= 0 && i < MW * MH && ((lv->coll[i] & 0x0F) == C_QBLOCK || (lv->coll[i] & 0x0F) == C_HIDDEN)) {
 			int code = lv->coll[i] >> 8, left = 0;
 			if (code == BLOCK_PSWITCH) {
 				objects_add_pswitch(&G.objs, pl->bumped_tx, pl->bumped_ty);
@@ -1631,7 +1647,7 @@ static void update_play(u32 held, u32 down)
 	// lands on, and only chases mid-air when the player leaves the band.
 	{
 		float sx = pl->x - G.camX;
-		float lo = SCREEN_W * 0.38f, hi = SCREEN_W * 0.52f;
+		float lo = (float)g_vw * 0.38f, hi = (float)g_vw * 0.52f;
 		float want = G.camX;
 		if (sx > hi) want = pl->x - hi;
 		else if (sx < lo) want = pl->x - lo;
@@ -1644,9 +1660,9 @@ static void update_play(u32 held, u32 down)
 		static float ground_y = -1;
 		if (pl->on_ground || ground_y < 0) ground_y = pl->y;
 		float sy = pl->y - G.camY;
-		float tY = ground_y - SCREEN_H * 0.72f;
-		if (sy < SCREEN_H * 0.28f) tY = pl->y - SCREEN_H * 0.28f;   // high jump / climbing
-		if (sy > SCREEN_H * 0.85f) tY = pl->y - SCREEN_H * 0.85f;   // falling
+		float tY = ground_y - (float)g_vh * 0.72f;
+		if (sy < (float)g_vh * 0.28f) tY = pl->y - (float)g_vh * 0.28f;   // high jump / climbing
+		if (sy > (float)g_vh * 0.85f) tY = pl->y - (float)g_vh * 0.85f;   // falling
 		G.camY += (tY - G.camY) * 0.12f;
 	}
 }
@@ -1666,8 +1682,8 @@ static void clamp_camera(void)
 		wide = 1.43f, mid = G.ship.cx, high = G.ship.cy;
 	if (wide > 0 && G.goal < 0) {                        // a boss's room is seen whole
 		float k = wide >= 1 ? 1 + (wide - 1) : wide * wide * (3 - 2 * wide);
-		int h = g_vh;
-		g_vw = SCREEN_W + (int)((BOSS_VIEW_W - SCREEN_W) * k);
+		int h = g_vh, w = SCREEN_W + (int)((BOSS_VIEW_W - SCREEN_W) * k), own = zone_view() * SCREEN_W / SCREEN_H;
+		g_vw = w > own ? w : own;
 		g_vh = g_vw * SCREEN_H / SCREEN_W;
 		G.camY -= (float)(g_vh - h);
 		if (mid >= 0)
@@ -1675,7 +1691,14 @@ static void clamp_camera(void)
 		if (high >= 0)
 			G.camY += (high - G.camY) * fminf(k, 1);
 		G.camX = fmaxf(fminf(G.camX, G.pl.x - 36), G.pl.x + 36 - (float)g_vw);     // and he is in it
+	} else if (G.goal < 0 && !g_own_view && g_vh != zone_view()) {     // into a zone seen from elsewhere
+		int d = zone_view() - g_vh, w = g_vw, h = g_vh;
+		set_view(h + (d > 4 ? 4 : d < -4 ? -4 : d));
+		G.camX -= (float)(g_vw - w) * (G.pl.x - G.camX) / (float)w;
+		G.camY -= (float)(g_vh - h) * (G.pl.y - G.camY) / (float)h;
 	}
+	if (G.goal < 0)
+		g_goal_steps = GOAL_VIEW_STEPS;
 	float x0 = 0, y0 = 0;
 	float x1 = (float)(G.lv.w * LV_TILE - g_vw);
 	float y1 = (float)(G.lv.h * LV_TILE - g_vh);
@@ -1777,15 +1800,10 @@ static void draw_play(C3D_RenderTarget *top, C2D_TextBuf tbuf)
 		}
 		// out of a block, the rest of it is not to be seen under that
 		float low = G.cm.vine_bottom - icy;
-		bool cut = low < 240;
-		C2D_Flush();
-		if (cut && low > 0)
-			C3D_SetScissor(GPU_SCISSOR_NORMAL, 240 - (u32)low, 0, 240, 400);
-		if (low > 0)
+		if (stereo_cut(0, low)) {
 			act3d_copies("block_tsuta", "block_tsuta", NULL, at, n, 0, 0);
-		C2D_Flush();
-		if (cut)
-			C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+			stereo_uncut();
+		}
 	}
 	yoshi_draw_bushes(&G.yoshi, (float)icx, (float)icy);
 	objects_draw(&G.objs, (float)icx, (float)icy, g_anim_frame);
@@ -2011,8 +2029,7 @@ static void prime_tint(C3D_RenderTarget *t)
 static void end_staff(void)
 {
 	staff_close();
-	g_vw = SCREEN_W;
-	g_vh = SCREEN_H;
+	g_own_view = false;
 }
 
 // The credits are a course: he can play while the names go by.
@@ -2024,6 +2041,7 @@ static bool start_staff(void)
 	wm3d_close();
 	if (!start_course(STAFF_COURSE, true))
 		return false;
+	g_own_view = true;
 	g_vw = STAFF_VIEW_W;
 	g_vh = STAFF_VIEW_H;
 	clamp_camera();
@@ -2053,6 +2071,7 @@ static bool start_roof(void)
 	G.pl.facing_left = false;
 	if (!roof_open(at))
 		return false;
+	g_own_view = true;
 	g_vw = ROOF_VIEW_W;
 	g_vh = ROOF_VIEW_H;
 	G.zone = -1;

@@ -1,3 +1,4 @@
+#include "stereo.h"
 #include "bosses.h"
 #include <math.h>
 #include <stdio.h>
@@ -1493,7 +1494,7 @@ void bosses_draw(Bosses *b, float cam_x, float cam_y)
 	if (b->castle)
 		draw_room(b, cam_x, cam_y);
 	float x = b->x - cam_x, y = b->y - cam_y;
-	bool shown = b->st != S_OVER && b->st != S_KEY && b->st != S_HIDE && b->alpha > .02f && x > -120 && x < 520 && y > -160 && y < 420;
+	bool shown = b->st != S_OVER && b->st != S_KEY && b->st != S_HIDE && b->alpha > .02f && x > -120 && x < view_w() + 120 && y > -160 && y < view_h() + 180;
 	if (b->who == BO_KAMEK && b->alpha < 1 && ((int)(b->alpha * 8) & 1))      // fading
 		shown = false;
 	if (shown && b->who == BO_JR) {

@@ -386,7 +386,7 @@ static void layer(int i, float dx, float below, float above, float near, float f
 {
 	Backdrop b;
 	float shift[BD_GROUPS];
-	backdrop_place(g_bg_def, i, g_bg_groups[i], dx, below, above, &b);
+	backdrop_place(g_bg_def, i, g_bg_groups[i], dx, below, above, view_h() / 1.5f, &b);
 	stereo_depth(near);
 	float base = stereo_shift();
 	r3d_begin(400, 240);

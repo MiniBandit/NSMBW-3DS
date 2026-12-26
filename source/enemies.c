@@ -26,7 +26,7 @@
 #define SHELL_SPEED 3.75f
 #define E_GRAVITY  0.28125f
 #define E_FALL_MAX 6.0f
-#define WAKE_DIST  (400.0f + 48.0f)
+#define WAKE_DIST  (view_w() + 48.0f)
 
 static int nyb(const u8 *set, int n)
 {
@@ -426,7 +426,7 @@ int sprites_pow(Sprites *s, float cam_x)
 	int n = 0;
 	for (int i = 0; i < s->count; i++) {
 		Enemy *e = &s->e[i];
-		if (!e->alive || !e->active || e->x < cam_x - 24 || e->x > cam_x + 424)
+		if (!e->alive || !e->active || e->x < cam_x - 24 || e->x > cam_x + view_w() + 24)
 			continue;
 		enemy_knock(e, e->vx < 0 ? 1.0f : -1.0f);
 		shout(SFX_DOWN, FX_HIT, 0, e->x, e->y - 10);

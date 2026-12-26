@@ -6,7 +6,7 @@
 #include "../source/gimmick.h"
 #include "../source/lifts.h"
 #include "../source/act3d.h"
-float stereo_zoomed(void) { return 1; }
+int g_vw = 400, g_vh = 240;
 
 bool act3d_copies(const char *a, const char *b, const char *c, const float (*at)[2], int n, float r, int t)
 { (void)a; (void)b; (void)c; (void)at; (void)n; (void)r; (void)t; return true; }
@@ -18,6 +18,7 @@ bool act3d_actor(const char *a, const char *m, const char *n, float x, float y, 
 void act3d_copies_yaw(float d) { (void)d; }
 void act3d_tumble(float pitch, float mid, float yaw) { (void)pitch; (void)mid; (void)yaw; }
 u16 level_anim_cell(const Level *lv, u16 c, u32 f) { (void)lv; (void)f; return c; }
+int level_view(const Level *lv, int zone) { (void)lv; (void)zone; return 336; }
 const LvLoc *level_loc(const Level *lv, int id)
 { for (int i = 0; i < lv->nloc; i++) if (lv->loc[i].id == id) return &lv->loc[i]; return NULL; }
 const LvPath *level_path(const Level *lv, int id)

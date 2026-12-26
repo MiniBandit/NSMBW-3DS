@@ -72,10 +72,12 @@ seen on a real 3DS.
 
 - [ ] Every course can be finished from start to goal
 - [ ] Remaining objects: about 80 kinds, most of them in one or two courses each
+- [x] Each zone is seen from as far away as on the Wii (14 to 28 tiles high), backdrops too
+- [x] Piranha Plants are cut off at the mouth of their pipe
 - [x] Areas where the front layer turns see-through around Mario, or he stays in front of it
 - [ ] Dark areas lit only around the player (6 courses)
 - [ ] Ice blocks: in place, but they can't be carried, slid or melted yet
-- [ ] Bob-ombs: the explosion's picture and sound, breaking blocks, being carried
+- [ ] Bob-ombs: the explosion's picture and sound, breaking blocks
 - [ ] Giant fire Piranha Plants, and the bite of the walking ones
 - [ ] The shine on icicles, black Piranha Plants and iron balls (its average for now)
 - [ ] Sinking in quicksand
@@ -90,7 +92,8 @@ seen on a real 3DS.
 ## Player
 
 - [ ] Compare size, pose, animation speed and shading with the real game
-- [ ] Carrying ice blocks, POW blocks and barrels
+- [x] Picking up and throwing POW blocks, barrels, springs, and Bob-ombs and Mechakoopas lying down
+- [ ] Carrying glow blocks, propeller blocks and sliding ice blocks
 - [ ] Two to four players
 
 ## Numbers not found in the game's program yet

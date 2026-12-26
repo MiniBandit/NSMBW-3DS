@@ -18,6 +18,7 @@
 #include "items.h"
 #include "act3d.h"
 #include "audio.h"
+#include "carry.h"
 #include "bits.h"
 
 enum {
@@ -37,9 +38,7 @@ enum {
 	O_WATER = 138,
 	O_LAVA = 139,
 	O_POISON = 216,
-	O_SPRING = 148,
 	O_SPRING_BLOCK = 223,
-	O_POW = 386,
 	O_QBLOCK_TOAD = 422,
 	O_ROULETTE = 176,
 	O_RED_RING = 156,
@@ -99,7 +98,7 @@ bool objects_handles(int t)
 		O_STAR_COIN, O_PLATFORM_H, O_PLATFORM_V, O_PIRANHA_PIPE,
 		O_PIRANHA_GROUND, O_RED_COIN, O_COIN, O_MIDWAY, O_QBLOCK, O_BRICK,
 		O_HILL, O_HILL_PIPE, O_HILL_PIPES8, O_WATER, O_LAVA, O_POISON,
-		O_SPRING, O_SPRING_BLOCK, O_POW, O_QBLOCK_TOAD, O_ROULETTE,
+		O_SPRING, O_SPRING_BLOCK, O_POW, O_BARREL, O_QBLOCK_TOAD, O_ROULETTE,
 		O_RED_RING, O_DOOR,
 		O_DOOR_GHOST, O_DOOR_TOWER, O_DOOR_CASTLE, O_PIRANHA_DOWN,
 		O_PIRANHA_RIGHT, O_PIRANHA_LEFT, O_VENUS_UP, O_VENUS_DOWN, O_VENUS_RIGHT, O_VENUS_LEFT,
@@ -185,7 +184,7 @@ static bool tracked(int type)
 	case O_PIRANHA_PIPE: case O_PIRANHA_GROUND: case O_RED_COIN:
 	case O_COIN: case O_MIDWAY:
 	case O_HILL: case O_HILL_PIPE: case O_HILL_PIPES8:
-	case O_SPRING: case O_SPRING_BLOCK: case O_POW:
+	case O_SPRING: case O_SPRING_BLOCK: case O_POW: case O_BARREL:
 	case O_RED_RING: case O_DOOR: case O_DOOR_GHOST: case O_DOOR_TOWER: case O_DOOR_CASTLE:
 	case O_PIRANHA_DOWN: case O_PIRANHA_RIGHT: case O_PIRANHA_LEFT: VENUSES
 	case O_CHEEP: case O_CHEEP_BIG: case O_CHEEP_SPINY: case O_THWOMP: case O_THWOMP_BIG:
@@ -572,11 +571,6 @@ void objects_init(Objects *s, Level *lv, int star_have, bool past_midway)
 					o->ent = e->id;
 			}
 			break;
-		case O_POW:
-			if (tx >= 0 && ty >= 0 && tx < lv->w && ty < lv->h)
-				lv->coll[ty * lv->w + tx] = POW_TILE;
-			o->state = 3;                        // uses left
-			break;
 		case O_HILL:
 		case O_HILL_PIPE:
 		case O_HILL_PIPES8: {
@@ -676,6 +670,11 @@ void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 			                              .slots = o->pipes, .ang = o->ang });
 			continue;
 		}
+		Mover lies;
+		if (carry_mover(o, i, &lies)) {
+			add_mover(s, p, &lies);
+			continue;
+		}
 		if (o->type == O_TOWER_BLOCK) {
 			float px = o->x, py = o->y;
 			// state 0 wait, 1 out, 2 wait, 3 back
@@ -751,7 +750,7 @@ void objects_move(Objects *s, Player *p, float cam_x, float cam_y)
 // where a pipe piranha's head is, `out` of the way out of its pipe
 static void piranha_centre(const Obj *o, float out, float *cx, float *cy)
 {
-	float bx = o->x + 24, by = o->y + 24, dx = 0, dy = -1;   // up: pipe top
+	float bx = o->x + 24, by = o->y + 24, dx = 0, dy = -1;   // the middle of the pipe's last two tiles
 	if (venus_stands(o->type)) {     // on the ground, or head down under it
 		bool big = o->type == O_VENUS_BIG;
 		float foot = o->y + (big ? 24 : 48);     // the small one's middle is two tiles in
@@ -760,12 +759,23 @@ static void piranha_centre(const Obj *o, float out, float *cx, float *cy)
 		return;
 	}
 	switch (o->type) {
-	case O_VENUS_DOWN: case O_PIRANHA_DOWN:  by = o->y; dy = 1; break;
-	case O_VENUS_RIGHT: case O_PIRANHA_RIGHT: bx = o->x + 24; by = o->y + 24; dx = 1; dy = 0; break;
-	case O_VENUS_LEFT: case O_PIRANHA_LEFT:  bx = o->x;      by = o->y + 24; dx = -1; dy = 0; break;
+	case O_VENUS_DOWN: case O_PIRANHA_DOWN:  dy = 1; break;
+	case O_VENUS_RIGHT: case O_PIRANHA_RIGHT: dx = 1; dy = 0; break;
+	case O_VENUS_LEFT: case O_PIRANHA_LEFT:  dx = -1; dy = 0; break;
 	}
-	*cx = bx + dx * (44.0f * out - 12.0f);
-	*cy = by + dy * (44.0f * out - 12.0f);
+	*cx = bx + dx * (53.0f * out - 21.0f);       // all the way in there is nothing of it to see
+	*cy = by + dy * (53.0f * out - 21.0f);
+}
+
+// The leaves are wider than the pipe: only what is out of its mouth is drawn.
+static bool piranha_cut(const Obj *o, float cam_x, float cam_y)
+{
+	switch (o->type) {
+	case O_VENUS_DOWN: case O_PIRANHA_DOWN:   return stereo_cut(1, o->y + 48 - cam_y);
+	case O_VENUS_RIGHT: case O_PIRANHA_RIGHT: return stereo_cut(3, o->x + 48 - cam_x);
+	case O_VENUS_LEFT: case O_PIRANHA_LEFT:   return stereo_cut(2, o->x - cam_x);
+	}
+	return stereo_cut(0, o->y - cam_y);
 }
 
 static void spawn_proj(Objects *s, int type, float x, float y, float vx, float vy)
@@ -1036,6 +1046,9 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 	s->look_x = p->x - 12;
 	bool pressed = p->jump_btn && !s->jump_was;
 	s->jump_was = p->jump_btn;
+	bool grabbed = p->dash && !s->dash_was;
+	s->dash_was = p->dash;
+	const CollMap cm = { s->lv->coll, s->lv->heights, s->lv->w, s->lv->h, s->mv, s->nmv };
 	for (int i = 0; i < s->gim.nfire; i++) {     // what the launchers shot
 		float x = s->gim.fire[i].x, y = s->gim.fire[i].y;
 		spawn_proj(s, O_BULLET, x, y, s->gim.fire[i].vx, s->gim.fire[i].vy);
@@ -1068,7 +1081,7 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 		if (o->frozen)
 			continue;
 		o->anim++;
-		if (o->x < cam_x - 200 || o->x > cam_x + 600) {
+		if (!o->hold && (o->x < cam_x - 200 || o->x > cam_x + view_w() + 200)) {
 			if (o->type != O_PLATFORM_H && o->type != O_PLATFORM_V && !is_hill(o->type) &&
 			    o->type != O_MUSHROOM && o->type != O_MUSHROOM_V && o->type != O_TOWER_BLOCK &&
 			    o->type != O_EXIT && o->type != O_BULLET)
@@ -1507,26 +1520,17 @@ void objects_update(Objects *s, Player *p, float prev_y, float cam_x, u32 held,
 			if (!p->dead && player_overlaps(p, o->x + 2, o->y - 12, o->x + 22, o->y + 24))
 				ev->hurt = true;
 			break;
+		case O_POW:
+		case O_BARREL:
+			carry_step(o, i, p, &cm, grabbed, ev);
+			break;
 		case O_SPRING:
-			spring_step(o, p, prev_y, pressed);
+			if (!carry_step(o, i, p, &cm, grabbed, ev))
+				spring_step(o, p, prev_y, pressed);
 			break;
 		case O_SPRING_BLOCK:
 			bounce_block_step(o, p, prev_y, pressed);
 			break;
-		case O_POW: {
-			int tx = (int)(o->x / LV_TILE), ty = (int)(o->y / LV_TILE);
-			if (o->state > 0 && p->bump_timer == 8 && p->bumped_tx == tx && p->bumped_ty == ty) {
-				ev->pow = true;
-				o->timer = 12;
-				if (--o->state == 0) {   // used up
-					o->alive = false;
-					s->lv->coll[ty * s->lv->w + tx] = C_EMPTY;
-				}
-			}
-			if (o->timer > 0)
-				o->timer--;
-			break;
-		}
 		case O_HILL:
 		case O_HILL_PIPE:
 		case O_HILL_PIPES8: {
@@ -1694,7 +1698,7 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 		const Obj *o = &s->o[i];
 		if (o->alive && o->type == O_COIN && in_pipe(s->lv, o)) {
 			float x = o->x - cam_x, y = o->y - cam_y;
-			if (x > -24 && x < 400 && y > -24 && y < 240)
+			if (x > -24 && x < view_w() && y > -24 && y < view_h())
 				draw_coin(x + 12, y + 12, frame);
 			continue;
 		}
@@ -1708,19 +1712,26 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 			if (venus(o->type)) {
 				float big = o->type == O_VENUS_BIG ? 2 : 1, at_x = cx - cam_x - sinf(ang) * 30 * big, at_y = cy - cam_y + cosf(ang) * 30 * big;
 				bool fires = o->state == 2 && o->timer < 62 && o->timer > 17;
-				if (at_x > -80 && at_x < view_w() + 80)
+				bool pipe = !venus_stands(o->type);
+				if (at_x > -80 && at_x < view_w() + 80 && (!pipe || piranha_cut(o, cam_x, cam_y))) {
 					act3d_actor("pakkun", "pakkun", fires ? "dokan_fire_attack" : "dokan_fire_wait", at_x, at_y, big, s->look_x < o->x ? -45 : 45, ang,
 					            fires ? (float)(62 - o->timer) : (float)frame, fires);
+					if (pipe)
+						stereo_uncut();
+				}
 				continue;
 			}
 			// (the sprite's feet are 30 px below its middle)
+			if (!piranha_cut(o, cam_x, cam_y))
+				continue;
 			if (!act3d_prop_rot(A3_PIRANHA, cx - cam_x, cy - cam_y, 30.0f, ang, (int)frame))
 				spr_draw_rot(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, cx - cam_x, cy - cam_y, ang);
+			stereo_uncut();
 			continue;
 		}
 		if (is_hill(o->type)) {
 			float x = o->cx - cam_x, y = o->cy - cam_y;
-			if (x + o->r < 0 || x - o->r > 400 || y - o->r > 240 || y + o->r < 0)
+			if (x + o->r < 0 || x - o->r > view_w() || y - o->r > view_h() || y + o->r < 0)
 				continue;
 			if (!hill_texture(o->tex))
 				continue;
@@ -1741,11 +1752,16 @@ void objects_draw_back(const Objects *s, float cam_x, float cam_y, u32 frame)
 		if (!o->alive || o->type != O_PIRANHA_PIPE || o->w <= 0.0f)
 			continue;
 		float x = o->x + 24 - cam_x;
-		float y = o->y + 24 - cam_y - 44.0f * o->w + 30.0f;
-		if (x < -64 || x > 464 || y < -64 || y > 304)
+		float cx, cy;
+		piranha_centre(o, o->w, &cx, &cy);
+		float y = cy - cam_y + 30.0f;
+		if (x < -64 || x > view_w() + 64 || y < -64 || y > view_h() + 64)
+			continue;
+		if (!piranha_cut(o, cam_x, cam_y))
 			continue;
 		if (!act3d_prop(A3_PIRANHA, x, y, false, (int)frame))
 			spr_draw(SPR_PIRANHA + (frame / 8) % SPR_PIRANHA_N, x, y, false);
+		stereo_uncut();
 	}
 	coins_flush(frame);
 }
@@ -1766,7 +1782,7 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 	if (s->p_timer > 120 || (s->p_timer & 4)) {   // they blink when time is short
 		for (int i = 0; i < s->nblue; i++) {
 			float x = s->blue[i].x - cam_x, y = s->blue[i].y - cam_y;
-			if (s->blue[i].taken || x < -24 || x > 400 || y < -24 || y > 240)
+			if (s->blue[i].taken || x < -24 || x > view_w() || y < -24 || y > view_h())
 				continue;
 			if (!act3d_prop_rot(A3_BLUE_COIN, x + 12, y + 12, -1.0f, 0, (int)frame))
 				spr_draw(SPR_COIN + (frame / 8) % SPR_COIN_N, x + 12, y + 24, false);
@@ -1923,7 +1939,13 @@ void objects_draw(const Objects *s, float cam_x, float cam_y, u32 frame)
 			spr_draw(SPR_SPRING_BLOCK, x + 12, y + 24 + spring_give(o), false);
 			break;
 		case O_POW:
-			spr_draw(SPR_POW, x + 12, y + 24 - (o->timer > 6 ? 12 - o->timer : o->timer), false);
+			if (o->hold == HOLD_OFF)
+				act3d_actor("block_pow", "block_pow", "down", x + 12, y + 24, 1, 0, 0, (float)o->timer, true);
+			else
+				spr_draw(SPR_POW, x + 12, y + 24, false);
+			break;
+		case O_BARREL:
+			act3d_actor("block_taru", "block_taru", NULL, x + 12, y + 24 - 18, 1, 0, o->ang, 0, false);
 			break;
 		case O_TOWER_BLOCK: {
 			int nx = (int)(o->w / LV_TILE), ny = (int)(o->r / LV_TILE);

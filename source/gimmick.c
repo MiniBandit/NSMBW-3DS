@@ -127,7 +127,7 @@ static void logic_step(Gimmicks *s, const Player *p, float cam_x, float cam_y)
 			continue;
 		bool now;
 		if (type == G_FLAGON) {
-			float x = s->logic[i].x - (cam_x - (WII_W - 400) / 2), y = s->logic[i].y - (cam_y - (WII_H - 240) / 2);
+			float x = s->logic[i].x - (cam_x - (WII_W - view_w()) / 2), y = s->logic[i].y - (cam_y - (WII_H - view_h()) / 2);
 			if (!(q[5] & 1) && x > 0 && x < WII_W && y > 0 && y < WII_H) {
 				bool on = nyb(q, 11) & 1;
 				gimmick_set_event(s, q[0], on);
@@ -614,10 +614,10 @@ void gimmick_init(Gimmicks *s, Level *lv)
 				s->scrolls[k].free_y = nyb(p->settings, 8) != 4;
 				s->scrolls[k].w = WII_W;
 				s->scrolls[k].h = WII_H;
-				for (int z = 0; z < lv->nzone; z++)
-					if (lv->zone[z].id == p->zone && lv->zone[z].w > WII_W && lv->zone[z].w <= WII_W * 1.3f) {
-						s->scrolls[k].w = lv->zone[z].w;
-						s->scrolls[k].h = lv->zone[z].w * WII_H / WII_W;
+				for (int z = 0; z < lv->nzone; z++)    // the path is the way of the view's top left corner
+					if (lv->zone[z].id == p->zone) {
+						s->scrolls[k].h = (float)level_view(lv, z);
+						s->scrolls[k].w = s->scrolls[k].h * 16.0f / 9.0f;
 					}
 			}
 			continue;
@@ -1055,8 +1055,8 @@ static void scroll_step(Gimmicks *s, const Player *p, float cam_x, float cam_y)
 		float x = s->scrolls[k].x, y = s->scrolls[k].y;
 		if (s->scrolls[k].state != 1 || (s->scrolls[k].start_ev && !gimmick_event(s, s->scrolls[k].start_ev)))
 			continue;
-		if (cam_x + 400 < x || cam_x > x + s->scrolls[k].w ||
-		    (!s->scrolls[k].free_y && (cam_y + 240 < y || cam_y > y + s->scrolls[k].h)))
+		if (cam_x + view_w() < x || cam_x > x + s->scrolls[k].w ||
+		    (!s->scrolls[k].free_y && (cam_y + view_h() < y || cam_y > y + s->scrolls[k].h)))
 			continue;
 		s->scrolls[k].state = 3;             // each only once
 		s->scroll = s->scrolls[k];
@@ -1253,7 +1253,7 @@ int gimmick_move(Gimmicks *s, const Player *p, float cam_x, float cam_y, Mover *
 				RailRider *r = &s->rail[g->rider];
 				if (g->state == 0 && (!(nyb(g->set, 7) & 1) || stood_on(g, p)))
 					g->state = 1;            // some wait for someone to step on
-				if (g->state == 1 && fabsf(g->x - cam_x - 200) < 1200)
+				if (g->state == 1 && fabsf(g->x - cam_x - view_w() / 2) < 1200)
 					rail_step(r, s->lv);
 				g->x = r->x;
 				g->y = r->y;
@@ -1461,8 +1461,9 @@ void gimmick_camera(const Gimmicks *s, float *cam_x, float *cam_y)
 	if (s->scroll.state != 2)
 		return;
 	float t = s->scroll.ease < 60 ? (float)s->scroll.ease / 60.0f : 1.0f;
-	float x = fminf(fmaxf(*cam_x, s->scroll.x), s->scroll.x + s->scroll.w - 400);
-	float y = s->scroll.free_y ? *cam_y : fminf(fmaxf(*cam_y, s->scroll.y), s->scroll.y + s->scroll.h - 240);
+	float more_x = fmaxf(s->scroll.w - view_w(), 0), more_y = fmaxf(s->scroll.h - view_h(), 0);
+	float x = fminf(fmaxf(*cam_x, s->scroll.x), s->scroll.x + more_x);
+	float y = s->scroll.free_y ? *cam_y : fminf(fmaxf(*cam_y, s->scroll.y), s->scroll.y + more_y);
 	*cam_x += (x - *cam_x) * t;
 	*cam_y += (y - *cam_y) * t;
 }

@@ -52,7 +52,8 @@ static void read_tail(Level *lv, const u8 *q, const u8 *end)
 	q += n * 2;
 	n = q[0] | q[1] << 8;
 	q += 2;
-	for (int i = 0; i < n && q + 6 <= end; i++) {
+	int k = 0;
+	for (; k < n && q + 6 <= end; k++) {
 		LvPath p = { .id = (u16)(q[0] | q[1] << 8), .count = (u16)(q[2] | q[3] << 8),
 		             .flags = (u16)(q[4] | q[5] << 8), .node = (const LvNode *)(q + 6) };
 		q += 6 + p.count * sizeof(LvNode);
@@ -61,6 +62,8 @@ static void read_tail(Level *lv, const u8 *q, const u8 *end)
 		if (p.count && lv->npath < (int)(sizeof lv->path / sizeof *lv->path))
 			lv->path[lv->npath++] = p;
 	}
+	if (k == n && q + 4 + lv->nzone <= end && !memcmp(q, "VIEW", 4))
+		lv->view = q + 4;
 }
 
 bool level_load(Level *lv, const char *name, const char **err)
@@ -299,4 +302,17 @@ int level_list(char names[][16], int max)
 	}
 	fclose(f);
 	return n;
+}
+
+int level_view(const Level *lv, int zone)
+{
+	if (zone < 0 || zone >= lv->nzone)
+		return 14 * LV_TILE;
+	const LvZone *z = &lv->zone[zone];
+	int h = lv->view ? lv->view[zone] * LV_TILE / 2 : 0;
+	if (!h)                      // files of earlier versions: what most zones of its height have
+		h = z->h < 16 * LV_TILE ? 14 * LV_TILE : 17 * LV_TILE;
+	if (h > z->h + LV_TILE / 2)
+		h = z->h;
+	return h > z->w * 3 / 5 ? z->w * 3 / 5 : h;
 }
