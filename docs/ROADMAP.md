@@ -33,7 +33,8 @@ seen on a real 3DS.
 - [x] Bob-ombs, Mechakoopas, mice, micro and giant Goombas, giant Dry Bones, Swoops,
       urchins, walking and giant Piranha Plants, ceiling Spinies, iron balls, black Piranha
       Plants, spike pillars and icicles
-- [x] Cloud trampolines, tilting lifts (with the console's tilt sensor), hidden blocks, pipes
+- [x] Cloud trampolines, tilting lifts in 7-4 and 6-Castle (with
+      the console's tilt sensor), hidden blocks, pipes
       that grow and shrink, Bloopers, Fire and Boomerang Bros.
 - [x] The floors of the boss rooms, and Kamek on his blocks
 - [x] The opening, the ending and the scene after the credits, from the disc's own models,

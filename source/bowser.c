@@ -6,6 +6,7 @@
 #include "bits.h"
 #include "demo.h"
 #include "enemies.h"
+#include "stereo.h"
 
 #define U 1.5f
 // where things are in the castle: from its zone's corner, in the game's units
@@ -520,6 +521,14 @@ void bowser_draw(Bowser *b, float cam_x, float cam_y)
 		one("koopa", "koopa", "kp_wait", -4000, 0, 1, 0, 0, false);
 		one("kameck_princess", "kameck_princess", "cry", -4000, 0, 1, 0, 0, false);
 	}
+	// What is out of sight costs nothing. He and Kamek are by far the heaviest models of the
+	// fight: each gets a new pose every other frame, in turns.
+	const float vw = (float)view_w();
+	static unsigned beat;
+	static float held, lady_held;
+	static const char *held_anim;
+	static int held_lady;
+	beat++;
 	float left[1][2], right[1][2], mid[2 * BRIDGE_PIECES][2];
 	int n = 0;
 	for (int i = 0; i < BRIDGE_PIECES; i++) {
@@ -527,7 +536,7 @@ void bowser_draw(Bowser *b, float cam_x, float cam_y)
 			continue;
 		for (int k = 0; k < 2; k++) {
 			float x = ZX(BRIDGE_X + 32 * i + 16 * k + 8) - cam_x, y = FLOOR + 8 * U + b->drop[i] - cam_y;
-			if (x < -30 || x > 1100)
+			if (x < -30 || x > vw + 30)
 				continue;
 			if (i == 0 && k == 0)
 				left[0][0] = x, left[0][1] = y, act3d_copies("boss_koopa_lift", "boss_koopa_lift_L", NULL, (const float (*)[2])left, 1, 0, 0);
@@ -541,10 +550,10 @@ void bowser_draw(Bowser *b, float cam_x, float cam_y)
 		act3d_copies("boss_koopa_lift", "boss_koopa_lift_M", NULL, (const float (*)[2])mid, n, 0, 0);
 
 	float x = SWITCH_X - cam_x;
-	if (x > -80 && x < 1100)
+	if (x > -80 && x < vw + 80)
 		one("switch_koopa", "switch_koopa", "down", x, FLOOR - cam_y, 1, 0, (float)b->switch_t, true);
 	x = END_X - cam_x;
-	if (x > -120 && x < 1100) {
+	if (x > -120 && x < vw + 120) {
 		one("switch_koopa", "switch_koopa", "down", x, END_Y - cam_y, 1, 0, (float)b->big_switch_t, true);
 		static const char *const HOW[] = { "cage_wait", "cage_helpme", "cage_fall_st", "cage_fall_md", "cage_fall_ed", "happy" };
 		one("peach", "peach", HOW[b->peach], x + b->peach_x, b->cage_y + b->peach_y - cam_y, 1, b->peach >= PEACH_LANDS ? -40 : 0, (float)b->peach_t, b->peach == PEACH_OPEN || b->peach == PEACH_LANDS);
@@ -554,20 +563,26 @@ void bowser_draw(Bowser *b, float cam_x, float cam_y)
 
 	x = b->lady_x - cam_x;
 	float y = b->lady_y - cam_y;
-	if (x > -100 && x < 1100 && b->lady != LADY_GONE) {
+	if (x > -100 && x < vw + 100 && b->lady != LADY_GONE) {
+		if ((beat & 1) || b->lady != held_lady || (float)b->lady_t < lady_held)
+			lady_held = (float)b->lady_t, held_lady = b->lady;
 		static const char *const HOW[] = { "cry", "lookback_st", "lookback_st_wait", "lookback_ed" };
 		if (b->lady < LADY_IS_KAMEK) {
-			one("kameck_princess", "kameck_princess", HOW[b->lady], x, y, 1, b->lady == LADY_CRIES ? 30 : 0, (float)b->lady_t, b->lady != LADY_CRIES);
+			one("kameck_princess", "kameck_princess", HOW[b->lady], x, y, 1, b->lady == LADY_CRIES ? 30 : 0, lady_held, b->lady != LADY_CRIES);
 		} else {
 			float yaw = b->lady == LADY_FLIES ? -90 : 0;
-			one("kameck", "kameck", "ride_wait", x, y, 1, yaw, (float)b->lady_t, false);
-			one("kameck", "kameck_broom", "ride_wait_broom", x, y, 1, yaw, (float)b->lady_t, false);
+			one("kameck", "kameck", "ride_wait", x, y, 1, yaw, lady_held, false);
+			one("kameck", "kameck_broom", "ride_wait_broom", x, y, 1, yaw, lady_held, false);
 		}
 	}
 	x = b->x - cam_x;
 	y = b->y - cam_y;
-	if (b->st != B_GONE && b->st != B_OVER && x > -700 && x < 1500)
-		one("koopa", "koopa", b->anim, x, y, b->scale, b->turn, b->frame, !b->loop);
+	float reach = 60 + 90 * b->scale;
+	if (b->st != B_GONE && b->st != B_OVER && x > -reach && x < vw + reach) {
+		if (!(beat & 1) || b->anim != held_anim || b->frame < held)
+			held = b->frame, held_anim = b->anim;
+		one("koopa", "koopa", b->anim, x, y, b->scale, b->turn, held, !b->loop);
+	}
 	for (int i = 0; i < MAX_FLAMES; i++)
 		if (b->flame[i].on)
 			bits_fire_sized(FIRE_BOWSER, b->flame[i].x, b->flame[i].y, b->flame[i].big ? 3.0f : 1.0f);
